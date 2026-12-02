@@ -1895,21 +1895,30 @@ async fn library_delete(
         .map_err(|e| AppError::internal(format!("Không xoá được: {e}")))?;
     // Thư mục job rỗng → xoá luôn cho gọn.
     if let Some(dir) = path.parent() {
-        // Windows: ngay sau remove_file, handle/mục lục của thư mục có thể
-        // chưa kịp giải phóng (Defender/indexer giữ vài chục mili-giây) nên
-        // thư mục trống vẫn có thể không xoá được ngay — thử lại vài lần.
-        // Mỗi lượt kiểm "trống?" ở lệnh riêng để handle ReadDir được thả
-        // TRƯỚC remove_dir (Windows không xoá được thư mục còn handle mở).
-        for _ in 0..5 {
-            let trong = match tokio::fs::read_dir(dir).await {
-                Ok(mut rd) => rd.next_entry().await.ok().flatten().is_none(),
-                Err(_) => false,
+        // Windows: file vừa xoá có thể còn "delete pending" (handle của
+        // Defender/indexer giữ vài chục mili-giây) nên mục lục chưa trống
+        // NGAY. Chỉ thử lại khi mọi mục còn lại đúng là file vừa xoá; còn
+        // có mục khác → thư mục thật còn file → dừng ngay (không chậm
+        // request). Đọc xong (kết thúc lệnh gán) mới remove_dir để handle
+        // ReadDir được thả trước khi xoá.
+        let file_vua_xoa = path.file_name().map(std::ffi::OsString::from);
+        for _ in 0..10 {
+            let con_lai: Vec<std::ffi::OsString> = match tokio::fs::read_dir(dir).await {
+                Ok(mut rd) => {
+                    let mut v = Vec::new();
+                    while let Some(e) = rd.next_entry().await.ok().flatten() {
+                        v.push(e.file_name());
+                    }
+                    v
+                }
+                Err(_) => Vec::new(),
             };
-            if !trong {
-                break;
-            }
-            if tokio::fs::remove_dir(dir).await.is_ok() {
-                break;
+            if con_lai.is_empty() {
+                if tokio::fs::remove_dir(dir).await.is_ok() || !dir.exists() {
+                    break;
+                }
+            } else if con_lai.iter().any(|n| file_vua_xoa.as_ref() != Some(n)) {
+                break; // còn file khác thật → thư mục không rỗng
             }
             tokio::time::sleep(std::time::Duration::from_millis(40)).await;
         }

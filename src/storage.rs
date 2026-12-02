@@ -309,27 +309,6 @@ fn execute_plan_sync(plan: &CleanupPlan) -> CleanupResult {
             Ok(()) => {
                 res.deleted += 1;
                 res.freed_bytes += f.size;
-                // Thư mục job rỗng → xoá luôn cho gọn (đồng bộ với library_delete).
-                if let Some(dir) = f.path.parent() {
-                    // Windows: ngay sau remove_file, handle/mục lục của thư mục
-                    // có thể chưa kịp giải phóng (Defender/indexer giữ vài
-                    // chục mili-giây) nên thư mục trống vẫn có thể không xoá
-                    // được ngay — thử lại vài lần. Mỗi lượt kiểm "trống?" ở
-                    // lệnh riêng để handle ReadDir được thả TRƯỚC remove_dir
-                    // (Windows không xoá được thư mục còn handle đọc mở).
-                    for _ in 0..5 {
-                        let trong = std::fs::read_dir(dir)
-                            .map(|mut rd| rd.next().is_none())
-                            .unwrap_or(false);
-                        if !trong {
-                            break;
-                        }
-                        if std::fs::remove_dir(dir).is_ok() {
-                            break;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(40));
-                    }
-                }
             }
             Err(e) => {
                 // File bị khoá/xoá bởi request khác → tiếp tục, không chết.
@@ -337,6 +316,34 @@ fn execute_plan_sync(plan: &CleanupPlan) -> CleanupResult {
                 res.kept_bytes += f.size;
                 res.kept_files += 1;
             }
+        }
+    }
+    // Thư mục job rỗng → xoá luôn cho gọn (đồng bộ với library_delete).
+    // Làm SAU khi xoá hết file: trên Windows file vừa xoá có thể còn
+    // "delete pending" (Defender/indexer giữ handle vài chục mili-giây) nên
+    // mục lục chưa trống NGAY — đọc lại mỗi 40 ms, tối đa 10 lượt (~0,4 s).
+    // Mỗi lượt đọc ở lệnh riêng để handle ReadDir được thả trước remove_dir
+    // (Windows không xoá được thư mục còn handle đọc mở).
+    let mut parents: Vec<std::path::PathBuf> = plan
+        .to_delete
+        .iter()
+        .filter_map(|f| f.path.parent().map(|p| p.to_path_buf()))
+        .collect();
+    parents.sort();
+    parents.dedup();
+    for dir in parents {
+        for _ in 0..10 {
+            let trong = std::fs::read_dir(&dir)
+                .map(|mut rd| rd.next().is_none())
+                .unwrap_or(false);
+            if trong {
+                if std::fs::remove_dir(&dir).is_ok() || !dir.exists() {
+                    break;
+                }
+            } else if !dir.exists() {
+                break; // đã bị xoá từ trước
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40));
         }
     }
     res
