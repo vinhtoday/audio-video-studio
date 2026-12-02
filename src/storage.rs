@@ -311,12 +311,23 @@ fn execute_plan_sync(plan: &CleanupPlan) -> CleanupResult {
                 res.freed_bytes += f.size;
                 // Thư mục job rỗng → xoá luôn cho gọn (đồng bộ với library_delete).
                 if let Some(dir) = f.path.parent() {
-                    // Tách 2 lệnh: handle ReadDir phải được THẢ (kết thúc lệnh
-                    // gán) trước khi remove_dir — Windows không xoá được thư
-                    // mục còn handle đọc đang mở (Linux cho nên bug ẩn).
-                    let trong = std::fs::read_dir(dir).map(|mut rd| rd.next().is_none()).unwrap_or(false);
-                    if trong {
-                        let _ = std::fs::remove_dir(dir);
+                    // Windows: ngay sau remove_file, handle/mục lục của thư mục
+                    // có thể chưa kịp giải phóng (Defender/indexer giữ vài
+                    // chục mili-giây) nên thư mục trống vẫn có thể không xoá
+                    // được ngay — thử lại vài lần. Mỗi lượt kiểm "trống?" ở
+                    // lệnh riêng để handle ReadDir được thả TRƯỚC remove_dir
+                    // (Windows không xoá được thư mục còn handle đọc mở).
+                    for _ in 0..5 {
+                        let trong = std::fs::read_dir(dir)
+                            .map(|mut rd| rd.next().is_none())
+                            .unwrap_or(false);
+                        if !trong {
+                            break;
+                        }
+                        if std::fs::remove_dir(dir).is_ok() {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(40));
                     }
                 }
             }
@@ -630,7 +641,14 @@ mod tests {
         let res = execute_plan_sync(&plan);
         // 2 file cũ (3000 byte) bị xoá, còn file mới 1500 ≤ 2000.
         assert_eq!(res.deleted, 2);
-        assert!(!dir.join("j_old").exists()); // thư mục rỗng bị dọn
+        if dir.join("j_old").exists() {
+            // In còn gì trong j_old + kết quả dọn để log CI cho thấy nguyên nhân
+            // nếu vẫn hỏng trên nền tảng nào.
+            let con_lai: Vec<_> = std::fs::read_dir(dir.join("j_old"))
+                .map(|rd| rd.map(|e| e.unwrap().file_name()).collect())
+                .unwrap_or_default();
+            panic!("j_old chưa bị dọn — còn {con_lai:?}; kết quả: {res:?}");
+        }
         assert!(dir.join("j_new/c.bin").exists());
         // Sau dọn: chỉ còn 1 file.
         assert_eq!(scan_library_sync(&dir).len(), 1);
