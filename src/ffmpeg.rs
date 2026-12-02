@@ -272,12 +272,18 @@ fn resolve_bins() -> Result<(PathBuf, PathBuf), String> {
         tracing::info!("ffmpeg (hệ thống/sidecar): {}", f.display());
         return Ok((f, p));
     }
-    // 4. Không có — tự tải bản build chính thức qua sidecar (cần mạng) về
-    //    CẠNH FILE EXE (sidecar_dir()); lần sau bước 3 bắt được, không phụ
-    //    thuộc thư mục chạy.
-    tracing::info!("Không thấy ffmpeg — tự tải bản build chính thức qua ffmpeg-sidecar…");
-    ffmpeg_sidecar::download::auto_download()
+    // 4. Không có — tự tải bản build chính thức (URL tự duy trì, xem
+    //    `tai_ffmpeg_url`) về CẠNH FILE EXE (sidecar_dir()); lần sau bước 3
+    //    bắt được, không phụ thuộc thư mục chạy.
+    tracing::info!("Không thấy ffmpeg — tự tải bản build chính thức…");
+    let url = tai_ffmpeg_url()?;
+    let dir = ffmpeg_sidecar::paths::sidecar_dir().map_err(|e| format!("sidecar_dir: {e}"))?;
+    let archive = ffmpeg_sidecar::download::download_ffmpeg_package(url, &dir)
         .map_err(|e| format!("Tự tải ffmpeg thất bại: {e}"))?;
+    ffmpeg_sidecar::download::unpack_ffmpeg(&archive, &dir)
+        .map_err(|e| format!("Giải nén ffmpeg thất bại: {e}"))?;
+    // Gói nén ~100 MB — xoá sau khi giải nén cho gọn.
+    let _ = std::fs::remove_file(&archive);
     let src_f = ffmpeg_sidecar::paths::ffmpeg_path();
     let src_p = ffmpeg_sidecar::ffprobe::ffprobe_path();
     if !src_f.exists() || !src_p.exists() {
@@ -285,6 +291,31 @@ fn resolve_bins() -> Result<(PathBuf, PathBuf), String> {
     }
     tracing::info!("ffmpeg (sidecar → {}): dùng ngay", src_f.display());
     Ok((src_f, src_p))
+}
+
+/// URL tải build ffmpeg chính thức theo nền tảng — TỰ DUY TRÌ tại đây.
+/// ffmpeg-sidecar 2.7.x pin URL dễ chết: bản Linux pin
+/// BtbN/FFmpeg-Builds (tổ chức đã đổi tên thành FFmpeg-Builds) với asset
+/// n9.0 đã bị xoá (404) — job "Đóng gói" của release.yml bắt được khi
+/// chạy `--check` trên runner không có ffmpeg. Nên app giữ bảng URL này
+/// thay vì gọi `auto_download()` của sidecar (vẫn dùng các hàm tải/giải
+/// nén public của sidecar). Đã kiểm tra cả 5 URL còn trả HTTP 200
+/// (02/12/2026).
+fn tai_ffmpeg_url() -> Result<&'static str, String> {
+    if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        // Bản "essentials" của gyan.dev — link ổn định (đổi theo bản mới).
+        Ok("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip")
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        Ok("https://www.osxexperts.net/ffmpeg91arm.zip")
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        Ok("https://ffmpeg.martin-riedl.de/download/macos/amd64/1789931006_9.0.2/ffmpeg.zip")
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Ok("https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linux64-gpl-9.1.tar.xz")
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        Ok("https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linuxarm64-gpl-9.1.tar.xz")
+    } else {
+        Err("nền tảng này chưa có URL tự tải ffmpeg (cài thủ công hoặc đặt RVM_FFMPEG_PATH)".to_string())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1811,6 +1842,18 @@ mod tests {
     use super::*;
 
     // ----- C5: kiểm ffmpeg lúc khởi động + hướng dẫn theo hệ điều hành -----
+
+    #[test]
+    fn url_tai_ffmpeg_con_song() {
+        // Bài học CI: sidecar 2.7.x pin URL Linux đã chết (BtbN đổi tên tổ
+        // chức + asset n9.0 bị xoá) — bảng URL tự duy trì phải tránh tên cũ.
+        let url = tai_ffmpeg_url().expect("nền tảng test phải có URL");
+        assert!(url.starts_with("https://"), "{url}");
+        assert!(!url.contains("BtbN"), "URL cũ đã chết: {url}");
+        if cfg!(target_os = "linux") {
+            assert!(url.contains("FFmpeg-Builds"), "{url}");
+        }
+    }
 
     #[test]
     fn goi_y_cai_ffmpeg_theo_he_dieu_hanh() {
