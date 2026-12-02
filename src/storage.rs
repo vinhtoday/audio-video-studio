@@ -311,7 +311,11 @@ fn execute_plan_sync(plan: &CleanupPlan) -> CleanupResult {
                 res.freed_bytes += f.size;
                 // Thư mục job rỗng → xoá luôn cho gọn (đồng bộ với library_delete).
                 if let Some(dir) = f.path.parent() {
-                    if std::fs::read_dir(dir).map(|mut rd| rd.next().is_none()).unwrap_or(false) {
+                    // Tách 2 lệnh: handle ReadDir phải được THẢ (kết thúc lệnh
+                    // gán) trước khi remove_dir — Windows không xoá được thư
+                    // mục còn handle đọc đang mở (Linux cho nên bug ẩn).
+                    let trong = std::fs::read_dir(dir).map(|mut rd| rd.next().is_none()).unwrap_or(false);
+                    if trong {
                         let _ = std::fs::remove_dir(dir);
                     }
                 }

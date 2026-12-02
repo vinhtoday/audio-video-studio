@@ -1895,10 +1895,15 @@ async fn library_delete(
         .map_err(|e| AppError::internal(format!("Không xoá được: {e}")))?;
     // Thư mục job rỗng → xoá luôn cho gọn.
     if let Some(dir) = path.parent() {
-        if let Ok(mut rd) = tokio::fs::read_dir(dir).await {
-            if rd.next_entry().await.ok().flatten().is_none() {
-                let _ = tokio::fs::remove_dir(dir).await;
-            }
+        // Tách 2 lệnh: handle ReadDir phải được THẢ (kết thúc match) trước
+        // khi remove_dir — Windows không xoá được thư mục còn handle đọc
+        // đang mở (Linux cho nên bug ẩn).
+        let trong = match tokio::fs::read_dir(dir).await {
+            Ok(mut rd) => rd.next_entry().await.ok().flatten().is_none(),
+            Err(_) => false,
+        };
+        if trong {
+            let _ = tokio::fs::remove_dir(dir).await;
         }
     }
     Ok(Json(json!({ "deleted": true })))
