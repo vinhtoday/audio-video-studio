@@ -1,0 +1,126 @@
+name: CI
+
+# Chạy với mọi push lên main và mọi pull request: build + test trên 3 hệ điều
+# hành, FAIL nếu có bất kỳ cảnh báo nào (clippy -D warnings gồm cả cảnh báo
+# rustc), rồi chạy E2E backend thật trên ubuntu (C3/C4/C5) và macOS (C5).
+# FFmpeg được cài sẵn trên từng runner vì một số test gọi ffmpeg thật.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Pin toolchain để kết quả "0 warning" ổn định giữa các lần chạy; nâng version
+  # tại đây (và trong release.yml) khi muốn kiểm tra với toolchain mới hơn.
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  test:
+    name: Build + Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cài FFmpeg (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Cài FFmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      # Windows: app tự tải sidecar khi thiếu ffmpeg (ffmpeg::ensure_bins);
+      # winget chỉ để test có ffmpeg sẵn như máy người dùng — lỗi cũng không chặn.
+      - name: Cài FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: winget install --id=Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements
+        continue-on-error: true
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Kiểm cảnh báo (clippy, -D warnings)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Build (release)
+        run: cargo build --release --locked
+
+      - name: Chạy test (release)
+        run: cargo test --release --locked
+
+      - name: Smoke test binary (không cần thư mục nguồn)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=target/release/radio-video-merger
+          case "${{ runner.os }}" in Windows) BIN="$BIN.exe" ;; esac
+          "$BIN" --version
+          "$BIN" --check
+
+  # E2E backend thật: build binary rồi chạy đúng bộ script trong scripts/
+  # (media test tự sinh bằng ffmpeg — không cần máy của người phát triển).
+  e2e-ubuntu:
+    name: E2E backend (ubuntu — C3 + C4 + C5)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cài FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: e2e
+
+      - name: Build (release)
+        run: cargo build --release --locked
+
+      - name: E2E C3 — bản xem thử 10 giây + encoder
+        run: python3 scripts/e2e_c3.py
+
+      - name: E2E C4 — chế độ ghép + hàng đợi
+        run: python3 scripts/e2e_c4.py
+
+      - name: E2E C5 — chép exe sang thư mục khác + gói phát hành
+        run: python3 scripts/e2e_c5_relocate.py
+
+  e2e-macos:
+    name: E2E backend (macos — C5)
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cài FFmpeg
+        run: command -v ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: e2e
+
+      - name: Build (release)
+        run: cargo build --release --locked
+
+      - name: E2E C5 — chép exe sang thư mục khác + gói phát hành
+        run: python3 scripts/e2e_c5_relocate.py

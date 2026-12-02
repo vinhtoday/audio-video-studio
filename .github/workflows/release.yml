@@ -1,0 +1,290 @@
+name: Release
+
+# Push tag `v<version>` (vd `v0.6.0`, phải trùng `version` trong Cargo.toml):
+#   1. build --release cho 4 nền tảng (Windows x64, macOS arm64 + x64, Linux x64)
+#   2. đóng gói mỗi nền tảng thành 1 gói zip/tar.gz: file thực thi +
+#      presets_config.json (mẫu) + README.md + LICENSE + RELEASE-<version>.md
+#   3. tạo GitHub Release, đính kèm 4 gói + SHA256SUMS.txt; nội dung release
+#      lấy từ RELEASE-<version>.md (nếu có) + danh sách commit tự sinh.
+#   4. KIỂM CHỨNG CHÉO: job `verify` tải đúng 4 gói từ GitHub Release vừa
+#      tạo (không phải artifact nội bộ), đối chiếu SHA256, kiểm mỗi gói đủ
+#      5 file, giải nén và chạy `--check` trên runner đúng nền tảng của gói.
+# `workflow_dispatch` (chạy tay): chỉ build + đóng gói, xuất gói ra Artifacts
+# để kiểm tra mà không tạo release.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write # tạo release + tải asset lên
+
+env:
+  CARGO_TERM_COLOR: always
+  # Cùng pin với ci.yml để bản phát hành build bằng toolchain đã kiểm thử.
+  RUST_VERSION: "1.100.1"
+  BIN_NAME: radio-video-merger
+
+jobs:
+  prepare:
+    name: Kiểm tra tag & version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      is_tag: ${{ steps.v.outputs.is_tag }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Lấy version từ Cargo.toml, đối chiếu tag
+        id: v
+        shell: bash
+        run: |
+          set -euo pipefail
+          CARGO_VER=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          [[ "$CARGO_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Cargo.toml version lạ: $CARGO_VER"; exit 1; }
+          IS_TAG=false
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            IS_TAG=true
+            TAG_VER="${GITHUB_REF_NAME#v}"
+            if [[ "$TAG_VER" != "$CARGO_VER" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} không khớp Cargo.toml (version = \"$CARGO_VER\"). Sửa Cargo.toml hoặc dùng tag v$CARGO_VER."
+              exit 1
+            fi
+          fi
+          echo "version=$CARGO_VER" >> "$GITHUB_OUTPUT"
+          echo "is_tag=$IS_TAG" >> "$GITHUB_OUTPUT"
+          echo "Version: $CARGO_VER (tag: $IS_TAG)"
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - name: windows-x64
+            os: windows-2025
+            target: x86_64-pc-windows-msvc
+          - name: macos-arm64
+            os: macos-15
+            target: aarch64-apple-darwin
+          - name: macos-x64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v5
+
+      # Runner Ubuntu không có sẵn ffmpeg; macOS có (Homebrew) nhưng kiểm lại;
+      # Windows: winget (lỗi cũng không chặn — app tự tải sidecar ở bước --check).
+      - name: Cài FFmpeg (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Cài FFmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: command -v ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+      - name: Cài FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: winget install --id=Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements
+        continue-on-error: true
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build (release, --locked)
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Kiểm binary (version, --check)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="target/${{ matrix.target }}/release/${BIN_NAME}"
+          case "${{ runner.os }}" in Windows) BIN="$BIN.exe" ;; esac
+          "$BIN" --version
+          "$BIN" --check
+
+      - name: Gom binary để đóng gói
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="target/${{ matrix.target }}/release/${BIN_NAME}"
+          case "${{ runner.os }}" in Windows) BIN="$BIN.exe" ;; esac
+          mkdir -p "out/${{ matrix.name }}"
+          cp "$BIN" "out/${{ matrix.name }}/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.name }}
+          path: out/${{ matrix.name }}
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: Đóng gói
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bin-*
+          path: raw
+
+      - name: Đóng gói 4 nền tảng + SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ needs.prepare.outputs.version }}"
+          mkdir -p dist
+          scripts/package_release.sh "raw/bin-linux-x64/${BIN_NAME}"       "$V" linux-x64    tar.gz dist
+          scripts/package_release.sh "raw/bin-macos-arm64/${BIN_NAME}"     "$V" macos-arm64  tar.gz dist
+          scripts/package_release.sh "raw/bin-macos-x64/${BIN_NAME}"       "$V" macos-x64    tar.gz dist
+          scripts/package_release.sh "raw/bin-windows-x64/${BIN_NAME}.exe" "$V" windows-x64 zip dist
+          (cd dist && sha256sum ./* > SHA256SUMS.txt)
+          ls -la dist
+          cat dist/SHA256SUMS.txt
+
+      - name: Chạy thử gói Linux (giải nén sang thư mục khác, chạy từ CWD khác)
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ needs.prepare.outputs.version }}"
+          mkdir -p /tmp/rvm-pkg /tmp/rvm-cwd
+          tar -C /tmp/rvm-pkg -xzf "dist/radio-video-studio-$V-linux-x64.tar.gz"
+          PKG="/tmp/rvm-pkg/radio-video-studio-$V-linux-x64"
+          BIN="$PKG/${BIN_NAME}"
+          (cd /tmp/rvm-cwd && "$BIN" --check)
+          # Frontend nhúng trong binary: GET / phải trả đúng nội dung static/index.html.
+          (cd /tmp/rvm-cwd && RVM_PORT=3999 RVM_DATA_DIR=/tmp/rvm-pkg/data "$BIN" > /tmp/rvm-pkg/server.log 2>&1 &)
+          for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:3999/api/queue >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:3999/ | cmp - static/index.html
+          pkill -f "$BIN" || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-packages
+          path: dist
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: GitHub Release
+    needs: [prepare, package]
+    if: needs.prepare.outputs.is_tag == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-packages
+          path: dist
+
+      - name: Ghi chú release từ RELEASE-<version>.md
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ needs.prepare.outputs.version }}"
+          if [ -f "RELEASE-$V.md" ]; then
+            cp "RELEASE-$V.md" notes.md
+          else
+            printf '# Radio Video Studio %s\n\nXem CHANGELOG trong repository.\n' "$V" > notes.md
+          fi
+          head -5 notes.md
+
+      - name: Tạo release + đính kèm gói
+        uses: softprops/action-gh-release@v2
+        with:
+          name: v${{ needs.prepare.outputs.version }}
+          body_path: notes.md
+          generate_release_notes: true
+          files: dist/*
+          fail_on_unmatched_files: true
+          make_latest: true
+
+  # Kiểm chứng chéo: tải ĐÚNG 4 gói từ GitHub Release vừa tạo (không phải
+  # artifact nội bộ), đối chiếu SHA256, kiểm mỗi gói đủ 5 file, rồi giải nén
+  # gói của nền tảng mình và chạy --check trên chính runner đó.
+  verify:
+    name: Kiểm chứng gói (${{ matrix.name }})
+    needs: [prepare, release]
+    if: needs.prepare.outputs.is_tag == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-24.04
+            fmt: tar.gz
+          - name: windows-x64
+            os: windows-2025
+            fmt: zip
+          - name: macos-arm64
+            os: macos-15
+            fmt: tar.gz
+          - name: macos-x64
+            os: macos-15-intel
+            fmt: tar.gz
+    steps:
+      - uses: actions/checkout@v5
+
+      # --check cần ffmpeg thật trên runner (như máy người dùng).
+      - name: Cài FFmpeg (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Cài FFmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: command -v ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+      - name: Cài FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: winget install --id=Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements
+        continue-on-error: true
+
+      - name: Tải 4 gói + SHA256SUMS từ GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download "v${{ needs.prepare.outputs.version }}" --dir dl --clobber
+          ls -la dl
+
+      - name: Đối chiếu SHA256 từng gói
+        shell: bash
+        run: cd dl && sha256sum -c SHA256SUMS.txt
+
+      - name: Mỗi gói đủ 5 file (thực thi + presets + README + LICENSE + RELEASE)
+        shell: bash
+        run: python3 scripts/verify_release_assets.py dl "${{ needs.prepare.outputs.version }}"
+
+      - name: Giải nén gói của nền tảng này, chạy --check
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ needs.prepare.outputs.version }}"
+          PKG="radio-video-studio-${V}-${{ matrix.name }}"
+          rm -rf run && mkdir run
+          if [ "${{ matrix.fmt }}" = zip ]; then
+            tar -xf "dl/${PKG}.zip" -C run
+          else
+            tar -xzf "dl/${PKG}.tar.gz" -C run
+          fi
+          BIN="run/${PKG}/radio-video-merger"
+          case "${{ runner.os }}" in Windows) BIN="$BIN.exe" ;; esac
+          (cd "run/${PKG}" && ./"$(basename "$BIN")" --version)
+          (cd "run/${PKG}" && ./"$(basename "$BIN")" --check)
