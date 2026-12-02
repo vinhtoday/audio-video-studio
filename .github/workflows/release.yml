@@ -280,7 +280,10 @@ jobs:
           PKG="radio-video-studio-${V}-${{ matrix.name }}"
           rm -rf run && mkdir run
           if [ "${{ matrix.fmt }}" = zip ]; then
-            tar -xf "dl/${PKG}.zip" -C run
+            # tar của Git-Bash trên Windows là GNU tar — KHÔNG đọc được zip
+            # (tar -xf zip → "not a tar archive", job verify windows-x64 từng
+            # đỏ vì vậy). Dùng zipfile của Python (python3 có sẵn trên runner).
+            python3 -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "dl/${PKG}.zip" run
           else
             tar -xzf "dl/${PKG}.tar.gz" -C run
           fi
