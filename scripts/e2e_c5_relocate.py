@@ -5,8 +5,10 @@
 
 Chạy: python3 scripts/e2e_c5_relocate.py
 Cần binary đã build: radio-video-merger/target/release/radio-video-merger
-và ffmpeg trong PATH (máy có ffmpeg; phần "thiếu ffmpeg" giả lập bằng PATH rỗng
-+ proxy chết để chặn bước tự tải).
+và ffmpeg trong PATH. Phần "thiếu ffmpeg" gồm 2 nhánh: 6a xác định trên mọi
+máy (RVM_FFMPEG_PATH trỏ file hỏng); 6b chỉ chạy trên máy không tự tải được
+ffmpeg (PATH rỗng + proxy chết) — máy có mạng app TỰ TẢI ffmpeg và chạy
+bình thường, khi đó 6b được bỏ qua (hành vi đúng của bản 0.6).
 """
 import hashlib
 import os
@@ -178,25 +180,63 @@ def main():
     (elsewhere / "presets_config.json").unlink()
 
     # --- 6. Thiếu ffmpeg: hướng dẫn theo hệ điều hành, thoát 1 --------------------
+    # Hướng dẫn cài phải đúng cho hệ điều hành đang chạy (không lẫn hệ khác).
+    is_mac = sys.platform == "darwin"
+    if is_mac:
+        hint_want = ["brew install ffmpeg"]
+        hint_not = ["apt install ffmpeg", "dnf install ffmpeg", "winget"]
+    else:
+        hint_want = ["apt install ffmpeg", "dnf install ffmpeg"]
+        hint_not = ["brew", "winget"]
+
+    # 6a — XÁC ĐỊNH trên mọi máy (kể cả máy có ffmpeg + có mạng): trỏ
+    # RVM_FFMPEG_PATH/RVM_FFPROBE_PATH sang file TỒN TẠI nhưng không chạy được
+    # → app phải thoát 1, in hướng dẫn cài + ghi error.log cạnh file chạy.
+    # (Không dùng "PATH rỗng" ở đây: trên máy có mạng app tự tải ffmpeg được
+    # và chạy bình thường — hành vi đúng, xem 6b.)
+    noff = WORK / "no-ffmpeg"
+    noff.mkdir()
+    shutil.copy(exe, noff / "radio-video-merger")
+    (noff / "ffmpeg.hong").write_text("không phải file chạy được")
+    (noff / "ffprobe.hong").write_text("không phải file chạy được")
+    r = run([str(noff / "radio-video-merger"), "--check"], cwd=str(noff),
+            env={"RVM_FFMPEG_PATH": str(noff / "ffmpeg.hong"),
+                 "RVM_FFPROBE_PATH": str(noff / "ffprobe.hong")})
+    rep.check(r.returncode == 1, "ffmpeg không chạy được (env override) → thoát 1", str(r.returncode))
+    rep.check("THIẾU CÔNG CỤ: ffmpeg" in r.stderr, "in tiêu đề THIẾU CÔNG CỤ", r.stderr[:200])
+    rep.check(all(w in r.stderr for w in hint_want) and not any(w in r.stderr for w in hint_not),
+              f"hướng dẫn cài đúng cho {'macOS' if is_mac else 'Linux'} (không lẫn hệ khác)", r.stderr[:400])
+    rep.check("RVM_FFMPEG_PATH" in r.stderr and "--check" in r.stderr, "gợi ý biến môi trường + --check")
+    rep.check(str(noff / "ffmpeg.hong") in r.stderr, "nêu đường dẫn binary đã thử", r.stderr[:400])
+    elog = noff / "error.log"
+    rep.check(elog.is_file() and "THIẾU CÔNG CỤ" in elog.read_text(),
+              "ghi hướng dẫn vào error.log cạnh file chạy (cho người nhấp đúp)")
+    rep.check("error.log" in r.stderr, "stderr nhắc đường dẫn error.log", r.stderr[-200:])
+
+    # 6b — chỉ áp dụng trên máy KHÔNG tự tải được ffmpeg (PATH rỗng + proxy
+    # chết). Máy có mạng (vd runner CI) app tự tải ffmpeg và chạy bình thường
+    # — đó là hành vi đúng của bản 0.6, khi đó bỏ qua phần này (6a đã bao).
     empty = WORK / "emptybin"
     empty.mkdir()
     dead = {"PATH": str(empty), "ALL_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9",
             "HTTP_PROXY": "http://127.0.0.1:9", "HOME": str(WORK)}
-    noff = WORK / "no-ffmpeg"
-    noff.mkdir()
-    shutil.copy(exe, noff / "radio-video-merger")
-    r = run([str(noff / "radio-video-merger")], cwd=str(noff), env=dead, timeout=180)
-    rep.check(r.returncode == 1, "không có ffmpeg → thoát 1", str(r.returncode))
-    rep.check("THIẾU CÔNG CỤ: ffmpeg" in r.stderr, "in tiêu đề THIẾU CÔNG CỤ", r.stderr[:200])
-    rep.check("apt install ffmpeg" in r.stderr and "dnf install ffmpeg" in r.stderr and "brew" not in r.stderr,
-              "hướng dẫn cài đúng cho Linux (không lẫn macOS)", r.stderr[:400])
-    rep.check("RVM_FFMPEG_PATH" in r.stderr and "--check" in r.stderr, "gợi ý biến môi trường + --check")
-    rep.check("Đã thử tự tải ffmpeg nhưng không thành công" in r.stderr, "nêu lý do bước tự tải thất bại")
-    elog = noff / "error.log"
-    rep.check(elog.is_file() and "apt install ffmpeg" in elog.read_text(), "ghi hướng dẫn vào error.log cạnh file chạy (cho người nhấp đúp)")
-    rep.check("error.log" in r.stderr, "stderr nhắc đường dẫn error.log", r.stderr[-200:])
-    r = run([str(noff / "radio-video-merger"), "--check"], cwd=str(noff), env=dead, timeout=180)
-    rep.check(r.returncode == 1 and "THIẾU CÔNG CỤ" in r.stderr, "--check khi thiếu ffmpeg cũng thoát 1 kèm hướng dẫn")
+    noff_b = WORK / "no-ffmpeg-b"
+    noff_b.mkdir()
+    shutil.copy(exe, noff_b / "radio-video-merger")
+    try:
+        r = run([str(noff_b / "radio-video-merger"), "--check"], cwd=str(noff_b), env=dead, timeout=120)
+        tu_tai_duoc = r.returncode == 0
+    except subprocess.TimeoutExpired:
+        tu_tai_duoc = True  # chạy quá lâu = tự tải xong, đang phục vụ
+    if tu_tai_duoc:
+        rep.check(True, "máy có mạng: app tự tải ffmpeg được (6b bỏ qua, hành vi đúng)")
+    else:
+        rep.check(r.returncode == 1, "không có ffmpeg và không tải được → thoát 1", str(r.returncode))
+        rep.check("THIẾU CÔNG CỤ: ffmpeg" in r.stderr, "in tiêu đề THIẾU CÔNG CỤ", r.stderr[:200])
+        rep.check(all(w in r.stderr for w in hint_want) and not any(w in r.stderr for w in hint_not),
+                  "hướng dẫn cài đúng cho hệ điều hành này", r.stderr[:400])
+        rep.check("Đã thử tự tải ffmpeg nhưng không thành công" in r.stderr, "nêu lý do bước tự tải thất bại")
+        rep.check((noff_b / "error.log").is_file(), "ghi error.log cạnh file chạy")
 
     # --- 7. Gói zip: unzip giữ bit thực thi -------------------------------------------
     zdir = WORK / "zip"

@@ -15,7 +15,24 @@ import uuid
 
 BASE = os.environ.get("RVM_BASE", "http://127.0.0.1:3000")
 MEDIA = os.environ.get("RVM_E2E_MEDIA", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_media"))
-FONT_TTF = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+# Font mẫu cho font.ttf: ứng viên theo hệ điều hành (Debian/Ubuntu, Arch,
+# macOS) — dùng cái đầu tiên tồn tại; không có cái nào → bỏ qua với cảnh báo
+# (font.ttf chỉ cần cho bộ C2, không cần cho bộ E2E chạy trong CI).
+FONT_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+]
+
+
+def font_src():
+    """Đường dẫn font mẫu đầu tiên tồn tại (None nếu máy không có)."""
+    for p in FONT_CANDIDATES:
+        if os.path.exists(p):
+            return p
+    return None
 
 
 # ---------------------------------------------------------------- media
@@ -52,15 +69,21 @@ def ensure_media():
         # Video nền nhỏ 640x360 30fps 3s (C2 dùng làm video nguồn thứ 2).
         ff(f"ffmpeg -y -f lavfi -i color=c=0x223355:s=640x360:r=30 -t 3 "
            f"-c:v libx264 -preset ultrafast -pix_fmt yuv420p {m}/bg.mp4")
-    if not os.path.exists(f"{m}/logo.png"):
+    # logo.png + cover.jpg cần Pillow; font.ttf cần một font hệ thống — chỉ bộ
+    # C2/C4-UI dùng. Máy không có (vd runner CI chỉ cần bộ C3/C4/C5) → bỏ qua
+    # với cảnh báo thay vì crash.
+    try:
         from PIL import Image, ImageDraw
+    except ImportError:
+        Image = ImageDraw = None
+        print("⚠ thiếu Pillow — bỏ qua tạo logo.png/cover.jpg (chỉ cần cho bộ C2/C4-UI)")
+    if Image is not None and not os.path.exists(f"{m}/logo.png"):
         im = Image.new("RGBA", (240, 96), (0, 0, 0, 0))
         d = ImageDraw.Draw(im)
         d.rounded_rectangle((4, 4, 236, 92), radius=22, fill=(255, 0, 128, 235))
         d.rectangle((40, 48, 200, 56), fill=(255, 255, 255, 255))
         im.save(f"{m}/logo.png")
-    if not os.path.exists(f"{m}/cover.jpg"):
-        from PIL import Image, ImageDraw
+    if Image is not None and not os.path.exists(f"{m}/cover.jpg"):
         im = Image.new("RGB", (1280, 720), (18, 24, 60))
         d = ImageDraw.Draw(im)
         for i in range(0, 1280, 4):
@@ -68,8 +91,11 @@ def ensure_media():
         d.ellipse((420, 160, 860, 560), fill=(250, 210, 40))
         d.rectangle((560, 260, 720, 460), fill=(200, 30, 60))
         im.save(f"{m}/cover.jpg", quality=92)
-    if not os.path.exists(f"{m}/font.ttf"):
-        with open(FONT_TTF, "rb") as f, open(f"{m}/font.ttf", "wb") as g:
+    src_font = font_src()
+    if src_font is None:
+        print("⚠ không tìm thấy font hệ thống trong FONT_CANDIDATES — bỏ qua tạo font.ttf")
+    elif not os.path.exists(f"{m}/font.ttf"):
+        with open(src_font, "rb") as f, open(f"{m}/font.ttf", "wb") as g:
             g.write(f.read())
     return m
 

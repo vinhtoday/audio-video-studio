@@ -298,7 +298,7 @@ B4: `scripts/e2e_b4_loop_trim.py` (64 — E2E backend: clip 4s lặp cho audio 1
 
 ## 🔄 Phát hành bản mới (GitHub Actions)
 
-**CI** (`.github/workflows/ci.yml`) chạy với mọi push lên `main` và mọi pull request trên Ubuntu, Windows, macOS: `cargo clippy --all-targets -- -D warnings` (mọi cảnh báo rustc/clippy đều FAIL), `cargo build --release --locked`, `cargo test --release --locked`, rồi chạy thử `--version` và `--check` trên binary vừa build.
+**CI** (`.github/workflows/ci.yml`) chạy với mọi push lên `main` và mọi pull request: `cargo clippy --all-targets -- -D warnings` (mọi cảnh báo rustc/clippy đều FAIL), `cargo build --release --locked`, `cargo test --release --locked`, rồi chạy thử `--version` và `--check` trên binary vừa build — trên Ubuntu, Windows, macOS. Ngoài ra có 2 job **E2E backend thật** (media test tự sinh bằng ffmpeg, không phụ thuộc máy phát triển): ubuntu chạy `scripts/e2e_c3.py` + `scripts/e2e_c4.py` + `scripts/e2e_c5_relocate.py`, macOS chạy `scripts/e2e_c5_relocate.py` — mỗi job giới hạn 15 phút, có cache cargo.
 
 **Phát hành** (`.github/workflows/release.yml`) — quy trình:
 
@@ -306,8 +306,23 @@ B4: `scripts/e2e_b4_loop_trim.py` (64 — E2E backend: clip 4s lặp cho audio 1
 2. Commit rồi đẩy tag trùng version: `git tag v0.6.0 && git push origin v0.6.0`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
 3. Workflow build `--release --locked` cho `linux-x64` (ubuntu-24.04), `windows-x64` (windows-2025), `macos-arm64` (macos-15), `macos-x64` (macos-15-intel); mỗi binary qua `--version` + `--check`. `scripts/package_release.sh` đóng gói zip/tar.gz (file chạy + `presets_config.json` + `README.md` + `LICENSE` + `RELEASE-<version>.md`); gói Linux được giải nén sang thư mục khác và chạy thử (`--check`, `GET /` so khớp `static/index.html`).
 4. GitHub Release `v<version>` tạo với 4 gói + `SHA256SUMS.txt`; nội dung = `RELEASE-<version>.md` + danh sách commit tự sinh.
+5. **Kiểm chứng chéo** (job `verify`): tải đúng 4 gói từ Release vừa tạo (không phải artifact nội bộ), đối chiếu SHA256 từng gói, kiểm mỗi gói đủ 5 file (`scripts/verify_release_assets.py`), rồi giải nén và chạy `--check` trên runner đúng nền tảng của từng gói — 4 nền tảng độc lập, fail sớm nếu gói hỏng.
 
 Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.6.0 linux-x64 tar.gz dist`.
+
+## 🤝 Đóng góp
+
+Mọi pull request đều qua CI trên 3 hệ điều hành (Ubuntu, Windows, macOS) — chuẩn để merge:
+
+1. **0 cảnh báo**: `cargo clippy --all-targets -- -D warnings` phải sạch (CI FAIL khi có bất kỳ cảnh báo nào).
+2. **Test pass**: `cargo test --release --locked` — đủ mọi test, không bỏ test.
+3. **E2E trước khi PR** khi đụng pipeline render / API / đóng gói: build `cargo build --release` rồi chạy tối thiểu `python3 scripts/e2e_c3.py`, `scripts/e2e_c4.py`, `scripts/e2e_c5_relocate.py` (CI cũng chạy đúng bộ này trên ubuntu; macOS chạy thêm `e2e_c5_relocate.py`). Xem hướng dẫn từng script trong [`scripts/README.md`](scripts/README.md).
+4. **Không commit** media test (`e2e_media/`, `e2e_run/`), dữ liệu runtime (`library/`, `workspace/`, `settings.json`), file build (`target/`, `dist/`) hay **bất kỳ token/mật khẩu nào** — dùng biến môi trường.
+5. Phát hành chỉ bằng tag `v<phiên bản>` sau khi CI xanh; không force-push `main` (giữ lịch sử tuyến tính).
+
+## 🔒 Bảo mật
+
+Báo lỗi bảo mật: mở **GitHub Security Advisories** (tab Security → Report a vulnerability) thay vì issue công khai. App chạy local và xử lý media trên chính máy người dùng; ngoại lệ duy nhất gửi dữ liệu ra ngoài là tính năng phụ đề tự động (xem [Phụ đề tự động chạy thế nào](#-phụ-đề-tự-động-chạy-thế-nào)) — tắt nó nếu không muốn dùng. Không dán token/mật khẩu vào issue, code hay lịch sử commit; token GitHub chỉ cần quyền tối thiểu (Contents/Workflows: Read and write) và nên revoke ngay khi hết việc.
 
 ## ⚙️ Cấu hình preset
 

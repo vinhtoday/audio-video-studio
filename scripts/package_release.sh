@@ -47,7 +47,9 @@ case "$FORMAT" in
     echo "$OUT/$PKG.zip"
     ;;
   tar.gz)
-    tar -C "$STAGE" --owner=0 --group=0 -czf "$OUT_ABS/$PKG.tar.gz" "$PKG"
+    # Không dùng --owner/--group (GNU tar): bsdtar trên macOS không có — script
+    # phải chạy được trên cả Linux lẫn macOS (job CI và máy người dùng).
+    tar -C "$STAGE" -czf "$OUT_ABS/$PKG.tar.gz" "$PKG"
     echo "$OUT/$PKG.tar.gz"
     ;;
 esac
