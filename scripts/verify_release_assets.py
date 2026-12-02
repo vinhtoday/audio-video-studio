@@ -18,6 +18,14 @@ import sys
 import tarfile
 import zipfile
 
+# Console Windows mặc định cp1252 không in được "✓"/tiếng Việt (bị
+# UnicodeEncodeError như job verify của release.yml từng gặp) — ép UTF-8,
+# ký tự lạ thay bằng "?" thay vì chết.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 PLATFORMS = ["linux-x64", "macos-arm64", "macos-x64", "windows-x64"]
 
 
