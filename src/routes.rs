@@ -1918,8 +1918,16 @@ async fn library_delete(
                 if tokio::fs::remove_dir(dir).await.is_ok() || !dir.exists() {
                     break;
                 }
-            } else if con_lai.iter().any(|n| file_vua_xoa.as_ref() != Some(n)) {
-                break; // còn file khác thật → thư mục không rỗng
+            } else {
+                // Chỉ dừng khi còn file THẬT khác: trên Windows mục
+                // "delete pending" có thể hiện tên khác thường (kể cả dạng
+                // 8.3) nhưng mở sẽ lỗi; file thật thì metadata OK.
+                let con_file_that = con_lai.iter().any(|n| {
+                    file_vua_xoa.as_ref() != Some(n) && std::fs::metadata(dir.join(n)).is_ok()
+                });
+                if con_file_that {
+                    break; // còn file khác thật → thư mục không rỗng
+                }
             }
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }

@@ -345,11 +345,19 @@ fn execute_plan_sync(plan: &CleanupPlan) -> CleanupResult {
                 if std::fs::remove_dir(&dir).is_ok() || !dir.exists() {
                     break;
                 }
-            } else if con_lai
-                .iter()
-                .any(|n| !plan.to_delete.iter().any(|f| f.path == dir.join(n)))
-            {
-                break; // còn file không thuộc kế hoạch → thư mục thật không rỗng
+            } else {
+                // Chỉ dừng khi còn file THẬT không thuộc kế hoạch. Trên
+                // Windows, mục "delete pending" (handle chưa thả) có thể
+                // được liệt kê với tên khác thường (kể cả dạng 8.3) nên so
+                // tên có thể khớp nhầm thành "file lạ" và thoát sớm — nhưng
+                // mở file pending sẽ lỗi, còn file thật thì metadata OK.
+                let con_file_that = con_lai.iter().any(|n| {
+                    let p = dir.join(n);
+                    !plan.to_delete.iter().any(|f| f.path == p) && std::fs::metadata(&p).is_ok()
+                });
+                if con_file_that {
+                    break; // còn file thật không thuộc kế hoạch → thư mục không rỗng
+                }
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
@@ -657,12 +665,28 @@ mod tests {
         // 2 file cũ (3000 byte) bị xoá, còn file mới 1500 ≤ 2000.
         assert_eq!(res.deleted, 2);
         if dir.join("j_old").exists() {
-            // In còn gì trong j_old + kết quả dọn để log CI cho thấy nguyên nhân
-            // nếu vẫn hỏng trên nền tảng nào.
-            let con_lai: Vec<_> = std::fs::read_dir(dir.join("j_old"))
-                .map(|rd| rd.map(|e| e.unwrap().file_name()).collect())
+            // In chi tiết từng mục còn lại (tên, có thuộc kế hoạch không,
+            // metadata có mở được không) + danh sách đường dẫn kế hoạch —
+            // để log CI cho thấy nguyên nhân nếu vẫn hỏng trên nền tảng nào.
+            let con_lai: Vec<String> = std::fs::read_dir(dir.join("j_old"))
+                .map(|rd| {
+                    rd.map(|e| e.unwrap())
+                        .map(|e| {
+                            let p = e.path();
+                            format!(
+                                "{:?} (thuộc kế hoạch: {}, metadata: {:?})",
+                                e.file_name(),
+                                plan.to_delete.iter().any(|f| f.path == p),
+                                std::fs::metadata(&p).is_ok()
+                            )
+                        })
+                        .collect()
+                })
                 .unwrap_or_default();
-            panic!("j_old chưa bị dọn — còn {con_lai:?}; kết quả: {res:?}");
+            let ds_duong_dan: Vec<_> = plan.to_delete.iter().map(|f| f.path.display().to_string()).collect();
+            panic!(
+                "j_old chưa bị dọn — còn {con_lai:?}; kế hoạch xoá: {ds_duong_dan:?}; kết quả: {res:?}"
+            );
         }
         assert!(dir.join("j_new/c.bin").exists());
         // Sau dọn: chỉ còn 1 file.
