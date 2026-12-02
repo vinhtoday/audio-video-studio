@@ -647,16 +647,36 @@ mod tests {
         std::fs::write(dir.join("j_old/a.bin"), vec![0u8; 1500]).unwrap();
         std::fs::write(dir.join("j_old/b.bin"), vec![0u8; 1500]).unwrap();
         std::fs::write(dir.join("j_new/c.bin"), vec![0u8; 1500]).unwrap();
-        // j_old cũ hơn j_new 1 giờ.
-        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        std::fs::File::open(dir.join("j_old/a.bin"))
-            .unwrap()
-            .set_modified(past)
-            .ok();
-        std::fs::File::open(dir.join("j_old/b.bin"))
-            .unwrap()
-            .set_modified(past)
-            .ok();
+        // j_old cũ hơn j_new 1–2 giờ. PHẢI mở với quyền WRITE để set_modified
+        // hoạt động trên Windows (handle read-only không đủ quyền SetFileTime;
+        // trước đây .ok() nuốt lỗi → mtime không đổi → plan_cleanup chọn sai
+        // file — xoá c.bin mới thay vì b.bin cũ — test đỏ ngẫu nhiên trên CI
+        // Windows). Mỗi file một mtime RIÊNG để không phụ thuộc thứ tự sắp
+        // của std::sort khi mtime bằng nhau. Sau đó đọc lại để khẳng định
+        // mtime thật sự đã được set (fail ngay tại setup với thông điệp rõ).
+        let gio = std::time::Duration::from_secs(3600);
+        let now = std::time::SystemTime::now();
+        let set_mtime = |p: &std::path::Path, t: std::time::SystemTime| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(t)
+                .expect("set_modified phải thành công (Windows cần handle có quyền write)");
+        };
+        set_mtime(&dir.join("j_old/a.bin"), now - 2 * gio);
+        set_mtime(&dir.join("j_old/b.bin"), now - gio);
+        for (p, moc) in [
+            (dir.join("j_old/a.bin"), now - gio - gio / 2),
+            (dir.join("j_old/b.bin"), now - gio / 2),
+        ] {
+            let m = std::fs::metadata(&p).unwrap().modified().unwrap();
+            assert!(
+                m < moc,
+                "mtime của {} không được set như chủ ý ({m:?} ≥ {moc:?})",
+                p.display()
+            );
+        }
 
         let files = scan_library_sync(&dir);
         assert_eq!(files.len(), 3);
