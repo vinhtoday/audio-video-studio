@@ -20,7 +20,7 @@ import urllib.request
 import urllib.error
 
 BASE = os.environ.get("RVM_E2E_BASE", "http://127.0.0.1:3200")
-MEDIA = os.environ.get("RVM_E2E_MEDIA", "/home/z/my-project/e2e_media")
+MEDIA = os.environ.get("RVM_E2E_MEDIA", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_media"))
 
 
 def req(method, path, data=None, headers=None, raw=False):
@@ -83,7 +83,13 @@ def check(label, ok, detail=""):
 
 import os
 import shutil
-LIB = "library"
+# M8: settings.json + library/ theo thư mục dữ liệu của server (RVM_DATA_DIR
+# hoặc cạnh file exe) — không còn là CWD của script.
+DATA_DIR = os.environ.get(
+    "RVM_DATA_DIR",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target", "release"))
+LIB = os.path.join(DATA_DIR, "library")
+SETTINGS = os.path.join(DATA_DIR, "settings.json")
 shutil.rmtree(LIB, ignore_errors=True)
 os.makedirs(LIB, exist_ok=True)
 
@@ -98,7 +104,7 @@ st, _, s = req("PUT", "/api/settings", json.dumps(
     {"library_max_gb": 10, "library_max_files": 50}).encode(),
     {"Content-Type": "application/json"})
 check("PUT settings hợp lệ (10 GB / 50 file)", st == 200 and s.get("ok") is True)
-with open("settings.json") as f:
+with open(SETTINGS) as f:
     saved = json.load(f)
 check("settings.json được ghi đúng", saved == {"library_max_gb": 10, "library_max_files": 50}, str(saved))
 

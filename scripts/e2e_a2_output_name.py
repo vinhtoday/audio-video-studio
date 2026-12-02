@@ -20,7 +20,7 @@ import urllib.request
 import os
 
 BASE = os.environ.get("RVM_E2E_BASE", "http://127.0.0.1:3200")
-MEDIA = os.environ.get("RVM_E2E_MEDIA", "/home/z/my-project/e2e_media")
+MEDIA = os.environ.get("RVM_E2E_MEDIA", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_media"))
 NAME = "Kem chống nắng"
 
 

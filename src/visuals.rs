@@ -9,7 +9,7 @@
 //!   0.2/1/4/7.9 s của 8 s).
 //! - Ken Burns: supersample 2× rồi `zoompan` cho chuyển động mượt hơn.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::textover::{drawtext_color, FrameCtx, Reserves};
 
@@ -80,7 +80,7 @@ impl CoverMotion {
 }
 
 /// Tuỳ chọn hiệu ứng hình ảnh (JSON `visuals` trong options của job).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct VisualOptions {
     /// "none" | "wave" | "bars" | "spectrum".
     #[serde(default)]
@@ -297,7 +297,8 @@ pub fn cover_fit_filters(v: &VisualOptions, frame: &FrameCtx, duration: f64) -> 
     let (w, h) = (frame.width, frame.height);
     let even = |x: f64| ((x.round() as u64) / 2) * 2;
     let f = supersample(w, h);
-    if motion == CoverMotion::Off || f <= 1.0 || !(duration > 0.0) {
+    // `duration <= 0` hoặc NaN (tương đương `!(duration > 0)` cũ) → tắt hiệu ứng.
+    if motion == CoverMotion::Off || f <= 1.0 || duration <= 0.0 || duration.is_nan() {
         return vec![
             format!("scale={w}:{h}:force_original_aspect_ratio=increase"),
             format!("crop={w}:{h}"),

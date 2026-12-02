@@ -242,6 +242,42 @@
   .audio-card .c-meta { color: var(--dim); font-size: .73rem; margin-top: 2px; font-variant-numeric: tabular-nums; }
   .audio-card .c-idx { width: 22px; height: 22px; border-radius: 7px; font-size: .7rem; font-weight: 700;
     background: var(--accent-dim); color: var(--accent-2); display: grid; place-items: center; flex: none; }
+  /* B4: hộp trim audio — dạng sóng + 2 tay kéo (chiếm nguyên hàng dưới của thẻ). */
+  .audio-card.trimmed { border-color: rgba(45,212,191,.45); }
+  .trim-box { grid-column: 1 / -1; margin-top: 4px; user-select: none; -webkit-user-select: none;
+    display: flex; flex-direction: column; gap: 7px; }
+  .trim-wave { position: relative; height: 58px; border-radius: 8px; background: rgba(255,255,255,.035);
+    border: 1px solid var(--line); overflow: clip; overflow-clip-margin: 10px; cursor: crosshair; touch-action: none; }
+  .trim-wave canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .trim-sel { position: absolute; top: 0; bottom: 0; background: rgba(99,102,241,.2);
+    border-top: 1px solid rgba(129,140,248,.75); border-bottom: 1px solid rgba(129,140,248,.75); pointer-events: none; }
+  .trim-handle { position: absolute; top: 0; bottom: 0; width: 16px; margin-left: -8px; padding: 0; border: 0;
+    background: transparent; color: var(--accent-2); cursor: ew-resize; touch-action: none;
+    display: flex; align-items: center; justify-content: center; border-radius: 0; }
+  .trim-handle::before { content: ""; width: 5px; height: 100%; border-radius: 99px; background: var(--accent-2);
+    box-shadow: 0 0 0 2px var(--panel), 0 2px 8px rgba(0,0,0,.5); }
+  .trim-handle::after { content: ""; position: absolute; left: 50%; top: 50%; width: 3px; height: 14px;
+    margin: -7px 0 0 -1.5px; border-radius: 2px; background: #fff; opacity: .92; }
+  .trim-handle:hover::before, .trim-handle.dragging::before { background: #fff; }
+  .trim-handle:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 1px; }
+  .trim-handle[disabled], .trim-wave.disabled { cursor: not-allowed; }
+  .trim-wave.skipped, .trim-wave.error { cursor: default; }
+  .trim-msg { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; padding: 0 12px;
+    text-align: center; font-size: .72rem; line-height: 1.35; color: var(--dim); pointer-events: none; background: rgba(255,255,255,.03); }
+  .trim-wave.skipped .trim-msg, .trim-wave.error .trim-msg { display: flex; }
+  .trim-tools { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; font-size: .74rem; color: var(--dim); cursor: default; }
+  .trim-tools .trim-time { width: 86px; padding: 4px 8px; font: inherit; font-size: .76rem; font-variant-numeric: tabular-nums;
+    border: 1px solid var(--line-strong); border-radius: 6px; background: var(--panel); color: var(--text); }
+  .trim-tools .trim-sep { color: var(--faint); }
+  .trim-btn { font: inherit; font-size: .72rem; font-weight: 600; padding: 4px 10px; border-radius: 8px;
+    border: 1px solid var(--line-strong); background: var(--panel-2); color: var(--accent-2); cursor: pointer; transition: all .15s; }
+  .trim-btn:hover { border-color: var(--accent-2); background: var(--accent-dim); }
+  .trim-btn:disabled { opacity: .5; cursor: not-allowed; }
+  .trim-btn.teal { color: var(--teal); }
+  .trim-btn.teal:hover { border-color: var(--teal); background: rgba(45,212,191,.12); }
+  .trim-btn.on { background: rgba(45,212,191,.16); border-color: var(--teal); }
+  .trim-len { font-variant-numeric: tabular-nums; color: var(--dim); margin-left: auto; white-space: nowrap; }
+  .trim-len.trimmed { color: var(--teal); font-weight: 600; }
   .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.72); z-index: 90;
     display: flex; align-items: center; justify-content: center; padding: 20px; }
   .modal-backdrop[hidden] { display: none; }
@@ -465,6 +501,42 @@
   .fast-warning { display: none; margin-top: 10px; font-size: .78rem; color: var(--warn); background: var(--warn-dim);
     border: 1px solid rgba(251,191,36,.25); padding: 8px 12px; border-radius: var(--r-sm); }
   .fast-warning.show { display: block; }
+  /* C3: bộ mã hoá video + bản xem thử 10 giây. */
+  .preview-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+  .preview-row input[type="number"] { width: 86px; padding: 6px 8px; font: inherit; font-size: .8rem;
+    border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--text); }
+  .preview-row select { max-width: 100%; }
+  .job-encoder { margin-top: 8px; font-size: .74rem; color: var(--dim); display: none; }
+  .job-encoder.show { display: block; }
+  .modal-badge { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font-size: .68rem;
+    font-weight: 700; letter-spacing: .02em; color: #fff; background: linear-gradient(135deg, #f59e0b, #f97316);
+    vertical-align: middle; }
+  .modal-badge[hidden] { display: none; }
+  .modal-foot-note { margin-right: auto; font-size: .74rem; color: var(--dim); align-self: center; }
+  .modal-foot-note[hidden] { display: none; }
+  /* C4: chế độ ghép + hàng đợi. */
+  textarea#opt-merge-names { width: 100%; min-height: 84px; padding: 8px 11px; font: inherit; font-size: .8rem;
+    border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--panel); color: var(--text);
+    resize: vertical; font-family: ui-monospace, Menlo, monospace; }
+  .queue-hint { font-size: .76rem; color: var(--dim); margin: 2px 0 10px; }
+  .queue-list { display: flex; flex-direction: column; gap: 6px; }
+  .q-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line);
+    border-radius: var(--r-sm); background: var(--panel-2); flex-wrap: wrap; }
+  .q-chip { font-size: .72rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+  .q-chip.queued { color: #fbbf24; background: rgba(251,191,36,.12); }
+  .q-chip.running { color: #34d399; background: rgba(52,211,153,.12); }
+  .q-chip.done { color: #34d399; background: rgba(52,211,153,.08); }
+  .q-chip.error { color: #f87171; background: rgba(248,113,113,.12); }
+  .q-chip.cancelled { color: var(--dim); background: var(--panel); }
+  .q-label { font-size: .8rem; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; flex: 1 1 120px; }
+  .q-bar { flex: 1 1 80px; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; display: block; }
+  .q-bar i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, var(--teal), #34d399); }
+  .q-pct { font-size: .74rem; color: var(--dim); width: 40px; text-align: right; }
+  .q-btn { font-size: .74rem; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line-strong);
+    background: transparent; color: var(--dim); cursor: pointer; }
+  .q-btn:hover { color: var(--text); border-color: var(--danger); background: var(--danger-dim); }
+  .queue-empty { color: var(--dim); font-size: .8rem; padding: 14px 0; text-align: center; }
 
   /* ==================== Export + progress ==================== */
   .export-card { border: 1px solid rgba(99,102,241,.3);
@@ -825,6 +897,15 @@
     .to-top { left: 14px; bottom: 14px; width: 42px; height: 42px; }
     .hero-step.current .hs-no::before { display: none; }
   }
+
+/* C2: thanh Template kênh + hàng nhạc nền + thẻ mẫu đặt tên */
+.ctpl-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ctpl-bar select{flex:1 1 240px;min-width:0}
+.bgm-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px;padding:10px 12px;border:1px dashed var(--border,#2a3350);border-radius:12px}
+.bgm-row .bgm-info{flex:1 1 240px;min-width:0}
+.name-tokens{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;font-size:.8rem;color:var(--dim,#9aa3c0)}
+.name-tokens .tok{font-family:ui-monospace,Menlo,monospace;font-size:.78rem;padding:2px 8px;border-radius:999px;border:1px solid var(--border,#2a3350);background:transparent;color:var(--accent,#6366f1);cursor:pointer}
+.name-tokens .tok:hover{background:rgba(99,102,241,.12)}
 </style>
 </head>
 <body>
@@ -877,7 +958,24 @@
   <!-- ============ 1 CỘT TUYẾN TÍNH: 1→5 + kho ============ -->
   <div class="main-col">
 
-<div class="card" id="card-input">
+<div class="card" id="card-ctpl">
+      <div class="sec-head">
+        <div class="sec-no" style="background:rgba(244,114,182,.12);color:#f472b6;border-color:rgba(244,114,182,.3);">🏷</div>
+        <div class="sec-title">Template kênh</div>
+        <div class="sec-hint">lưu toàn bộ tuỳ chọn (không gồm file) · chọn trong danh sách để áp dụng tức thì</div>
+      </div>
+      <div class="ctpl-bar">
+        <select id="ctpl-select" aria-label="Template kênh"><option value="">— Chọn template kênh để áp dụng —</option></select>
+        <button class="btn btn-ghost" id="btn-ctpl-save" type="button">💾 Lưu mới</button>
+        <button class="btn btn-ghost" id="btn-ctpl-update" type="button">Cập nhật</button>
+        <button class="btn btn-ghost" id="btn-ctpl-delete" type="button">Xoá</button>
+        <button class="btn btn-ghost" id="btn-ctpl-export" type="button">Xuất JSON</button>
+        <button class="btn btn-ghost" id="btn-ctpl-import" type="button">Nhập JSON</button>
+        <input type="file" id="file-ctpl-import" accept=".json,application/json" hidden aria-label="Nhập file JSON template kênh">
+      </div>
+    </div>
+
+    <div class="card" id="card-input">
       <div class="sec-head">
         <div class="sec-no">1</div>
         <div class="sec-title">Nguồn — video &amp; audio</div>
@@ -899,6 +997,32 @@
       <input type="file" id="file-audio" accept="audio/*" multiple hidden aria-label="Chọn file audio nguồn">
       <div class="clips-list" id="audio-list" style="margin-top:10px;"></div>
       <div class="clips-list" id="clips-list"></div>
+      <!-- C4: cách xử lý nhiều file (chế độ ghép) + bảng đặt tên theo file nguồn. -->
+      <div class="field full" id="merge-mode-field" style="margin-top:10px;">
+        <label for="opt-merge-mode">Cách xử lý nhiều file</label>
+        <select id="opt-merge-mode">
+          <option value="sequential" selected>Nối tiếp — nhiều audio nối thành 1 video</option>
+          <option value="audio_per_video">1 audio × N video — mỗi video ghép cùng audio</option>
+          <option value="video_per_audio">N audio × video — mỗi audio ra 1 video riêng</option>
+        </select>
+        <div class="fast-note" id="merge-mode-note" style="margin-top:8px;"></div>
+      </div>
+      <div class="field full" id="merge-names-field" style="margin-top:8px;" hidden>
+        <label for="opt-merge-names">Bảng đặt tên theo file nguồn (mỗi dòng: nguồn, tên sản phẩm — CSV hoặc Tab)</label>
+        <textarea id="opt-merge-names" rows="4" placeholder="tap-1.mp3, Hè 2026&#10;tap-2.mp3, Đông 2026"></textarea>
+        <div class="fast-note" style="margin-top:6px;">Bỏ trống → dùng "Tên sản phẩm" chung + số thứ tự (…_1, …_2). Không khớp bảng → dùng tên file nguồn đã làm sạch.</div>
+      </div>
+      <!-- C2: nhạc nền — 1 file tuỳ chọn, tự lặp nếu ngắn hơn radio, fade-in 1s / fade-out 2s. -->
+      <div class="bgm-row" id="bgm-row">
+        <div class="bgm-info">
+          <div class="dz-title" style="font-size:.95rem;">🎵 Nhạc nền (tuỳ chọn)</div>
+          <div class="dz-sub">1 file MP3/WAV/M4A… — tự lặp nếu ngắn hơn radio, cắt nếu dài hơn, fade-in 1s / fade-out 2s</div>
+        </div>
+        <button class="btn btn-ghost" id="btn-bgm-pick" type="button">Chọn file nhạc nền</button>
+        <button class="btn btn-ghost" id="btn-bgm-remove" type="button" hidden>Gỡ</button>
+        <input type="file" id="file-bgm" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac" hidden aria-label="Chọn file nhạc nền">
+        <div class="file-badge" id="bgm-badge" style="flex-basis:100%;" hidden></div>
+      </div>
       <div class="loop-note" id="loop-note" hidden></div>
     </div>
 
@@ -1199,8 +1323,27 @@
       <div class="tab-panel" id="tab-mix">
         <div class="fields">
           <div class="field">
-            <label for="opt-volume">Âm lượng — <span class="value" id="volume-value">100%</span></label>
+            <label for="opt-volume">Âm lượng radio — <span class="value" id="volume-value">100%</span></label>
             <input type="range" id="opt-volume" min="0" max="200" step="5" value="100">
+          </div>
+          <!-- C2: nhạc nền + ducking + chuẩn hoá âm lượng (tham số ducking/loudnorm nằm trong "Nâng cao"). -->
+          <div class="field">
+            <label for="opt-bgm-volume">Âm lượng nhạc nền — <span class="value" id="bgm-volume-value">15%</span></label>
+            <input type="range" id="opt-bgm-volume" min="0" max="100" step="5" value="15">
+          </div>
+          <div class="field full">
+            <div class="checkbox-row"><input type="checkbox" id="opt-ducking"> <label for="opt-ducking">Ducking — hạ nhạc nền khi radio có tiếng</label></div>
+            <div class="viz-opts" id="duck-opts" hidden>
+              <div class="field"><label for="opt-duck-threshold">Ngưỡng — <span class="value" id="duck-threshold-value">-26 dB</span></label><input type="range" id="opt-duck-threshold" min="-60" max="0" step="1" value="-26" aria-label="Ngưỡng ducking (dB)"></div>
+              <div class="field"><label for="opt-duck-ratio">Tỷ lệ nén — <span class="value" id="duck-ratio-value">6:1</span></label><input type="range" id="opt-duck-ratio" min="1" max="20" step="0.5" value="6" aria-label="Tỷ lệ nén ducking"></div>
+              <div class="field"><label for="opt-duck-attack">Attack — <span class="value" id="duck-attack-value">20 ms</span></label><input type="range" id="opt-duck-attack" min="1" max="2000" step="1" value="20" aria-label="Attack ducking (ms)"></div>
+              <div class="field"><label for="opt-duck-release">Release — <span class="value" id="duck-release-value">400 ms</span></label><input type="range" id="opt-duck-release" min="10" max="5000" step="10" value="400" aria-label="Release ducking (ms)"></div>
+            </div>
+            <div class="checkbox-row"><input type="checkbox" id="opt-loudnorm"> <label for="opt-loudnorm">Chuẩn hoá âm lượng (loudnorm — mọi video cùng độ lớn)</label></div>
+            <div class="viz-opts" id="loudnorm-opts" hidden>
+              <div class="field"><label for="opt-loudnorm-i">Độ lớn mục tiêu — <span class="value" id="loudnorm-i-value">-14 LUFS</span></label><input type="range" id="opt-loudnorm-i" min="-30" max="-5" step="0.5" value="-14" aria-label="Độ lớn mục tiêu loudnorm (LUFS)"></div>
+              <div class="checkbox-row"><input type="checkbox" id="opt-loudnorm-precise"> <label for="opt-loudnorm-precise">Chế độ chính xác (đo rồi áp dụng — 2 lượt, chậm hơn, sát mục tiêu hơn)</label></div>
+            </div>
           </div>
           <div class="field">
             <label for="opt-fade">Fade-out cuối bài — <span class="value" id="fade-value">0 giây</span></label>
@@ -1209,6 +1352,10 @@
           <div class="field">
             <label for="opt-xfade">Chuyển cảnh giữa clip — <span class="value" id="xfade-value">Tắt</span></label>
             <input type="range" id="opt-xfade" min="0" max="1" step="0.25" value="0">
+          </div>
+          <div class="field">
+            <label for="opt-loop-crossfade">Crossfade điểm nối khi lặp — <span class="value" id="loop-crossfade-value">0.5 giây</span></label>
+            <input type="range" id="opt-loop-crossfade" min="0" max="2" step="0.1" value="0.5" aria-describedby="loop-note">
           </div>
           <div class="field" id="opt-transition-field">
             <label for="opt-transition">Hiệu ứng chuyển</label>
@@ -1232,6 +1379,8 @@
   <div class="field"><label for="opt-viz-opacity">Độ mờ — <span class="value" id="viz-opacity-value">90%</span></label><input type="range" id="opt-viz-opacity" min="0" max="100" step="1" value="90" aria-label="Độ mờ visualizer theo phần trăm"></div>
 </div>
 <div class="field"><label for="opt-quality">Chất lượng video</label><select id="opt-quality"><option value="balanced">Cân bằng (mặc định)</option><option value="high">Cao — nét hơn, chậm hơn</option><option value="fast">Nhanh — file nhỏ hơn</option></select></div>
+<!-- C3: bộ mã hoá video — server dò GPU lúc khởi động (thử encode 1 khung thật); danh sách GPU đổ từ GET /api/encoders. -->
+<div class="field"><label for="opt-encoder">Bộ mã hoá video</label><select id="opt-encoder"><option value="auto">Tự động (ưu tiên GPU nếu dùng được)</option><option value="cpu">CPU (libx264)</option></select><div class="fast-note" id="encoder-note" style="margin-top:6px;"></div></div>
             <div class="fast-warning" id="fast-warning"></div>
           </div>
         </div>
@@ -1250,7 +1399,22 @@
         <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:.8rem;">
           <input type="checkbox" id="opt-name-strip" style="vertical-align:-2px;">Bỏ dấu tiếng Việt (Kem chống nắng → Kem-chong-nang)
         </label>
+        <!-- C2: mẫu đặt tên {ten} {preset} {ngay} {phan} — trống hoặc {ten} = đặt tên như cũ. -->
+        <label for="opt-name-pattern" style="display:block;margin-top:10px;">Mẫu đặt tên file</label>
+        <input type="text" id="opt-name-pattern" placeholder="{ten}" maxlength="120" autocomplete="off" aria-describedby="name-pattern-hint" style="font-family:ui-monospace,Menlo,monospace;">
+        <div class="name-tokens" id="name-tokens"><span>Thẻ:</span></div>
+        <div class="fast-note" id="name-pattern-hint">Để trống hoặc {ten} = đặt tên như cũ (chỉ Tên sản phẩm). VD {ten}_{ngay} → Kem-chong-nang_2026-12-01.mp4 · {ten}_phan{phan} → Kem-chong-nang_phan1.mp4</div>
         <div class="file-badge" id="name-preview" style="background:rgba(99,102,241,.08);color:var(--accent);white-space:normal;"></div>
+      </div>
+      <!-- C3: xem thử 10 giây — đúng chuỗi filter bản xuất ở khung 540, preset ultrafast; file tạm không vào kho, tự xoá sau 10 phút. -->
+      <div class="field full" id="preview-field" style="margin-bottom:10px;">
+        <label for="opt-preview-start">Xem thử 10 giây — bắt đầu từ giây</label>
+        <div class="preview-row">
+          <input type="number" id="opt-preview-start" min="0" step="1" value="0" aria-describedby="preview-hint">
+          <select id="opt-preview-preset" aria-label="Preset dùng cho bản xem thử"></select>
+          <button class="btn btn-ghost" id="btn-preview" type="button" disabled>👁 Xem thử 10 giây</button>
+        </div>
+        <div class="fast-note" id="preview-hint">Render đúng chuỗi filter của bản xuất (khung, chữ, phụ đề, watermark, visualizer, thanh tiến độ, nhạc nền) ở độ phân giải thấp. Bản xem thử không vào kho video và tự xoá sau 10 phút.</div>
       </div>
       <div class="export-actions">
         <button class="btn btn-primary" id="btn-export" disabled>🚀 Xuất video</button>
@@ -1266,9 +1430,20 @@
         </div>
         <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
         <div class="child-list" id="child-list"></div>
+        <div class="job-encoder" id="job-encoder"></div>
       </div>
       <div class="error-box" id="error-box" role="alert" aria-live="polite"></div>
     </div>
+    <div class="card" id="card-queue">
+      <div class="sec-head">
+        <div class="sec-no" style="background:rgba(251,191,36,.12);color:var(--warn);border-color:rgba(251,191,36,.3);">⏳</div>
+        <div class="sec-title">Hàng đợi</div>
+        <button class="lib-head-btn" id="queue-cancel-all" type="button" style="display:none;">✖ Huỷ tất cả</button>
+      </div>
+      <div class="queue-hint" id="queue-hint">Đang tải hàng đợi…</div>
+      <div class="queue-list" id="queue-list"></div>
+    </div>
+
     <div class="card" id="card-library">
       <div class="sec-head">
         <div class="sec-no" style="background:rgba(45,212,191,.12);color:var(--teal);border-color:rgba(45,212,191,.3);">📼</div>
@@ -1308,10 +1483,12 @@
   <div class="modal-box">
     <div class="modal-head">
       <div class="modal-title" id="video-modal-title">Xem video</div>
+      <span class="modal-badge" id="video-modal-badge" hidden style="margin-left:auto;">Bản xem thử</span>
       <button class="icon-btn" id="video-modal-close" type="button" title="Đóng">×</button>
     </div>
     <video id="video-modal-player" controls playsinline></video>
     <div class="modal-foot">
+      <span class="modal-foot-note" id="video-modal-note" hidden></span>
       <a class="btn btn-success" id="video-modal-dl" download>⬇ Tải xuống</a>
     </div>
   </div>
@@ -1331,6 +1508,7 @@
     fitMode: "cover",
     busy: false,
     jobId: null,
+    jobIds: [],
     pollTimer: null,
     subFile: null,
     logoFile: null,
@@ -1338,6 +1516,11 @@
     tplAccent: null,
     logoURL: null,
     fontUploads: new Map(),
+    // C2: font upload đang được chọn (từ ô upload hoặc từ template kênh), nhạc nền, template đang chọn.
+    fontPick: null,
+    bgmFile: null,
+    ctplSlug: null,
+    ctplName: null,
     fonts: [],
     // B2: chế độ khi audio dài hơn giới hạn preset ("cut" | "split"), vị trí
     // nhãn "Phần i/n", và điểm cắt kéo tay theo preset id (chỉ giữ khi độ
@@ -1345,6 +1528,11 @@
     splitMode: "cut",
     labelPosition: "top",
     manualCuts: {},
+    // B4: ghi chú từ server (crossfade bị tắt/giảm vì chuỗi ngắn…) đã toast — mỗi ghi chú một lần.
+    shownNotes: new Set(),
+    // C3: encoder server dò được (GET /api/encoders) + job đang chạy là bản xem thử.
+    encoders: [],
+    jobIsPreview: false,
   };
 
   // ======================================================= tiện ích
@@ -1515,7 +1703,10 @@
     const name = $("opt-name").value.trim();
     const strip = $("opt-name-strip").checked;
     const presets = [...state.selectedPresets];
-    if (!name) {
+    // C2: mẫu đặt tên tuỳ chọn (khác rỗng/{ten}) → vẫn xem trước khi chưa có Tên sản phẩm.
+    const pattern = $("opt-name-pattern").value.trim();
+    const custom = !!pattern && pattern !== "{ten}";
+    if (!name && !custom) {
       box.hidden = false;
       box.textContent = presets.length
         ? "Để trống → dùng tên mặc định (radio_<preset>)."
@@ -1526,9 +1717,15 @@
       const res = await fetch("/api/output-names", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ output_name: name, strip, presets }),
+        body: JSON.stringify(patternPayload(name, strip, presets, pattern, custom)),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        if (custom) {
+          const e = await res.json().catch(() => ({}));
+          box.textContent = `⚠ ${e.error || "Mẫu đặt tên không hợp lệ."}`;
+        }
+        return;
+      }
       const data = await res.json();
       if (data.fallback) {
         box.textContent = "Tên sau khi làm sạch rỗng → dùng tên mặc định.";
@@ -1537,6 +1734,9 @@
       const parts = [];
       // B2: chế độ chia phần → preset vượt giới hạn sinh N file "_phan1…_phanN".
       const label = (f) => {
+        if (Array.isArray(f.parts) && f.parts.length > 1) {
+          return `📁 ${f.parts[0]} … ${f.parts[f.parts.length - 1]} (${f.parts.length} phần)`;
+        }
         const p = state.presets.find((x) => x.id === f.preset_id);
         if (state.splitMode !== "split" || !state.audioDuration || !p || !p.max_duration_sec || state.audioDuration <= p.max_duration_sec) {
           return `📁 ${f.name}`;
@@ -1898,37 +2098,51 @@
   function addAudioFile(file) {
     const probeAudio = document.createElement("audio");
     probeAudio.preload = "metadata";
-    const entry = { file, duration: 0 };
+    // B4: entry giữ cả URL object (dùng chung cho probe + nghe thử đoạn) và trim riêng của file.
+    // Bỏ file → mất trim của file đó; thêm file mới → không có trim.
+    const entry = { file, duration: 0, url: URL.createObjectURL(file), trim: null, peaks: null, waveState: null, silenceBusy: false };
     state.audioFiles.push(entry);
     // Gắn listener TRƯỚC khi gán src: file nhỏ load metadata gần như tức thời.
     probeAudio.addEventListener("loadedmetadata", () => {
       entry.duration = probeAudio.duration || 0;
-      updateAudioTotals();
-      renderAudioList();
-      updateLoopNote();
-      updateDurationWarnings();
-      updateStats();
-      refreshExportButton();
+      onAudioChanged(true);
+      loadWaveform(entry);
     });
-    probeAudio.src = URL.createObjectURL(file);
+    probeAudio.src = entry.url;
     renderAudioList();
     $("dz-audio").classList.add("has-file");
     updateStats();
     refreshExportButton();
   }
 
+  // B4: độ dài sau trim của một file (không trim → cả file).
+  function audioLen(a) {
+    return a.trim ? a.trim.end - a.trim.start : (a.duration || 0);
+  }
   function updateAudioTotals() {
-    state.audioDuration = state.audioFiles.reduce((s, a) => s + (a.duration || 0), 0);
+    // Tổng dùng độ dài SAU trim → cảnh báo giới hạn / chia phần / lặp đều tính theo số này.
+    state.audioDuration = state.audioFiles.reduce((s, a) => s + audioLen(a), 0);
   }
 
-  function removeAudio(index) {
-    state.audioFiles.splice(index, 1);
+  // Đổi audio (thêm/bỏ/trim) → làm mới mọi thứ phụ thuộc độ dài audio. `structural`
+  // = danh sách thẻ cần dựng lại; kéo tay trim thì chỉ vẽ lại tại chỗ (không mất focus).
+  function onAudioChanged(structural) {
     updateAudioTotals();
-    renderAudioList();
+    if (structural) renderAudioList();
+    else state.audioFiles.forEach(paintTrimBox);
     updateLoopNote();
     updateDurationWarnings();
     updateStats();
     refreshExportButton();
+  }
+
+  function removeAudio(index) {
+    const [a] = state.audioFiles.splice(index, 1);
+    if (a) {
+      if (trimPreview && trimPreview.entry === a) stopTrimPreview();
+      URL.revokeObjectURL(a.url);
+    }
+    onAudioChanged(true);
   }
 
   let audioDragIndex = null;
@@ -1954,7 +2168,7 @@
       name.title = a.file.name;
       const meta = document.createElement("div");
       meta.className = "c-meta";
-      meta.innerHTML = `<span>${formatBytes(a.file.size)}</span><span> · ${formatDuration(a.duration)}</span>`;
+      meta.innerHTML = `<span>${formatBytes(a.file.size)}</span> · <span class="c-dur">${formatDuration(a.duration)}</span>`;
       info.appendChild(name);
       info.appendChild(meta);
       card.appendChild(info);
@@ -1969,8 +2183,11 @@
         removeAudio(i);
       });
       card.appendChild(remove);
+      card.appendChild(buildTrimBox(a));
 
       card.addEventListener("dragstart", (e) => {
+        // B4: đang bấm trong hộp trim thì không kéo thẻ (tay kéo đã chiếm pointer).
+        if (!card.draggable) { e.preventDefault(); return; }
         audioDragIndex = i;
         card.classList.add("dragging");
         e.dataTransfer.effectAllowed = "move";
@@ -1999,7 +2216,367 @@
       list.appendChild(card);
     });
     $("dz-audio").classList.toggle("has-file", state.audioFiles.length > 0);
+    // B4: vẽ trim sau khi layout có kích thước thật (canvas cần clientWidth).
+    requestAnimationFrame(() => state.audioFiles.forEach(paintTrimBox));
   }
+
+  // ======================================================= B4: trim audio — dạng sóng + 2 tay kéo
+  const TRIM_MIN_SEC = 1;                   // khớp ffmpeg::TRIM_MIN_SEC (server trả 400 nếu ngắn hơn)
+  const TRIM_EDGE_SNAP = 0.05;              // tay sát mép file → coi như không trim mép đó (không fade ở mép gốc)
+  const WAVE_MAX_BYTES = 200 * 1024 * 1024; // > 200MB: bỏ qua vẽ dạng sóng, chỉ nhập số
+  const WAVE_MAX_SEC = 90 * 60;             // PCM giải mã > ~1.9GB (float32 stereo 44.1k) — cũng bỏ vẽ
+  const WAVE_BUCKETS = 1200;
+  const WAVE_SAMPLE_STEP_MAX = 2000000;     // tối đa ~2 triệu mẫu khi lấy đỉnh (đủ mịn, không khóa UI)
+  let waveCtx = null;
+
+  function fmtTrim(sec) {
+    if (!Number.isFinite(sec) || sec < 0) sec = 0;
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec - h * 3600 - m * 60;
+    const ss = s.toFixed(1).padStart(4, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${String(m).padStart(2, "0")}:${ss}`;
+  }
+  // Nhận "ss", "ss.s", "m:ss", "mm:ss.s", "h:mm:ss(.s)"; dấu phẩy thập phân cũng OK.
+  function parseTrimTime(str) {
+    const parts = String(str).trim().replace(",", ".").split(":");
+    if (parts.length > 3 || parts.some((p) => p === "")) return NaN;
+    const nums = parts.map(Number);
+    if (nums.some((n) => !Number.isFinite(n) || n < 0)) return NaN;
+    for (let i = 1; i < nums.length; i++) if (nums[i] >= 60) return NaN;
+    return nums.reduce((acc, n) => acc * 60 + n, 0);
+  }
+
+  function trimRange(a) {
+    return a.trim ? [a.trim.start, a.trim.end] : [0, a.duration || 0];
+  }
+  // Đặt một mép (theo giây), kẹp trong [0, duration] và giữ đoạn ≥ 1 giây.
+  function setTrimSide(a, side, value) {
+    const d = a.duration || 0;
+    if (d < TRIM_MIN_SEC || !Number.isFinite(value)) return;
+    const [s, e] = trimRange(a);
+    if (side === "start") applyTrim(a, Math.min(Math.max(0, value), e - TRIM_MIN_SEC), e);
+    else applyTrim(a, s, Math.max(Math.min(d, value), s + TRIM_MIN_SEC));
+  }
+  // Dời cả đoạn giữ nguyên độ dài.
+  function moveTrim(a, start, end) {
+    const d = a.duration || 0;
+    const len = end - start;
+    if (len <= 0 || len > d) return;
+    const s = Math.min(Math.max(0, start), d - len);
+    applyTrim(a, s, s + len);
+  }
+  function applyTrim(a, start, end) {
+    const d = a.duration || 0;
+    const s = start <= TRIM_EDGE_SNAP ? 0 : start;
+    const e = end >= d - TRIM_EDGE_SNAP ? d : end;
+    const next = s <= 0 && e >= d ? null : { start: s, end: e };
+    const cur = a.trim;
+    if (cur === null && next === null) return;
+    if ((cur === null) !== (next === null)) { a.trim = next; onAudioChanged(false); return; }
+    if (cur && next && cur.start === next.start && cur.end === next.end) return;
+    a.trim = next;
+    onAudioChanged(false);
+  }
+
+  // ---- dạng sóng: Web Audio decodeAudioData → đỉnh theo bucket
+  function computePeaks(buf) {
+    const ch0 = buf.getChannelData(0);
+    const ch1 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : null;
+    const n = ch0.length;
+    const step = Math.max(1, Math.floor(n / WAVE_SAMPLE_STEP_MAX));
+    const buckets = Math.max(1, Math.min(WAVE_BUCKETS, Math.floor(n / step)));
+    const peaks = new Float32Array(buckets);
+    let mx = 0;
+    for (let i = 0; i < n; i += step) {
+      const v = Math.abs(ch0[i]) + (ch1 ? Math.abs(ch1[i]) : 0);
+      const b = Math.min(buckets - 1, Math.floor((i / n) * buckets));
+      if (v > peaks[b]) peaks[b] = v;
+      if (v > mx) mx = v;
+    }
+    const g = 1 / Math.max(mx, 0.05);
+    for (let b = 0; b < buckets; b++) peaks[b] = Math.min(1, peaks[b] * g);
+    return peaks;
+  }
+  async function loadWaveform(a) {
+    if (a.waveState !== null) return;
+    if (a.file.size > WAVE_MAX_BYTES || (a.duration || 0) > WAVE_MAX_SEC) { a.waveState = "skipped"; paintTrimBox(a); return; }
+    a.waveState = "loading";
+    paintTrimBox(a);
+    try {
+      if (!waveCtx) waveCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const buf = await waveCtx.decodeAudioData(await a.file.arrayBuffer());
+      a.peaks = computePeaks(buf);
+      a.waveState = "ready";
+    } catch {
+      a.waveState = "error";
+    }
+    paintTrimBox(a);
+  }
+  function drawWave(a, wave, s, e, d) {
+    const canvas = wave.querySelector("canvas");
+    const dpr = window.devicePixelRatio || 1;
+    const W = wave.clientWidth, H = wave.clientHeight;
+    if (!W || !H) return;
+    const cw = Math.round(W * dpr), chh = Math.round(H * dpr);
+    if (canvas.width !== cw || canvas.height !== chh) { canvas.width = cw; canvas.height = chh; }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const mid = H / 2;
+    if (!a.peaks || !d) {
+      ctx.fillStyle = "rgba(148,163,184,.28)";
+      ctx.fillRect(0, mid - 1, W, 2);
+      return;
+    }
+    const n = a.peaks.length;
+    const hs = new Float32Array(W);
+    for (let x = 0; x < W; x++) {
+      const b0 = Math.floor((x / W) * n);
+      const b1 = Math.max(b0 + 1, Math.floor(((x + 1) / W) * n));
+      let mx = 0;
+      for (let b = b0; b < b1; b++) if (a.peaks[b] > mx) mx = a.peaks[b];
+      hs[x] = Math.max(1, mx * (H - 6));
+    }
+    const paint = (color) => {
+      ctx.fillStyle = color;
+      for (let x = 0; x < W; x++) ctx.fillRect(x, mid - hs[x] / 2, 1, hs[x]);
+    };
+    paint("rgba(148,163,184,.38)");
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect((s / d) * W, 0, Math.max(0, ((e - s) / d) * W), H);
+    ctx.clip();
+    paint("rgba(129,140,248,.95)");
+    ctx.restore();
+  }
+
+  // ---- dựng hộp trim cho thẻ audio
+  function buildTrimBox(a) {
+    const box = document.createElement("div");
+    box.className = "trim-box";
+    box.innerHTML = `
+      <div class="trim-wave" data-testid="trim-wave">
+        <canvas aria-hidden="true"></canvas>
+        <div class="trim-sel" aria-hidden="true"></div>
+        <div class="trim-msg" aria-live="polite"></div>
+        <button type="button" class="trim-handle" data-side="start" role="slider" aria-label="Điểm bắt đầu đoạn giữ" aria-valuemin="0"></button>
+        <button type="button" class="trim-handle" data-side="end" role="slider" aria-label="Điểm kết thúc đoạn giữ" aria-valuemin="0"></button>
+      </div>
+      <div class="trim-tools">
+        <input class="trim-time" data-side="start" type="text" inputmode="decimal" aria-label="Bắt đầu đoạn giữ (mm:ss.s)" spellcheck="false" autocomplete="off">
+        <span class="trim-sep">→</span>
+        <input class="trim-time" data-side="end" type="text" inputmode="decimal" aria-label="Kết thúc đoạn giữ (mm:ss.s)" spellcheck="false" autocomplete="off">
+        <button type="button" class="trim-btn teal" data-act="preview" title="Nghe thử đoạn đã chọn">▶ Nghe thử đoạn</button>
+        <button type="button" class="trim-btn" data-act="silence" title="Dò im lặng đầu/cuối (silencedetect) và tự đặt điểm trim">✂ Cắt im lặng đầu/cuối</button>
+        <button type="button" class="trim-btn" data-act="reset" title="Bỏ trim — dùng cả file">Đặt lại</button>
+        <span class="trim-len"></span>
+      </div>`;
+    attachTrimBox(box, a);
+    return box;
+  }
+  function cardOf(a) {
+    const i = state.audioFiles.indexOf(a);
+    return i >= 0 ? $("audio-list").children[i] || null : null;
+  }
+  // Vẽ lại một hộp trim theo trạng thái entry (tay, vùng chọn, ô giờ, nhãn, sóng).
+  function paintTrimBox(a) {
+    const card = cardOf(a);
+    const box = card && card.querySelector(".trim-box");
+    if (!box) return;
+    const d = a.duration || 0;
+    const [s, e] = trimRange(a);
+    // Không có dạng sóng (file > 200MB / > 90 phút, hoặc giải mã lỗi) → chỉ nhập số, tắt tay kéo.
+    const skipped = a.waveState === "skipped", waveErr = a.waveState === "error";
+    const noWave = skipped || waveErr;
+    const disabled = d < TRIM_MIN_SEC;
+    const pct = (t) => `${d ? (t / d) * 100 : 0}%`;
+    const wave = box.querySelector(".trim-wave");
+    wave.classList.toggle("disabled", disabled);
+    wave.classList.toggle("skipped", skipped);
+    wave.classList.toggle("error", waveErr);
+    box.querySelector(".trim-msg").textContent = skipped
+      ? "File quá lớn (> 200MB hoặc > 90 phút) — không vẽ dạng sóng. Nhập thời gian bên dưới để chọn đoạn."
+      : waveErr ? "Không giải mã được dạng sóng — nhập thời gian bên dưới để chọn đoạn." : "";
+    box.querySelector(".trim-sel").style.left = pct(s);
+    box.querySelector(".trim-sel").style.width = `${d ? ((e - s) / d) * 100 : 100}%`;
+    for (const [side, val] of [["start", s], ["end", e]]) {
+      const h = box.querySelector(`.trim-handle[data-side="${side}"]`);
+      h.style.left = pct(val);
+      h.disabled = disabled || noWave;
+      h.setAttribute("aria-valuemax", d.toFixed(2));
+      h.setAttribute("aria-valuenow", val.toFixed(2));
+      h.setAttribute("aria-valuetext", fmtTrim(val));
+      const inp = box.querySelector(`.trim-time[data-side="${side}"]`);
+      inp.disabled = disabled;
+      if (document.activeElement !== inp) inp.value = fmtTrim(val);
+    }
+    const len = box.querySelector(".trim-len");
+    if (a.trim) { len.textContent = `giữ ${fmtTrim(e - s)} / ${fmtTrim(d)}`; len.classList.add("trimmed"); }
+    else { len.textContent = d ? `toàn file · ${fmtTrim(d)}` : "đang đọc…"; len.classList.remove("trimmed"); }
+    card.classList.toggle("trimmed", !!a.trim);
+    const durEl = card.querySelector(".c-dur");
+    if (durEl) durEl.textContent = a.trim ? `giữ ${formatDuration(e - s)} của ${formatDuration(d)}` : formatDuration(d);
+    box.querySelector('.trim-btn[data-act="reset"]').disabled = !a.trim;
+    box.querySelector('.trim-btn[data-act="preview"]').disabled = disabled;
+    box.querySelector('.trim-btn[data-act="silence"]').disabled = disabled || a.silenceBusy;
+    wave.title = a.waveState === "skipped" ? "File > 200MB — không vẽ dạng sóng, nhập thời gian để chọn đoạn"
+      : a.waveState === "error" ? "Không giải mã được dạng sóng — nhập thời gian để chọn đoạn"
+      : a.waveState === "loading" ? "Đang vẽ dạng sóng…" : "Kéo 2 tay để chọn đoạn giữ (phím ← → ±0.1s, Shift ±1s)";
+    drawWave(a, wave, s, e, d);
+  }
+  function attachTrimBox(box, a) {
+    const wave = box.querySelector(".trim-wave");
+    let drag = null; // { side: "start"|"end"|"move", pointerId, offStart, offEnd }
+    const timeAt = (clientX) => {
+      const r = wave.getBoundingClientRect();
+      return Math.min(Math.max(0, (clientX - r.left) / Math.max(1, r.width)), 1) * (a.duration || 0);
+    };
+    const card = () => box.closest(".audio-card");
+    wave.addEventListener("pointerdown", (e) => {
+      if ((a.duration || 0) < TRIM_MIN_SEC) return;
+      if (a.waveState === "skipped" || a.waveState === "error") return; // không có sóng → chỉ nhập số
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      e.preventDefault();
+      if (card()) card().draggable = false;
+      const t = timeAt(e.clientX);
+      const [s, en] = trimRange(a);
+      let handle = e.target.closest(".trim-handle");
+      // Tay kéo ở sát mép: bấm đúng tâm tay (chính là mép sóng) có thể trúng canvas → xét theo khoảng cách
+      // pixel tới tâm tay (≤ 10px) để luôn thấy là đang nắm tay kéo, không phải dời cả đoạn.
+      if (!handle && a.duration > 0) {
+        const r = wave.getBoundingClientRect();
+        const dx = (v) => Math.abs(e.clientX - (r.left + (v / a.duration) * r.width));
+        const ds = dx(s), de = dx(en);
+        if (Math.min(ds, de) <= 10) handle = box.querySelector(`.trim-handle[data-side="${ds <= de ? "start" : "end"}"]`);
+      }
+      if (handle) drag = { side: handle.dataset.side };
+      else if (t > s && t < en) drag = { side: "move", offStart: t - s, offEnd: en - t };
+      else drag = { side: Math.abs(t - s) <= Math.abs(t - en) ? "start" : "end" };
+      drag.pointerId = e.pointerId;
+      drag.handle = box.querySelector(`.trim-handle[data-side="${drag.side}"]`);
+      try { wave.setPointerCapture(e.pointerId); } catch { /* trình duyệt không hỗ trợ */ }
+      if (drag.handle) { drag.handle.classList.add("dragging"); drag.handle.focus({ preventScroll: true }); }
+      if (drag.side === "move") moveTrim(a, t - drag.offStart, t + drag.offEnd);
+      else setTrimSide(a, drag.side, t);
+    });
+    wave.addEventListener("pointermove", (e) => {
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      const t = timeAt(e.clientX);
+      if (drag.side === "move") moveTrim(a, t - drag.offStart, t + drag.offEnd);
+      else setTrimSide(a, drag.side, t);
+    });
+    const end = (e) => {
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      if (drag.handle) drag.handle.classList.remove("dragging");
+      if (card()) card().draggable = true;
+      drag = null;
+    };
+    wave.addEventListener("pointerup", end);
+    wave.addEventListener("pointercancel", end);
+    // Bàn phím trên tay kéo: ← → ±0.1s (Shift ±1s), Home/End = mép cuối có thể của tay đó.
+    for (const h of box.querySelectorAll(".trim-handle")) {
+      h.addEventListener("keydown", (e) => {
+        const side = h.dataset.side;
+        const [s, en] = trimRange(a);
+        const cur = side === "start" ? s : en;
+        const step = e.shiftKey ? 1 : 0.1;
+        let next = null;
+        if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = cur - step;
+        else if (e.key === "ArrowRight" || e.key === "ArrowUp") next = cur + step;
+        else if (e.key === "Home") next = side === "start" ? 0 : s + TRIM_MIN_SEC;
+        else if (e.key === "End") next = side === "start" ? en - TRIM_MIN_SEC : a.duration;
+        else return;
+        e.preventDefault();
+        setTrimSide(a, side, next);
+      });
+    }
+    // Ô nhập mm:ss.s: áp dụng khi rời ô / Enter; sai định dạng → báo và hiện lại giá trị cũ.
+    for (const inp of box.querySelectorAll(".trim-time")) {
+      inp.addEventListener("change", () => {
+        const v = parseTrimTime(inp.value);
+        if (!Number.isFinite(v)) {
+          paintTrimBox(a);
+          toast("Thời gian không hợp lệ — nhập dạng mm:ss.s (vd. 00:12.5).", "err");
+          return;
+        }
+        setTrimSide(a, inp.dataset.side, v);
+        paintTrimBox(a);
+      });
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); });
+      inp.addEventListener("pointerdown", (e) => e.stopPropagation());
+    }
+    box.querySelector('.trim-btn[data-act="reset"]').addEventListener("click", () => applyTrim(a, 0, a.duration));
+    box.querySelector('.trim-btn[data-act="preview"]').addEventListener("click", () => previewTrim(a, box));
+    box.querySelector('.trim-btn[data-act="silence"]').addEventListener("click", () => detectSilence(a, box));
+  }
+
+  // ---- nghe thử đoạn đã chọn (dừng đúng điểm end bằng rAF)
+  const trimPlayer = new Audio();
+  trimPlayer.preload = "metadata";
+  let trimPreview = null; // { entry, end, raf, btn }
+  function stopTrimPreview() {
+    if (!trimPreview) return;
+    cancelAnimationFrame(trimPreview.raf);
+    if (trimPreview.btn) { trimPreview.btn.classList.remove("on"); trimPreview.btn.textContent = "▶ Nghe thử đoạn"; }
+    trimPlayer.pause();
+    trimPreview = null;
+  }
+  function previewTrim(a, box) {
+    if (trimPreview && trimPreview.entry === a) { stopTrimPreview(); return; }
+    stopTrimPreview();
+    document.dispatchEvent(new CustomEvent("rvm-trim-preview")); // dừng mini player của thẻ khác
+    const [, e] = trimRange(a);
+    const btn = box.querySelector('.trim-btn[data-act="preview"]');
+    const start = () => {
+      try { trimPlayer.currentTime = a.trim ? a.trim.start : 0; } catch { /* chưa seek được */ }
+      trimPlayer.play().catch(() => {});
+      trimPreview = { entry: a, end: e, btn, raf: 0 };
+      btn.classList.add("on");
+      btn.textContent = "⏸ Dừng nghe";
+      const tick = () => {
+        if (!trimPreview) return;
+        if (trimPlayer.currentTime >= trimPreview.end || trimPlayer.ended) { stopTrimPreview(); return; }
+        trimPreview.raf = requestAnimationFrame(tick);
+      };
+      tick();
+    };
+    trimPlayer.src = a.url;
+    if (trimPlayer.readyState >= 1) start();
+    else trimPlayer.addEventListener("loadedmetadata", start, { once: true });
+  }
+  document.addEventListener("rvm-mini-playing", stopTrimPreview);
+
+  // ---- cắt im lặng đầu/cuối: server chạy silencedetect (POST /api/audio-silence) → tự đặt trim
+  async function detectSilence(a, box) {
+    if (a.silenceBusy) return;
+    a.silenceBusy = true;
+    const btn = box.querySelector('.trim-btn[data-act="silence"]');
+    const old = btn.textContent;
+    btn.textContent = "Đang dò…";
+    paintTrimBox(a);
+    try {
+      const form = new FormData();
+      form.append("audio", a.file, a.file.name);
+      const res = await fetch("/api/audio-silence", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Lỗi HTTP ${res.status}`);
+      const d = a.duration || data.duration || 0;
+      if (Math.abs(data.start) < 0.05 && Math.abs(data.end - d) < 0.05) {
+        toast(`"${a.file.name}": không có im lặng đầu/cuối đáng kể.`, "info");
+      } else {
+        applyTrim(a, data.start, data.end);
+        toast(`"${a.file.name}": cắt im lặng → giữ ${fmtTrim(data.end - data.start)} / ${fmtTrim(data.duration ?? d)}.`, "ok");
+      }
+    } catch (err) {
+      toast(`Dò im lặng lỗi: ${err.message}`, "err", 5000);
+    }
+    a.silenceBusy = false;
+    btn.textContent = old;
+    paintTrimBox(a);
+  }
+  // Đổi kích thước cửa sổ / cột → vẽ lại sóng theo bề rộng mới.
+  if (window.ResizeObserver) new ResizeObserver(() => state.audioFiles.forEach(paintTrimBox)).observe($("audio-list"));
 
   // ======================================================= clips
   function addClip(file) {
@@ -2139,6 +2716,19 @@
     });
   }
 
+  // Độ dài ước lượng của chuỗi video đã ghép C (sau xfade giữa clip nếu có) — khớp cách
+  // server tính: tổng clip − xfade × (số clip − 1).
+  function chainDurationEstimate() {
+    const total = state.clips.reduce((s, c) => s + (c.duration || 0), 0);
+    const x = state.clips.length >= 2 ? Number($("opt-xfade").value) : 0;
+    return Math.max(0, total - x * (state.clips.length - 1));
+  }
+  // Gương của ffmpeg::loop_crossfade_sec: f = min(f_yêu_cầu, (D − 0.5) / 2); tắt khi D < 1s.
+  function loopCrossfadeEstimate(d, requested) {
+    if (!(requested > 0) || !(d >= 1)) return 0;
+    return Math.min(requested, (d - 0.5) / 2);
+  }
+
   function updateLoopNote() {
     const note = $("loop-note");
     const total = state.clips.reduce((s, c) => s + (c.duration || 0), 0);
@@ -2149,12 +2739,24 @@
     note.hidden = false;
     const parts = [];
     parts.push(`${state.clips.length} clip · tổng ${formatDuration(total)}`);
-    if (total < state.audioDuration) {
-      const times = state.audioDuration / total;
+    const trimmed = state.audioFiles.some((a) => a.trim);
+    const audioLabel = `${formatDuration(state.audioDuration)}${state.audioFiles.length > 1 ? ` · ${state.audioFiles.length} file` : ""}${trimmed ? " · sau trim" : ""}`;
+    const chain = chainDurationEstimate();
+    if (chain < state.audioDuration) {
+      const times = state.audioDuration / chain;
       const rounded = times >= 10 ? Math.round(times) : Math.round(times * 10) / 10;
-      parts.push(`chuỗi sẽ lặp ~${rounded} lần cho hết audio (${formatDuration(state.audioDuration)}${state.audioFiles.length > 1 ? ` · ${state.audioFiles.length} file` : ""})`);
+      parts.push(`chuỗi sẽ lặp ~${rounded} lần cho hết audio (${audioLabel})`);
+      // B4: trạng thái crossfade điểm nối theo độ dài chuỗi (giao diện báo trước, server quyết).
+      const req = Number($("opt-loop-crossfade").value);
+      if (req <= 0) parts.push("crossfade điểm nối: Tắt (cắt cứng)");
+      else if (chain < 1) parts.push(`⚠ crossfade điểm nối bị TẮT — chuỗi video chỉ dài ${chain.toFixed(2)}s (cần ≥ 1s)`);
+      else {
+        const f = loopCrossfadeEstimate(chain, req);
+        if (f + 1e-9 < req) parts.push(`⚠ crossfade điểm nối giảm còn ${f.toFixed(2)}s (yêu cầu ${req}s) vì chuỗi video chỉ dài ${chain.toFixed(1)}s (cần ≥ 2f + 0.5s)`);
+        else parts.push(`crossfade điểm nối ${f.toFixed(1)}s`);
+      }
     } else {
-      parts.push(`chuỗi dài hơn audio — cắt tại ${formatDuration(state.audioDuration)}`);
+      parts.push(`chuỗi dài hơn audio — cắt tại ${formatDuration(state.audioDuration)}${trimmed ? " (sau trim)" : ""}`);
     }
     if (state.clips.length >= 2 && Number($("opt-xfade").value) > 0) {
       parts.push(`chuyển cảnh ${$("opt-xfade").value}s giữa các clip`);
@@ -2260,7 +2862,7 @@
     const total = state.clips.reduce((s, c) => s + (c.duration || 0), 0);
     $("stat-duration").textContent = formatDuration(total);
     $("stat-audio").textContent = state.audioFiles.length
-      ? `${formatDuration(state.audioDuration)}${state.audioFiles.length > 1 ? ` (${state.audioFiles.length})` : ""}`
+      ? `${formatDuration(state.audioDuration)}${state.audioFiles.length > 1 ? ` (${state.audioFiles.length})` : ""}${state.audioFiles.some((a) => a.trim) ? " · sau trim" : ""}`
       : "0:00";
     $("stat-presets").textContent = state.selectedPresets.size;
   };
@@ -2278,8 +2880,15 @@
   function settingsControlIds() {
     return [
       // Nguồn / khung / tên
-      "opt-volume", "opt-fade", "opt-fast", "opt-quality", "opt-xfade", "opt-transition",
+      "opt-volume", "opt-fade", "opt-fast", "opt-quality", "opt-encoder", "opt-xfade", "opt-transition",
+      // C4: chế độ ghép + bảng đặt tên theo file nguồn.
+      "opt-merge-mode", "opt-merge-names",
+      // B4: crossfade điểm nối khi lặp (giây, 0 = tắt)
+      "opt-loop-crossfade",
       "opt-name", "opt-name-strip",
+      // C2: mẫu đặt tên + nhạc nền / ducking / loudnorm
+      "opt-name-pattern", "opt-bgm-volume", "opt-ducking", "opt-duck-threshold", "opt-duck-ratio",
+      "opt-duck-attack", "opt-duck-release", "opt-loudnorm", "opt-loudnorm-i", "opt-loudnorm-precise",
       // B2: nhãn "Phần i/n" (chế độ chia/cắt và vị trí nhãn lưu ở __splitMode / __labelPosition)
       "opt-label-enable", "opt-label-size", "opt-label-color",
       // Visualizer + thanh tiến độ (M4)
@@ -2397,16 +3006,7 @@
     state.manualCuts = {}; // điểm kéo tay phụ thuộc audio — không thuộc cấu hình
     applySettings(DEFAULT_CONTROL_SNAPSHOT);
     saveSettingsNow();
-    // Làm mới mọi phần phụ thuộc UI theo giá trị mới.
-    syncVizControls();
-    syncPresetUI();
-    updateOverlayPreview();
-    updatePreviewFrame();
-    updateDurationWarnings();
-    updateStats();
-    refreshExportButton();
-    scheduleNamePreview();
-    document.querySelectorAll('input[type="range"]').forEach(paintSlider);
+    refreshOptionUI(); // làm mới mọi phần phụ thuộc UI theo giá trị mới
     toast("Đã đặt lại mọi tuỳ chọn về mặc định.", "ok");
   }
   $("btn-reset-settings").addEventListener("click", () => {
@@ -2432,6 +3032,448 @@
   });
   window.addEventListener("beforeunload", saveSettingsNow);
 
+  // ======================================================= C2: nhạc nền / ducking / loudnorm
+  function syncMixControls() {
+    $("duck-opts").hidden = !$("opt-ducking").checked;
+    $("loudnorm-opts").hidden = !$("opt-loudnorm").checked;
+    $("duck-threshold-value").textContent = `${$("opt-duck-threshold").value} dB`;
+    $("duck-ratio-value").textContent = `${$("opt-duck-ratio").value}:1`;
+    $("duck-attack-value").textContent = `${$("opt-duck-attack").value} ms`;
+    $("duck-release-value").textContent = `${$("opt-duck-release").value} ms`;
+    $("loudnorm-i-value").textContent = `${$("opt-loudnorm-i").value} LUFS`;
+  }
+  bindSlider("opt-bgm-volume", "bgm-volume-value", "%", (v) => `${v}%`);
+  for (const [id, labelId] of [["opt-duck-threshold", "duck-threshold-value"], ["opt-duck-ratio", "duck-ratio-value"], ["opt-duck-attack", "duck-attack-value"], ["opt-duck-release", "duck-release-value"], ["opt-loudnorm-i", "loudnorm-i-value"]]) {
+    bindSlider(id, labelId, "", null);
+    $(id).addEventListener("input", syncMixControls);
+    $(id).addEventListener("change", syncMixControls);
+  }
+  for (const id of ["opt-ducking", "opt-loudnorm", "opt-loudnorm-precise"]) {
+    $(id).addEventListener("change", syncMixControls);
+  }
+  $("opt-name-pattern").addEventListener("input", scheduleNamePreview);
+
+  function setBgmFile(f) {
+    state.bgmFile = f || null;
+    const badge = $("bgm-badge");
+    badge.hidden = !state.bgmFile;
+    badge.textContent = state.bgmFile ? `✓ ${state.bgmFile.name} (${formatBytes(state.bgmFile.size)}) — lặp/cắt theo độ dài radio, fade-in 1s / fade-out 2s` : "";
+    $("btn-bgm-remove").hidden = !state.bgmFile;
+  }
+  $("btn-bgm-pick").addEventListener("click", () => $("file-bgm").click());
+  $("file-bgm").addEventListener("change", (e) => setBgmFile(e.target.files[0] || null));
+  $("btn-bgm-remove").addEventListener("click", () => { $("file-bgm").value = ""; setBgmFile(null); });
+
+  // Làm mới mọi phần phụ thuộc UI sau khi tuỳ chọn bị đổi hàng loạt (đặt lại mặc định / áp dụng template).
+  function refreshOptionUI() {
+    syncVizControls();
+    syncMixControls();
+    syncPresetUI();
+    updateOverlayPreview();
+    updatePreviewFrame();
+    updateDurationWarnings();
+    updateStats();
+    refreshExportButton();
+    scheduleNamePreview();
+    updateLoopNote(); // B4: xfade/crossfade đổi → ghi chú lặp theo giá trị mới
+    document.querySelectorAll('input[type="range"]').forEach((el) => {
+      paintSlider(el);
+      el.dispatchEvent(new Event("input")); // nhãn "— <giá trị>" của slider cập nhật theo giá trị mới
+    });
+  }
+
+  // Body cho /api/output-names: thêm mẫu + số phần (chia phần) khi có mẫu tuỳ chọn.
+  function patternPayload(name, strip, presets, pattern, custom) {
+    const body = { output_name: name, strip, presets };
+    if (!custom) return body;
+    body.pattern = pattern;
+    let parts = 0;
+    if (state.splitMode === "split" && state.audioDuration) {
+      for (const t of selectedTargets()) {
+        if (t.preset.max_duration_sec && state.audioDuration > t.preset.max_duration_sec) {
+          parts = Math.max(parts, splitCount(state.audioDuration, t.preset.max_duration_sec));
+        }
+      }
+    }
+    if (parts > 1) body.parts = parts;
+    return body;
+  }
+
+  // Thẻ mẫu đặt tên (từ GET /api/name-tokens) — bấm để chèn vào mẫu.
+  async function renderNameTokens() {
+    const box = $("name-tokens");
+    try {
+      const d = await fetchRetry("/api/name-tokens");
+      for (const t of d.tokens || []) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tok";
+        b.dataset.tok = t.token;
+        b.title = t.desc || "";
+        b.textContent = t.token;
+        box.appendChild(b);
+      }
+    } catch { /* offline — giữ dòng gợi ý tĩnh */ }
+  }
+  $("name-tokens").addEventListener("click", (e) => {
+    const b = e.target.closest(".tok");
+    if (!b) return;
+    const inp = $("opt-name-pattern");
+    const tok = b.dataset.tok;
+    const at = inp.selectionStart ?? inp.value.length;
+    inp.value = (inp.value.slice(0, at) + tok + inp.value.slice(inp.selectionEnd ?? at)).slice(0, 120);
+    inp.focus();
+    inp.dispatchEvent(new Event("input"));
+  });
+
+  // ======================================================= C2: Template kênh
+  // Template = TOÀN BỘ tuỳ chọn không phải file (presets, khung, chữ, phụ đề,
+  // watermark, visualizer, tiến độ, âm lượng/fade, nhạc nền, chất lượng, mẫu
+  // đặt tên) + logo/font upload. Lưu ở server: templates/<slug>/template.json.
+  function sanitizeSlugCtpl(name) {
+    const s = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-+$/g, "");
+    return s || "template";
+  }
+  function ctplExists(slug) {
+    return [...$("ctpl-select").options].some((o) => o.value === slug);
+  }
+  function downloadBlob(blob, filename) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  }
+
+  async function loadChannelTemplates(selectSlug) {
+    const sel = $("ctpl-select");
+    const cur = selectSlug || state.ctplSlug || sel.value;
+    try {
+      const d = await fetchRetry("/api/templates");
+      const list = d.templates || [];
+      sel.innerHTML = '<option value="">— Chọn template kênh để áp dụng —</option>';
+      for (const t of list) {
+        const o = document.createElement("option");
+        o.value = t.slug;
+        o.textContent = `${t.name} (${t.slug})${t.has_logo ? " · logo" : ""}${t.has_font ? " · font" : ""}`;
+        sel.appendChild(o);
+      }
+      const found = list.find((t) => t.slug === cur);
+      sel.value = found ? found.slug : "";
+      state.ctplSlug = found ? found.slug : null;
+      state.ctplName = found ? found.name : null;
+      // Dữ liệu sai trong thư mục template → server bỏ qua và báo ở đây.
+      for (const w of d.warnings || []) toast(w, "err", 7000);
+    } catch {
+      toast("Không tải được danh sách template kênh.", "err");
+    }
+  }
+
+  function segSelect(rowId, attr, value) {
+    const row = $(rowId);
+    if (!row || value == null) return;
+    row.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("selected", b.dataset[attr] === String(value)));
+  }
+  function setRange(id, v) {
+    const el = $(id);
+    if (el && v != null && Number.isFinite(Number(v))) el.value = String(v);
+  }
+  function setHex(pickerId, hexId, v) {
+    if (typeof v !== "string" || !/^#[0-9a-fA-F]{6}$/.test(v)) return;
+    $(pickerId).value = v.toUpperCase();
+    if (hexId && $(hexId)) $(hexId).value = v.toUpperCase();
+  }
+
+  // Font chia sẻ giữa chữ overlay và watermark: upload (id) hoặc font hệ thống.
+  function applyFontChoice(fc) {
+    state.fontPick = null;
+    $("txt-font-badge").hidden = true;
+    $("txt-font").value = "";
+    if (!fc) return;
+    if (fc.kind === "upload" && typeof fc.id === "string" && fc.id) {
+      state.fontPick = fc.id;
+      const badge = $("txt-font-badge");
+      badge.hidden = false;
+      badge.textContent = `✓ ${fc.id} (font của template)`;
+    } else if (fc.kind === "system" && typeof fc.family === "string") {
+      $("txt-font").value = fc.family;
+    }
+  }
+
+  // Điền lại TOÀN BỘ tuỳ chọn (JobOptions của server) vào các ô điều khiển —
+  // không đụng file video/audio/srt/nhạc nền/điểm cắt tay đã chọn.
+  function applyOptionsToControls(o) {
+    o = o && typeof o === "object" ? o : {};
+    const audio = o.audio && typeof o.audio === "object" ? o.audio : {};
+    setRange("opt-volume", audio.volume ?? o.volume);
+    setRange("opt-fade", audio.fade_out ?? o.fade_out);
+    $("opt-fast").checked = !!(audio.fast_mode ?? o.fast_mode);
+    const quality = audio.quality || o.quality;
+    if (["balanced", "high", "fast"].includes(quality)) $("opt-quality").value = quality;
+    if (["cover", "pad", "blur"].includes(o.fit_mode)) state.fitMode = o.fit_mode;
+    segSelect("fit-row", "fit", state.fitMode);
+    setRange("opt-xfade", o.xfade_duration);
+    if (["fade", "smoothleft", "circleopen", "dissolve"].includes(o.xfade_transition)) $("opt-transition").value = o.xfade_transition;
+    setRange("opt-loop-crossfade", o.loop_crossfade_sec);
+    // Preset: chỉ nhận id đang có trong danh sách; preset "custom" mang W×H riêng.
+    const known = new Set(state.presets.map((p) => p.id));
+    const ids = [];
+    for (const p of Array.isArray(o.presets) ? o.presets : []) {
+      if (!p || typeof p.id !== "string") continue;
+      if (known.size && !known.has(p.id)) continue;
+      if (!ids.includes(p.id)) ids.push(p.id);
+      if (p.id === "custom") {
+        setRange("custom-w", p.custom_width);
+        setRange("custom-h", p.custom_height);
+      }
+    }
+    if (ids.length) state.selectedPresets = new Set(ids);
+    $("opt-name-strip").checked = !!o.output_name_strip;
+    $("opt-name-pattern").value = typeof o.output_pattern === "string" ? o.output_pattern : "";
+    const m = o.mix && typeof o.mix === "object" ? o.mix : {};
+    setRange("opt-bgm-volume", m.bgm_volume ?? 15);
+    $("opt-ducking").checked = !!m.ducking;
+    setRange("opt-duck-threshold", m.duck_threshold_db ?? -26);
+    setRange("opt-duck-ratio", m.duck_ratio ?? 6);
+    setRange("opt-duck-attack", m.duck_attack_ms ?? 20);
+    setRange("opt-duck-release", m.duck_release_ms ?? 400);
+    $("opt-loudnorm").checked = !!m.loudnorm;
+    setRange("opt-loudnorm-i", m.loudnorm_i ?? -14);
+    $("opt-loudnorm-precise").checked = !!m.loudnorm_precise;
+    // Chữ overlay
+    const t = o.text && typeof o.text === "object" ? o.text : {};
+    $("txt-enable").checked = !!t.enabled;
+    $("txt-content").value = typeof t.content === "string" ? t.content : "";
+    const w = o.watermark && typeof o.watermark === "object" ? o.watermark : {};
+    applyFontChoice(t.font && t.font.kind !== "default" ? t.font : w.font);
+    setRange("txt-size", t.size_px);
+    setHex("txt-color", "txt-color-hex", t.color);
+    setRange("txt-border", t.border_w);
+    setHex("txt-border-color", "txt-border-color-hex", t.border_color);
+    segSelect("txt-position", "pos", t.position || "bottom");
+    $("txt-start").value = t.start_sec != null ? t.start_sec : "";
+    $("txt-end").value = t.end_sec != null ? t.end_sec : "";
+    $("txt-box-enable").checked = !!t.box_color;
+    $("txt-box-pair").hidden = !t.box_color;
+    if (typeof t.box_color === "string") $("txt-box-color").value = t.box_color;
+    setRange("txt-box-opacity", t.box_opacity);
+    setRange("txt-box-padding", t.box_padding);
+    $("txt-shadow-enable").checked = t.shadow_offset != null;
+    $("txt-shadow-pair").hidden = t.shadow_offset == null;
+    setRange("txt-shadow-offset", t.shadow_offset);
+    if (typeof t.shadow_color === "string") $("txt-shadow-color").value = t.shadow_color;
+    setRange("txt-spacing", t.letter_spacing);
+    $("txt-uppercase").checked = !!t.uppercase;
+    state.tplAccent = t.accent_layer || null;
+    // Phụ đề
+    const sub = o.subtitle && typeof o.subtitle === "object" ? o.subtitle : {};
+    state.subSource = sub.auto === false ? "file" : "auto";
+    segSelect("sub-source-row", "subsrc", state.subSource);
+    $("sub-file-field").style.display = state.subSource === "file" ? "" : "none";
+    $("sub-auto-note").style.display = state.subSource === "auto" ? "" : "none";
+    $("sub-enable").checked = !!sub.enabled;
+    setRange("sub-size", sub.font_size);
+    setHex("sub-color", "sub-color-hex", sub.color);
+    if (sub.font && sub.font.kind === "system" && typeof sub.font.family === "string") $("sub-font").value = sub.font.family;
+    // Watermark
+    $("wm-enable").checked = !!w.enabled;
+    const kind = w.kind === "logo" ? "logo" : "text";
+    segSelect("wm-kind", "kind", kind);
+    $("wm-name-row").style.display = kind === "logo" ? "none" : "";
+    $("wm-logo-row").style.display = kind === "logo" ? "" : "none";
+    $("wm-size-row").style.display = kind === "logo" ? "none" : "";
+    $("wm-logo-scale-row").style.display = kind === "logo" ? "" : "none";
+    $("wm-name").value = typeof w.channel_name === "string" ? w.channel_name : "";
+    setRange("wm-size", w.size_px);
+    setHex("wm-color", "wm-color-hex", w.color);
+    setRange("wm-border", w.border_w);
+    $("wm-shadow").checked = !!w.shadow;
+    setRange("wm-opacity", w.opacity_pct);
+    setRange("wm-margin", w.margin_px);
+    if (typeof w.position === "string") $("wm-position").value = w.position;
+    setRange("wm-logo-scale", w.logo_scale_pct);
+    $("wm-moving").checked = !!w.moving;
+    setRange("wm-move-every", w.move_every_sec);
+    // Visualizer + thanh tiến độ
+    const v = o.visuals && typeof o.visuals === "object" ? o.visuals : {};
+    if (typeof v.visualizer === "string") $("opt-viz").value = v.visualizer;
+    if (typeof v.visualizer_position === "string") $("opt-viz-position").value = v.visualizer_position;
+    setRange("opt-viz-height", v.visualizer_height_pct);
+    if (typeof v.visualizer_color === "string") $("opt-viz-color").value = v.visualizer_color;
+    setRange("opt-viz-opacity", v.visualizer_opacity_pct);
+    $("opt-progress").checked = !!v.progress_bar;
+    if (typeof v.progress_color === "string") $("opt-progress-color").value = v.progress_color;
+    // Chia phần + nhãn
+    const sp = o.split && typeof o.split === "object" ? o.split : {};
+    if (sp.mode === "cut" || sp.mode === "split") state.splitMode = sp.mode;
+    if (["top", "middle", "bottom"].includes(sp.label_position)) state.labelPosition = sp.label_position;
+    segSelect("split-mode", "split", state.splitMode);
+    segSelect("label-position", "lpos", state.labelPosition);
+    $("opt-label-enable").checked = !!sp.label_enabled;
+    setRange("opt-label-size", sp.label_size_px);
+    if (typeof sp.label_color === "string") $("opt-label-color").value = sp.label_color;
+    syncSplitControls();
+  }
+
+  async function applyChannelTemplate(slug) {
+    const enc = encodeURIComponent(slug);
+    try {
+      const res = await fetch(`/api/templates/${enc}`);
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+      applyOptionsToControls(d.options);
+      refreshOptionUI();
+      saveSettingsNow();
+      state.ctplSlug = d.slug;
+      state.ctplName = d.name;
+      $("ctpl-select").value = d.slug;
+      if (d.has_logo) {
+        const r = await fetch(`/api/templates/${enc}/logo`);
+        if (r.ok) {
+          const b = await r.blob();
+          setLogoFile(new File([b], "logo.png", { type: b.type || "image/png" }), `logo.png (logo của template "${d.name}")`);
+        }
+      }
+      if (d.has_font && d.font_name) {
+        const r = await fetch(`/api/templates/${enc}/font`);
+        if (r.ok) {
+          const b = await r.blob();
+          const f = new File([b], d.font_name, { type: "application/octet-stream" });
+          state.fontUploads.set(d.font_name, f);
+          state.fontPick = d.font_name;
+          const badge = $("txt-font-badge");
+          badge.hidden = false;
+          badge.textContent = `✓ ${d.font_name} (font của template "${d.name}")`;
+          updateOverlayPreview();
+        }
+      }
+      if (d.options && d.options.watermark && d.options.watermark.enabled && d.options.watermark.kind === "logo" && !d.has_logo) {
+        toast("Template dùng watermark logo nhưng không kèm file logo — hãy chọn file logo ở tab Watermark.", "info", 6000);
+      }
+      toast(`Đã áp dụng template "${d.name}".`, "ok");
+    } catch (e) {
+      toast(`Không áp dụng được template: ${e.message}`, "err");
+    }
+  }
+
+  // Options gửi lên server khi lưu template: như khi xuất nhưng bỏ "Tên sản
+  // phẩm", trim theo file và điểm cắt tay (phụ thuộc file đã chọn).
+  function buildTemplateOptions() {
+    const o = buildOptions();
+    delete o.output_name;
+    delete o.audio_trim;
+    if (o.split) delete o.split.cuts;
+    return o;
+  }
+  function templateFormData(slug, name, options) {
+    const form = new FormData();
+    form.append("template", JSON.stringify({ version: 1, name, slug, options }));
+    if (state.logoFile) form.append("logo", state.logoFile, state.logoFile.name);
+    const font = state.fontPick && state.fontUploads.get(state.fontPick);
+    if (font) form.append("font", font, state.fontPick);
+    return form;
+  }
+  async function putChannelTemplate(slug, name, options) {
+    const res = await fetch(`/api/templates/${encodeURIComponent(slug)}`, { method: "PUT", body: templateFormData(slug, name, options) });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+    state.ctplSlug = d.slug;
+    state.ctplName = d.name;
+    await loadChannelTemplates(d.slug);
+    return d;
+  }
+
+  $("ctpl-select").addEventListener("change", (e) => {
+    const slug = e.target.value;
+    if (!slug) { state.ctplSlug = null; state.ctplName = null; return; }
+    applyChannelTemplate(slug);
+  });
+  $("btn-ctpl-save").addEventListener("click", async () => {
+    const name = (window.prompt("Tên template kênh (mới):") || "").trim();
+    if (!name) return;
+    const slug = sanitizeSlugCtpl(name);
+    if (ctplExists(slug) && !window.confirm(`Template "${slug}" đã có — ghi đè?`)) return;
+    try {
+      const d = await putChannelTemplate(slug, name, buildTemplateOptions());
+      toast(`Đã lưu template mới "${d.name}".`, "ok");
+    } catch (e) {
+      toast(`Không lưu được template: ${e.message}`, "err", 6000);
+    }
+  });
+  $("btn-ctpl-update").addEventListener("click", async () => {
+    if (!state.ctplSlug) { toast("Chọn một template trong danh sách trước khi bấm Cập nhật.", "err"); return; }
+    if (!window.confirm(`Cập nhật template "${state.ctplName || state.ctplSlug}" theo tuỳ chọn hiện tại?`)) return;
+    try {
+      const d = await putChannelTemplate(state.ctplSlug, state.ctplName || state.ctplSlug, buildTemplateOptions());
+      toast(`Đã cập nhật template "${d.name}".`, "ok");
+    } catch (e) {
+      toast(`Không cập nhật được template: ${e.message}`, "err", 6000);
+    }
+  });
+  $("btn-ctpl-delete").addEventListener("click", async () => {
+    if (!state.ctplSlug) { toast("Chọn một template trong danh sách trước khi xoá.", "err"); return; }
+    if (!window.confirm(`Xoá template "${state.ctplName || state.ctplSlug}"?`)) return;
+    try {
+      const res = await fetch(`/api/templates/${encodeURIComponent(state.ctplSlug)}`, { method: "DELETE" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+      state.ctplSlug = null;
+      state.ctplName = null;
+      await loadChannelTemplates();
+      toast(`Đã xoá template "${d.slug}".`, "ok");
+    } catch (e) {
+      toast(`Không xoá được template: ${e.message}`, "err");
+    }
+  });
+  $("btn-ctpl-export").addEventListener("click", async () => {
+    if (!state.ctplSlug) { toast("Chọn một template trong danh sách trước khi xuất JSON.", "err"); return; }
+    try {
+      const res = await fetch(`/api/templates/${encodeURIComponent(state.ctplSlug)}`);
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+      // Dạng đúng để "Nhập JSON" lại: version + name + slug + options (không kèm file logo/font).
+      const out = { version: d.version, name: d.name, slug: d.slug, options: d.options };
+      downloadBlob(new Blob([JSON.stringify(out, null, 2)], { type: "application/json" }), `${d.slug}.json`);
+      toast(`Đã xuất ${d.slug}.json (logo/font không nằm trong JSON — áp dụng trong app mới có đủ file).`, "info", 6000);
+    } catch (e) {
+      toast(`Không xuất được JSON: ${e.message}`, "err");
+    }
+  });
+  $("btn-ctpl-import").addEventListener("click", () => $("file-ctpl-import").click());
+  $("file-ctpl-import").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    let payload;
+    try {
+      payload = JSON.parse(await file.text());
+    } catch (err) {
+      toast(`File JSON không đọc được: ${err.message}`, "err", 6000);
+      return;
+    }
+    if (!payload || typeof payload.options !== "object" || payload.options === null) {
+      toast("JSON không hợp lệ: thiếu trường \"options\".", "err", 6000);
+      return;
+    }
+    const name = typeof payload.name === "string" && payload.name.trim() ? payload.name.trim() : file.name.replace(/\.json$/i, "");
+    const slug = sanitizeSlugCtpl(typeof payload.slug === "string" && payload.slug ? payload.slug : name);
+    if (ctplExists(slug) && !window.confirm(`Template "${slug}" đã có — ghi đè bằng file JSON?`)) return;
+    try {
+      const d = await putChannelTemplate(slug, name, payload.options);
+      toast(`Đã nhập template "${d.name}".`, "ok");
+      await applyChannelTemplate(d.slug);
+    } catch (err) {
+      toast(`Không nhập được template: ${err.message}`, "err", 7000);
+    }
+  });
+
+  loadChannelTemplates();
+  renderNameTokens();
+  syncMixControls();
+
   // ======================================================= export
   function canExport() {
     // A1: chỉ chọn "Tách âm thanh" thì không cần video.
@@ -2444,7 +3486,11 @@
       && state.audioDuration > 0;
   }
   function refreshExportButton() {
+    syncMergeControls(); // C4: nhãn chế độ ghép theo số file hiện tại
     $("btn-export").disabled = !canExport();
+    // C3: bản xem thử cần ít nhất 1 preset có video (không phải "Tách âm thanh").
+    syncPreviewPresetOptions();
+    $("btn-preview").disabled = !canPreview();
     const audioOnly = state.selectedPresets.size > 0
       && [...state.selectedPresets].every(id => id === "audio_only");
     const hints = [];
@@ -2474,13 +3520,37 @@
       fade_out: Number($("opt-fade").value),
       fast_mode: $("opt-fast").checked,
       quality: $("opt-quality").value,
+      // C3: bộ mã hoá video — "auto" | "cpu" | id encoder GPU (vd "h264_nvenc").
+      encoder: $("opt-encoder").value || "auto",
+      // C4: chế độ ghép + bảng đặt tên (CSV/TSV) — xem merge.rs.
+      merge_mode: $("opt-merge-mode").value,
+      merge_names: $("opt-merge-names").value.trim() || null,
       fit_mode: state.fitMode,
       xfade_duration: Number($("opt-xfade").value),
       xfade_transition: $("opt-transition").value,
+      // B4: crossfade điểm nối khi lặp (0 = tắt) + trim từng file audio theo THỨ TỰ file hiện tại.
+      // Chỉ gửi file có trim; làm tròn start xuống / end lên tới 0.001s để đoạn không ngắn hơn 1s.
+      loop_crossfade_sec: Number($("opt-loop-crossfade").value),
+      audio_trim: state.audioFiles.flatMap((a, index) => (a.trim
+        ? [{ index, start: Math.floor(a.trim.start * 1000) / 1000, end: Math.ceil(a.trim.end * 1000) / 1000 }]
+        : [])),
       presets,
       // A2: tên sản phẩm → tên file output (trống → backend giữ tên mặc định).
       output_name: $("opt-name").value.trim() || null,
       output_name_strip: $("opt-name-strip").checked,
+      // C2: mẫu đặt tên (trống/{ten} → backend giữ quy tắc cũ) + nhạc nền/ducking/loudnorm.
+      output_pattern: (() => { const p = $("opt-name-pattern").value.trim(); return p && p !== "{ten}" ? p : null; })(),
+      mix: {
+        bgm_volume: Number($("opt-bgm-volume").value),
+        ducking: $("opt-ducking").checked,
+        duck_threshold_db: Number($("opt-duck-threshold").value),
+        duck_ratio: Number($("opt-duck-ratio").value),
+        duck_attack_ms: Number($("opt-duck-attack").value),
+        duck_release_ms: Number($("opt-duck-release").value),
+        loudnorm: $("opt-loudnorm").checked,
+        loudnorm_i: Number($("opt-loudnorm-i").value),
+        loudnorm_precise: $("opt-loudnorm-precise").checked,
+      },
       text: overlay.text,
       subtitle: overlay.subtitle,
       watermark: overlay.watermark,
@@ -2511,24 +3581,46 @@
   $("btn-export").addEventListener("click", async () => {
     if (!canExport()) return;
     hideError();
+    // C4: cảnh báo trước khi xuất — số file + dung lượng ước tính + giới hạn kho.
+    const warn = await estimateExportWarning();
+    if (warn && !window.confirm(warn.message)) return;
 
-    if (state.selectedPresets.has("custom")) {
-      const w = parseInt($("custom-w").value, 10);
-      const h = parseInt($("custom-h").value, 10);
-      if (!(w >= 16 && h >= 16 && w <= 7680 && h <= 7680)) {
-        showError("Preset tuỳ chỉnh: nhập W và H từ 16 đến 7680 (số chẵn).");
-        return;
-      }
+    if (customPresetError("custom")) {
+      showError(customPresetError("custom"));
+      return;
     }
 
     state.busy = true;
-    closeVideoModal(); // không giữ player cũ treo khi render job mới
+    closeVideoModal(); // không giữ player cũ treo khi render job mới (bản xem thử cũ → xoá file tạm)
+    state.jobIsPreview = false;
     refreshExportButton();
     toast("Đã gửi job — đang xử lý…", "info");
 
+    const form = buildJobForm();
+
+    try {
+      const res = await fetch("/api/jobs", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Lỗi HTTP ${res.status}`);
+      if (data.fast_mode_note) toast(data.fast_mode_note, "info", 5000);
+      state.jobId = data.job_id;
+      // C4: chế độ ghép có thể tạo nhiều job anh em — theo dõi hết tất cả.
+      state.jobIds = data.job_ids && data.job_ids.length ? data.job_ids : [data.job_id];
+      startPolling();
+    } catch (err) {
+      state.busy = false;
+      refreshExportButton();
+      showError(`Không tạo được job: ${err.message}`);
+    }
+  });
+
+  // ======================================================= C3: xem thử 10 giây
+  // Form multipart dùng chung cho "Xuất video" và "Xem thử 10 giây".
+  function buildJobForm() {
     const form = new FormData();
     for (const clip of state.clips) form.append("videos", clip.file, clip.file.name);
     for (const a of state.audioFiles) form.append("audio", a.file, a.file.name);
+    if (state.bgmFile) form.append("bgm", state.bgmFile, state.bgmFile.name); // C2: nhạc nền (1 file)
     const ov = collectOverlayOptions();
     if (ov.subtitle.enabled && state.subSource === "file" && state.subFile) {
       form.append("subtitle", state.subFile, state.subFile.name);
@@ -2540,18 +3632,149 @@
       form.append("font", file, name);
     }
     form.append("options", JSON.stringify(buildOptions()));
+    return form;
+  }
+
+  // ======================================================= C4: chế độ ghép
+  function mergeMode() {
+    return $("opt-merge-mode").value;
+  }
+  // Nhãn hướng dẫn theo số file thực tế + hiện/ẩn bảng đặt tên.
+  function syncMergeControls() {
+    const mode = mergeMode();
+    $("merge-names-field").hidden = mode === "sequential";
+    const nA = state.audioFiles.length;
+    const nV = state.clips.length;
+    let note = "";
+    if (mode === "audio_per_video") {
+      note = nV <= 1
+        ? "Chế độ này cần nhiều file VIDEO — mỗi video sẽ ra 1 bộ output với cùng audio."
+        : `Sẽ tạo ${nV} bộ output — mỗi video ghép với cùng audio${nA > 1 ? ` (${nA} file audio nối tiếp)` : ""}.`;
+    } else if (mode === "video_per_audio") {
+      note = nA <= 1
+        ? "Chế độ này cần nhiều file AUDIO — mỗi audio sẽ ra 1 video riêng."
+        : `Sẽ tạo ${nA} bộ output — audio ghép cặp video theo thứ tự${nV && nA > nV ? " (video lặp vòng)" : ""}.`;
+    } else if (nA > 1) {
+      note = `${nA} file audio nối tiếp thành 1 video (giữ hành vi cũ).`;
+    }
+    $("merge-mode-note").textContent = note;
+  }
+
+  // C4: cảnh báo trước khi xuất — tổng số file + dung lượng ước tính + có vượt
+  // giới hạn kho không. Trả null khi không có gì đáng báo (mode mặc định).
+  async function estimateExportWarning() {
+    if (mergeMode() === "sequential") return null;
+    const variants = mergeMode() === "audio_per_video" ? state.clips.length : state.audioFiles.length;
+    if (variants <= 1) return null;
+    const nPresets = state.selectedPresets.size;
+    if (nPresets < 1) return null;
+    const files = variants * nPresets;
+    const inputBytes =
+      state.clips.reduce((s, c) => s + ((c.file && c.file.size) || 0), 0) +
+      state.audioFiles.reduce((s, a) => s + ((a.file && a.file.size) || 0), 0);
+    const estMb = Math.max(1, Math.round((inputBytes * Math.max(1, nPresets)) / 1e6));
+    let overLine = "";
+    try {
+      const d = await (await fetch("/api/settings")).json();
+      const remain = Math.max(0, (d.library_max_files || 200) - (d.library_used_files || 0));
+      if (remain < files) {
+        overLine = `\n⚠️ Kho video chỉ còn nhận thêm ${remain}/${d.library_max_files} file — lần xuất này cần ~${files} file. Hãy dọn kho hoặc giảm số preset.`;
+      }
+    } catch { /* không đọc được giới hạn → vẫn hỏi bình thường */ }
+    return {
+      message: `Lần xuất này sẽ tạo khoảng ${files} file (~${estMb} MB ước tính).${overLine}\n\nTiếp tục?`,
+    };
+  }
+
+  // Preset tuỳ chỉnh: W/H phải từ 16 đến 7680. Trả về thông điệp lỗi hoặc null.
+  function customPresetError(id) {
+    if (!state.selectedPresets.has(id)) return null;
+    const w = parseInt($("custom-w").value, 10);
+    const h = parseInt($("custom-h").value, 10);
+    if (!(w >= 16 && h >= 16 && w <= 7680 && h <= 7680)) {
+      return "Preset tuỳ chỉnh: nhập W và H từ 16 đến 7680 (số chẵn).";
+    }
+    return null;
+  }
+
+  // Preset có video đang chọn — bản xem thử chỉ chạy 1 preset (mặc định cái đầu tiên).
+  function previewPresetChoices() {
+    return [...state.selectedPresets].filter((id) => id !== "audio_only");
+  }
+  function canPreview() {
+    return !state.busy
+      && state.clips.length > 0
+      && state.audioFiles.length > 0
+      && previewPresetChoices().length > 0
+      && state.audioDuration > 0;
+  }
+  // Đổ select preset xem thử; chỉ dựng lại khi danh sách đổi (giữ lựa chọn của người dùng).
+  function syncPreviewPresetOptions() {
+    const sel = $("opt-preview-preset");
+    if (!sel) return;
+    const ids = previewPresetChoices();
+    const sig = `${ids.join("|")}#${state.presets.length}`;
+    if (sel.dataset.sig === sig) return;
+    const prev = sel.value;
+    sel.innerHTML = "";
+    for (const id of ids) {
+      const p = state.presets.find((x) => x.id === id);
+      const o = document.createElement("option");
+      o.value = id;
+      o.textContent = p ? (p.name || p.label || id) : id;
+      sel.appendChild(o);
+    }
+    sel.dataset.sig = sig;
+    if (ids.includes(prev)) sel.value = prev; // không có → mặc định preset đầu tiên
+  }
+
+  // Xoá job bản xem thử (file tạm) — gọi khi đóng hộp xem, huỷ hoặc lỗi.
+  function discardPreviewJob() {
+    if (!state.jobIsPreview) return;
+    state.jobIsPreview = false;
+    const id = state.jobId;
+    state.jobId = null;
+    state.jobIds = [];
+    if (id) fetch(`/api/jobs/${id}`, { method: "DELETE" }).catch(() => {});
+  }
+
+  $("btn-preview").addEventListener("click", async () => {
+    if (!canPreview()) return;
+    hideError();
+    if (customPresetError("custom") && $("opt-preview-preset").value === "custom") {
+      showError(customPresetError("custom"));
+      return;
+    }
+    const startRaw = $("opt-preview-start").value.trim();
+    const startSec = startRaw === "" ? 0 : Number(startRaw);
+    if (!Number.isFinite(startSec) || startSec < 0) {
+      showError("Giây bắt đầu xem thử phải là một số ≥ 0 (0 = từ đầu audio).");
+      return;
+    }
+
+    state.busy = true;
+    closeVideoModal(); // hộp xem cũ (nếu là bản xem thử) → xoá file tạm của nó
+    state.jobIsPreview = true;
+    refreshExportButton();
+    toast("Đang render bản xem thử 10 giây…", "info");
+
+    const form = buildJobForm();
+    form.append("start_sec", String(startSec));
+    form.append("preset", $("opt-preview-preset").value);
 
     try {
-      const res = await fetch("/api/jobs", { method: "POST", body: form });
+      const res = await fetch("/api/preview", { method: "POST", body: form });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `Lỗi HTTP ${res.status}`);
-      if (data.fast_mode_note) toast(data.fast_mode_note, "info", 5000);
       state.jobId = data.job_id;
+      // C4: chế độ ghép có thể tạo nhiều job anh em — theo dõi hết tất cả.
+      state.jobIds = data.job_ids && data.job_ids.length ? data.job_ids : [data.job_id];
       startPolling();
     } catch (err) {
       state.busy = false;
+      state.jobIsPreview = false;
       refreshExportButton();
-      showError(`Không tạo được job: ${err.message}`);
+      showError(`Không tạo được bản xem thử: ${err.message}`);
     }
   });
 
@@ -2561,6 +3784,7 @@
     pw.style.display = "block";
     // M2: job mới → reset mốc tiến độ của job cũ.
     state.lastShownPct = 0;
+    state.shownNotes.clear(); // B4: ghi chú server của job mới được toast lại từ đầu
     $("progress-fill").style.width = "0%";
     $("progress-label").textContent = "Đang xử lý… 0%";
     $("progress-pct").textContent = "0%";
@@ -2568,16 +3792,48 @@
     $("btn-cancel").style.display = "inline-flex";
     $("btn-download-zip").style.display = "none";
     state.pollTimer = window.setInterval(poll, 700);
+    pollQueue(); // C4: hàng đợi cập nhật cùng lúc
   }
 
   let pollFails = 0;
   async function poll() {
-    if (!state.jobId) return;
+    if (!state.jobIds.length) return;
     try {
-      const res = await fetch(`/api/jobs/${state.jobId}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `Lỗi HTTP ${res.status}`);
+      // C4: theo dõi MỌI job (chế độ ghép tạo nhiều job anh em) — gộp các
+      // trạng thái thành một `data` rồi chạy tiếp logic cũ ở dưới.
+      const results = await Promise.all(
+        state.jobIds.map((id) => fetch(`/api/jobs/${id}`).then(async (r) => {
+          const d = await r.json();
+          if (!r.ok) throw new Error(d.error || `Lỗi HTTP ${r.status}`);
+          return d;
+        })),
+      );
       pollFails = 0;
+      const children = [];
+      const notes = [];
+      for (let i = 0; i < results.length; i++) {
+        for (const c of results[i].children || []) children.push({ ...c, jobId: state.jobIds[i] });
+        notes.push(...(results[i].notes || []));
+      }
+      const n = results.length;
+      const doneJobs = results.filter((d) => d.status === "done").length;
+      const errJobs = results.filter((d) => d.status === "error");
+      const queueJobs = results.filter((d) => d.status === "queued");
+      const data = {
+        status: doneJobs === n ? "done"
+          : errJobs.length ? "error"
+          : results.some((d) => d.status === "cancelled") ? "cancelled"
+          : queueJobs.length ? "queued" : "running",
+        progress: Math.round(results.reduce((s, d) => s + Math.max(0, Math.min(100, d.progress || 0)), 0) / n),
+        done_count: doneJobs,
+        total_count: n,
+        children,
+        notes,
+        error: errJobs[0] ? (errJobs[0].error || "Xử lý lỗi.") : null,
+        has_zip: results.some((d) => d.has_zip),
+        encoder: results[0] ? results[0].encoder : undefined,
+        queue_pos: queueJobs[0] ? queueJobs[0].queue_pos : undefined,
+      };
 
       // M2: tiến độ thanh chỉ nhận giá trị >= giá trị đã hiển thị — cùng
       // job_id không bao giờ lùi; reset duy nhất khi startPolling (job mới).
@@ -2588,14 +3844,25 @@
         state.lastShownPct = pct;
       }
       renderChildren(data.children || []);
+      // C3: encoder video đang dùng — hiện trong log job.
+      showJobEncoder(data.encoder);
+      // B4: ghi chú từ server (crossfade bị tắt/giảm vì chuỗi ngắn…) — toast ngay khi xuất hiện, mỗi ghi chú một lần.
+      for (const n of data.notes || []) {
+        if (state.shownNotes.has(n)) continue;
+        state.shownNotes.add(n);
+        toast(n, "info", 7000);
+      }
 
       switch (data.status) {
         case "queued":
-          $("progress-label").textContent = "Đang chờ trong hàng đợi…";
+          $("progress-label").textContent = data.queue_pos
+            ? `Đang chờ trong hàng đợi… (vị trí ${data.queue_pos})`
+            : "Đang chờ trong hàng đợi…";
           break;
         case "running":
-          $("progress-label").textContent =
-            `Đang xử lý… (${data.done_count}/${data.total_count} ${childUnit(data.children || [])})`;
+          $("progress-label").textContent = data.total_count > 1
+            ? `Đang xử lý… (${data.done_count}/${data.total_count} job)`
+            : `Đang xử lý… (${data.done_count}/${data.total_count} ${childUnit(data.children || [])})`;
           break;
         case "done":
           finishPolling();
@@ -2603,23 +3870,36 @@
           $("progress-pct").textContent = "100%";
           $("progress-label").textContent =
             data.done_count < data.total_count
-              ? `Xong ${data.done_count}/${data.total_count} ${childUnit(data.children || [])}.`
+              ? `Xong ${data.done_count}/${data.total_count} ${data.total_count > 1 ? "job" : childUnit(data.children || [])}.`
               : "Hoàn tất! Sẵn sàng tải xuống.";
           if (data.has_zip) {
             $("btn-download-zip").href = `/api/jobs/${state.jobId}/download`;
             $("btn-download-zip").style.display = "inline-flex";
           }
           if (data.error) showError(data.error);
-          else {
+          else if (state.jobIsPreview) {
+            // C3: bản xem thử → mở ngay hộp xem với nhãn "Bản xem thử"; không đụng kho video.
+            const firstDone = (data.children || [])[0];
+            const key = firstDone ? firstDone.key || firstDone.preset_id : null;
+            if (key) {
+              openPreviewModal(
+                `Bản xem thử — ${firstDone.label}`,
+                `/api/jobs/${state.jobId}/stream/${encodeURIComponent(key)}`,
+              );
+            }
+            toast("Bản xem thử sẵn sàng ✓", "ok", 5000);
+          } else {
             // M7: KHÔNG tự mở hộp xem video — toast "Xong ✓" kèm nút hành động.
             // B2: URL theo khoá job con (`<preset>.phanN` khi chia phần).
             const firstDone = (data.children || []).find((c) => c.status === "done");
+            // C4: output này có thể thuộc job anh em — dùng đúng job của nó.
+            const firstJobId = firstDone ? firstDone.jobId || state.jobId : state.jobId;
             const firstKey = firstDone ? firstDone.key || firstDone.preset_id : null;
             const streamUrl = firstKey
-              ? `/api/jobs/${state.jobId}/stream/${encodeURIComponent(firstKey)}`
+              ? `/api/jobs/${firstJobId}/stream/${encodeURIComponent(firstKey)}`
               : null;
             const dlUrl = firstKey
-              ? `/api/jobs/${state.jobId}/download/${encodeURIComponent(firstKey)}`
+              ? `/api/jobs/${firstJobId}/download/${encodeURIComponent(firstKey)}`
               : (data.has_zip ? `/api/jobs/${state.jobId}/download` : null);
             const actions = [];
             if (firstDone) {
@@ -2663,6 +3943,7 @@
           finishPolling();
           $("progress-label").textContent = "Thất bại.";
           showError(data.error || "Xử lý lỗi không xác định.");
+          discardPreviewJob(); // C3: bản xem thử lỗi → xoá job tạm
           state.busy = false;
           refreshExportButton();
           break;
@@ -2670,6 +3951,7 @@
           finishPolling();
           $("progress-label").textContent = "Đã huỷ.";
           toast("Đã huỷ job.", "info");
+          discardPreviewJob(); // C3: huỷ bản xem thử → xoá file tạm ngay
           state.busy = false;
           refreshExportButton();
           break;
@@ -2732,6 +4014,8 @@
       row.appendChild(status);
 
       if (c.status === "done" && c.filename) {
+        // C4: job con có thể thuộc job anh em (chế độ ghép) — URL theo job của nó.
+        const jid = c.jobId || state.jobId;
         const view = document.createElement("button");
         view.type = "button";
         view.className = "out-view-btn";
@@ -2740,14 +4024,14 @@
         view.addEventListener("click", () => {
           openVideoModal(
             `Xem trước — ${c.label}`,
-            `/api/jobs/${state.jobId}/stream/${encodeURIComponent(key)}`,
-            `/api/jobs/${state.jobId}/download/${encodeURIComponent(key)}`,
+            `/api/jobs/${jid}/stream/${encodeURIComponent(key)}`,
+            `/api/jobs/${jid}/download/${encodeURIComponent(key)}`,
           );
         });
         row.appendChild(view);
         const dl = document.createElement("a");
         dl.className = "c-dl";
-        dl.href = `/api/jobs/${state.jobId}/download/${encodeURIComponent(key)}`;
+        dl.href = `/api/jobs/${jid}/download/${encodeURIComponent(key)}`;
         dl.textContent = "Tải ↓";
         row.appendChild(dl);
       } else {
@@ -2764,6 +4048,107 @@
     }
   }
 
+  // ======================================================= C4: hàng đợi
+  let queueTimer = null;
+  const QUEUE_STATUS = {
+    queued: "Chờ", running: "Đang chạy", done: "Xong ✓", error: "Lỗi", cancelled: "Đã huỷ",
+  };
+  async function pollQueue() {
+    let d;
+    try {
+      const res = await fetch("/api/queue");
+      if (!res.ok) return;
+      d = await res.json();
+    } catch { return; }
+    renderQueue(d);
+    const active = (d.jobs || []).some((j) => j.status === "queued" || j.status === "running");
+    if (active && !queueTimer) queueTimer = window.setInterval(pollQueue, 1500);
+    if (!active && queueTimer) {
+      window.clearInterval(queueTimer);
+      queueTimer = null;
+    }
+  }
+  function renderQueue(d) {
+    const list = $("queue-list");
+    if (!list) return;
+    const jobs = (d.jobs || []).slice(0, 12);
+    const running = (d.jobs || []).filter((j) => j.status === "running").length;
+    const queued = (d.jobs || []).filter((j) => j.status === "queued").length;
+    $("queue-hint").textContent =
+      `Tối đa ${d.max_jobs} job chạy cùng lúc — đang chạy ${running}, đang chờ ${queued}.`;
+    $("queue-cancel-all").style.display = running + queued > 0 ? "inline-flex" : "none";
+    list.innerHTML = "";
+    if (!jobs.length) {
+      list.innerHTML = '<div class="queue-empty">Chưa có job nào — job mới sẽ xếp hàng ở đây.</div>';
+      return;
+    }
+    for (const j of jobs) {
+      const row = document.createElement("div");
+      row.className = "q-row " + j.status;
+      const chip = document.createElement("span");
+      chip.className = "q-chip " + j.status;
+      chip.textContent = QUEUE_STATUS[j.status] || j.status;
+      if (j.status === "queued" && j.queue_pos) chip.textContent += ` ${j.queue_pos}`;
+      row.appendChild(chip);
+      const label = document.createElement("span");
+      label.className = "q-label";
+      label.textContent = j.label || (j.preview ? "Bản xem thử" : "Job");
+      row.appendChild(label);
+      const bar = document.createElement("span");
+      bar.className = "q-bar";
+      const fill = document.createElement("i");
+      fill.style.width = `${Math.round(j.progress || 0)}%`;
+      bar.appendChild(fill);
+      row.appendChild(bar);
+      const pct = document.createElement("span");
+      pct.className = "q-pct";
+      pct.textContent = `${Math.round(j.progress || 0)}%`;
+      row.appendChild(pct);
+      if (j.status === "queued" || j.status === "running") {
+        row.appendChild(queueBtn("✖ Huỷ", `/api/jobs/${j.id}/cancel`, "POST", false));
+      } else if (j.status === "error") {
+        row.appendChild(queueBtn("↻ Thử lại", `/api/jobs/${j.id}/retry`, "POST", true));
+        row.appendChild(queueBtn("Xoá", `/api/jobs/${j.id}`, "DELETE", false));
+      } else {
+        row.appendChild(queueBtn("Xoá", `/api/jobs/${j.id}`, "DELETE", false));
+      }
+      list.appendChild(row);
+    }
+  }
+  function queueBtn(text, url, method, isRetry) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "q-btn";
+    b.textContent = text;
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        const res = await fetch(url, { method });
+        if (!res.ok) {
+          const d = await res.json().catch(() => null);
+          toast((d && d.error) || "Không làm được.", "err");
+          b.disabled = false;
+          return;
+        }
+        if (isRetry) toast("Đã xếp lại job vào hàng đợi.", "info");
+      } catch {
+        b.disabled = false;
+        return;
+      }
+      pollQueue();
+    });
+    return b;
+  }
+  $("queue-cancel-all").addEventListener("click", async () => {
+    if (!window.confirm("Huỷ MỌI job đang chờ + đang chạy?")) return;
+    try {
+      const res = await fetch("/api/queue/cancel-all", { method: "POST" });
+      const d = await res.json();
+      toast(`Đã huỷ ${d.cancelled || 0} job.`, "info");
+    } catch { /* bỏ qua */ }
+    pollQueue();
+  });
+
   function finishPolling() {
     if (state.pollTimer) {
       window.clearInterval(state.pollTimer);
@@ -2773,9 +4158,10 @@
   }
 
   $("btn-cancel").addEventListener("click", async () => {
-    if (!state.jobId) return;
+    if (!state.jobIds.length) return;
     try {
-      await fetch(`/api/jobs/${state.jobId}/cancel`, { method: "POST" });
+      // C4: huỷ MỌI job của lần xuất (chế độ ghép có nhiều job anh em).
+      await Promise.all(state.jobIds.map((id) => fetch(`/api/jobs/${id}/cancel`, { method: "POST" })));
     } catch {
       // Bỏ qua: poll sẽ tự phát hiện trạng thái.
     }
@@ -2862,6 +4248,10 @@
   bindSlider("opt-volume", "volume-value", "%", (v) => `${v}%`);
   bindSlider("opt-fade", "fade-value", " giây", (v) => `${v} giây`);
   bindSlider("opt-xfade", "xfade-value", "", (v) => (Number(v) === 0 ? "Tắt" : `${v} giây`));
+  bindSlider("opt-loop-crossfade", "loop-crossfade-value", "", (v) => (Number(v) === 0 ? "Tắt" : `${v} giây`));
+  // B4: đổi xfade/crossfade → độ dài chuỗi và trạng thái crossfade trên ghi chú lặp đổi theo.
+  $("opt-xfade").addEventListener("input", updateLoopNote);
+  $("opt-loop-crossfade").addEventListener("input", updateLoopNote);
 
   // Control style bản 0.3: hiện/ẩn pair, đổi màu đổi preview ngay.
   $("txt-box-enable").addEventListener("change", (e) => {
@@ -2920,19 +4310,21 @@
     badge.textContent = state.subFile ? `✓ ${state.subFile.name} (${formatBytes(state.subFile.size)})` : "";
     updateOverlayPreview();
   });
-  $("wm-logo-file").addEventListener("change", (e) => {
-    const f = e.target.files[0] || null;
+  // C2: dùng chung cho ô upload và logo tải về từ template kênh (label tuỳ chọn).
+  function setLogoFile(f, label) {
     if (state.logoURL) URL.revokeObjectURL(state.logoURL);
     state.logoFile = f;
     state.logoURL = f ? URL.createObjectURL(f) : null;
     const badge = $("wm-logo-badge");
     badge.hidden = !f;
-    badge.textContent = f ? `✓ ${f.name} (${formatBytes(f.size)})` : "";
+    badge.textContent = f ? `✓ ${label || `${f.name} (${formatBytes(f.size)})`}` : "";
     updateOverlayPreview();
-  });
+  }
+  $("wm-logo-file").addEventListener("change", (e) => setLogoFile(e.target.files[0] || null));
   $("txt-font-upload").addEventListener("change", (e) => {
     const f = e.target.files[0] || null;
     const badge = $("txt-font-badge");
+    state.fontPick = f ? f.name : null; // C2: font upload đang chọn
     if (f) {
       state.fontUploads.set(f.name, f);
       badge.hidden = false;
@@ -3096,7 +4488,7 @@
 
   function collectOverlayOptions() {
     const fontChoice = () => {
-      const uploadName = $("txt-font-upload").files[0]?.name;
+      const uploadName = state.fontPick || $("txt-font-upload").files[0]?.name; // C2: font từ template kênh cũng hợp lệ
       if (uploadName && state.fontUploads.has(uploadName)) {
         return { kind: "upload", id: uploadName };
       }
@@ -3289,7 +4681,11 @@
   let videoModalOpener = null;
   function openVideoModal(title, streamUrl, downloadUrl) {
     videoModalOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // C3: mỗi lần mở là một video khác — xoá nhãn/ghi chú của bản xem thử trước.
     $("video-modal-title").textContent = title;
+    $("video-modal-badge").hidden = true;
+    $("video-modal-note").hidden = true;
+    $("video-modal-dl").style.display = "";
     const player = $("video-modal-player");
     player.src = streamUrl;
     player.load();
@@ -3305,12 +4701,84 @@
     player.removeAttribute("src");
     player.load();
     $("video-modal").hidden = true;
+    discardPreviewJob(); // C3: đóng hộp xem bản xem thử → xoá file tạm ngay
     // Trả focus về phần tử đã mở hộp (nút Xem / item kho) — không mất chỗ.
     if (videoModalOpener && document.contains(videoModalOpener)) {
       videoModalOpener.focus();
     }
     videoModalOpener = null;
   }
+  // C3: hộp xem bản xem thử — nhãn "Bản xem thử", không có nút tải (file tạm).
+  function openPreviewModal(title, streamUrl) {
+    openVideoModal(title, streamUrl, "#");
+    $("video-modal-badge").hidden = false;
+    $("video-modal-note").textContent = "Bản xem thử 10 giây ở độ phân giải thấp — file tạm tự xoá sau 10 phút, không lưu vào kho video.";
+    $("video-modal-note").hidden = false;
+    $("video-modal-dl").style.display = "none";
+  }
+
+  // C3: dòng "Encoder video: …" trong log job (dưới danh sách preset).
+  function showJobEncoder(enc) {
+    const el = $("job-encoder");
+    if (!enc) {
+      el.classList.remove("show");
+      return;
+    }
+    const known = state.encoders.find((e) => e.id === enc);
+    el.textContent = `Encoder video: ${known ? known.label : enc}${state.jobIsPreview ? " · bản xem thử (mức chất lượng nhanh)" : ""}`;
+    el.classList.add("show");
+  }
+
+  // ======================================================= C3: bộ mã hoá video
+  // Danh sách encoder server dò được lúc khởi động (ffmpeg -encoders + thử
+  // encode 1 khung thật). GPU không có trên máy → select chỉ còn Tự động / CPU.
+  function encoderLabel(id) {
+    const e = state.encoders.find((x) => x.id === id);
+    return e ? e.label : id;
+  }
+  function renderEncoderSelect() {
+    const sel = $("opt-encoder");
+    // Giá trị đã lưu trong localStorage (restoreSettings chạy trước khi có option GPU).
+    let saved = "auto";
+    try {
+      saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null")?.["opt-encoder"] || "auto";
+    } catch { saved = "auto"; }
+    const gpu = state.encoders.filter((e) => e.gpu);
+    sel.innerHTML = "";
+    const auto = document.createElement("option");
+    auto.value = "auto";
+    auto.textContent = gpu.length
+      ? `Tự động (ưu tiên GPU — máy này dùng ${encoderLabel(gpu[0].id)})`
+      : "Tự động (ưu tiên GPU nếu dùng được)";
+    sel.appendChild(auto);
+    const cpu = document.createElement("option");
+    cpu.value = "cpu";
+    cpu.textContent = "CPU (libx264)";
+    sel.appendChild(cpu);
+    for (const e of gpu) {
+      const o = document.createElement("option");
+      o.value = e.id;
+      o.textContent = e.label;
+      sel.appendChild(o);
+    }
+    // Giá trị đã lưu không còn dùng được trên máy này (vd đổi máy) → về Tự động.
+    sel.value = [...sel.options].some((o) => o.value === saved) ? saved : "auto";
+    $("encoder-note").textContent = gpu.length
+      ? `Đã phát hiện: ${gpu.map((e) => e.label).join(", ")}. Nếu GPU lỗi khi render, app tự thử lại bằng CPU và ghi cảnh báo trong job.`
+      : "Máy này không có bộ mã hoá GPU H.264 (NVENC / Quick Sync / VideoToolbox / AMF) — mọi job dùng CPU (libx264).";
+  }
+  async function loadEncoders() {
+    try {
+      const res = await fetch("/api/encoders");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const d = await res.json();
+      state.encoders = Array.isArray(d.available) ? d.available : [];
+    } catch {
+      state.encoders = [];
+    }
+    renderEncoderSelect();
+  }
+
   $("video-modal-close").addEventListener("click", closeVideoModal);
   $("video-modal").addEventListener("click", (e) => {
     if (e.target === $("video-modal")) closeVideoModal();
@@ -3508,9 +4976,13 @@
   // M3: chụp mặc định TRƯỚC khi khôi phục cấu hình đã lưu, rồi áp cấu hình cũ.
   snapshotDefaults();
   restoreSettings();
+  syncMixControls(); // C2: hiện/ẩn phần Nâng cao theo giá trị đã khôi phục
   syncSplitControls(); // B2: đồng bộ seg-row cắt/chia + ô nhãn theo cấu hình
   loadPresets();
   loadFonts();
+  loadEncoders(); // C3: đổ select Bộ mã hoá theo GPU server dò được
+  syncMergeControls(); // C4: nhãn chế độ ghép khi mới mở trang
+  pollQueue(); // C4: hàng đợi — nạp ngay khi mở trang
   loadLibrary();
   // Áp xong cấu hình → làm mới các nhãn slider / visualizer theo giá trị thật.
   syncVizControls();
@@ -3779,6 +5251,8 @@
       if (!file) return;
       if (playingCard === card && !player.paused) { player.pause(); card.classList.remove("playing"); play.textContent = "▶"; return; }
       if (playingCard && playingCard !== card) resetCard(playingCard);
+      // B4: mini player phát → dừng "Nghe thử đoạn" của hộp trim (một nguồn nghe mỗi lúc).
+      document.dispatchEvent(new CustomEvent("rvm-mini-playing"));
       playingCard = card;
       player.src = origCreate.call(URL, file);
       player.play().then(() => { play.textContent = "⏸"; card.classList.add("playing"); }).catch(() => {});
@@ -3787,6 +5261,8 @@
   $$(".audio-card").forEach(enhanceAudioCard);
   const audioList = $("#audio-list");
   if (audioList) new MutationObserver(() => $$(".audio-card").forEach(enhanceAudioCard)).observe(audioList, { childList: true });
+  // B4: hộp trim bắt đầu "Nghe thử đoạn" → dừng mini player.
+  document.addEventListener("rvm-trim-preview", () => { player.pause(); resetCard(playingCard); playingCard = null; });
 })();
 </script>
 

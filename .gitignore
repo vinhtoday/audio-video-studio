@@ -24,3 +24,9 @@ desktop.ini
 
 # Test media tạm
 *.tmp
+
+# Media + kết quả E2E (sinh bằng ffmpeg / make_media.py)
+/e2e_media/
+/e2e_run/
+/dist/
+__pycache__/

@@ -22,6 +22,10 @@ pub const CUT_FADE_OUT_SEC: f64 = 0.3;
 /// Bộ lọc dò im lặng (theo đề bài: -35dB, tối thiểu 0.4s).
 pub const SILENCE_FILTER: &str = "silencedetect=noise=-35dB:d=0.4";
 
+/// B4: bộ lọc dò im lặng đầu/cuối file để gợi ý trim — ngưỡng nhạy hơn chia
+/// phần (đoạn im 0.25s đã tính) vì im lặng dẫn nhập thường ngắn.
+pub const TRIM_SILENCE_FILTER: &str = "silencedetect=noise=-35dB:d=0.25";
+
 const EPS: f64 = 1e-6;
 
 /// Một phần của audio: `[start, end)` tính bằng giây trên audio gốc.
@@ -99,7 +103,7 @@ fn pick_cut(
     let mut best: Option<(f64, f64)> = None; // (khoảng cách tới mốc, điểm cắt)
     for (s, e) in silences {
         let (s, e) = (s.max(0.0), e.min(duration));
-        if !(e > s) {
+        if e <= s || e.is_nan() {
             continue;
         }
         // Mốc nằm trong im lặng thì cắt đúng mốc, không thì cắt giữa im lặng.
@@ -139,7 +143,7 @@ pub fn merge_short_parts(bounds: &[f64], max_sec: f64) -> Vec<Span> {
 /// Sắp xếp, bỏ điểm trùng/ngoài audio; có phần vượt `max_sec` → `Err` (kèm lý
 /// do) để caller quay về chia tự động; phần < 5s được gộp như hàm tự động.
 pub fn plan_from_cuts(audio_duration: f64, max_sec: f64, cuts: &[f64]) -> Result<Vec<Span>, String> {
-    if !(audio_duration > 0.0) || !audio_duration.is_finite() {
+    if audio_duration <= 0.0 || !audio_duration.is_finite() {
         return Err("Audio không có thời lượng để chia".into());
     }
     let mut pts: Vec<f64> = cuts
@@ -297,6 +301,55 @@ pub async fn detect_silences_with(
         anyhow::bail!("ffmpeg dò im lặng lỗi: {}", stderr.lines().last().unwrap_or("(không có chi tiết)"));
     }
     Ok(parse_silencedetect(&stderr))
+}
+
+/// B4: bản chạy đồng bộ (std) của [`detect_silences_with`] — dùng trong
+/// `spawn_blocking` cho endpoint `/api/audio-silence` (yêu cầu ngắn, không
+/// cần token huỷ). Cùng args (`build_silence_detect_args`) và parser.
+pub fn detect_silences_blocking(audio: &Path, filter: &str) -> anyhow::Result<Vec<Span>> {
+    let out = std::process::Command::new(crate::ffmpeg::ffmpeg_bin().clone())
+        .args(build_silence_detect_args(audio, filter))
+        .output()
+        .context("Không chạy được ffmpeg để dò im lặng")?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() {
+        anyhow::bail!(
+            "ffmpeg dò im lặng lỗi: {}",
+            stderr.lines().last().unwrap_or("(không có chi tiết)")
+        );
+    }
+    Ok(parse_silencedetect(&stderr))
+}
+
+/// B4: gợi ý trim từ các khoảng im lặng: bỏ im lặng nối tiếp từ đầu file và
+/// im lặng kéo dài tới hết file (các đoạn im cách nhau ≤ 0.3s tính là một),
+/// giữ đệm 0.1s hai bên để không mất âm đầu/cuối. Không có im lặng đầu/cuối
+/// hoặc đoạn còn lại dưới 1s → `(0, duration)` (không trim).
+pub fn suggest_trim(silences: &[Span], duration: f64) -> (f64, f64) {
+    const PAD: f64 = 0.1;
+    const GAP: f64 = 0.3;
+    let mut start = 0.0;
+    for (s, e) in silences {
+        if *s <= start + GAP {
+            start = start.max(*e);
+        } else {
+            break;
+        }
+    }
+    let mut end = duration;
+    for (s, e) in silences.iter().rev() {
+        if *e >= end - GAP {
+            end = end.min(*s);
+        } else {
+            break;
+        }
+    }
+    let (start, end) = ((start - PAD).max(0.0), (end + PAD).min(duration));
+    if end - start < 1.0 {
+        (0.0, duration)
+    } else {
+        (start, end)
+    }
 }
 
 #[cfg(test)]
@@ -499,4 +552,48 @@ mod tests {
         assert_eq!(fmt_secs(3725.0), "1:02:05");
     }
 
+    // ==== B4: gợi ý trim đầu/cuối từ im lặng ================================
+
+    #[test]
+    fn suggest_trim_cat_im_lang_dau_va_cuoi() {
+        let (s, e) = suggest_trim(&[(0.0, 0.8), (20.8, 24.8)], 24.8);
+        assert!(close(s, 0.7), "{s}");
+        assert!(close(e, 20.9), "{e}");
+    }
+
+    #[test]
+    fn suggest_trim_khong_co_im_lang_giu_nguyen() {
+        assert_eq!(suggest_trim(&[], 25.0), (0.0, 25.0));
+        assert_eq!(suggest_trim(&[(5.0, 6.0)], 25.0), (0.0, 25.0), "im lặng ở giữa không tính");
+    }
+
+    #[test]
+    fn suggest_trim_chi_dau_hoac_chi_cuoi() {
+        let (s, e) = suggest_trim(&[(0.0, 1.2)], 25.0);
+        assert!(close(s, 1.1) && close(e, 25.0), "{s} {e}");
+        let (s, e) = suggest_trim(&[(24.0, 25.0)], 25.0);
+        assert!(close(s, 0.0) && close(e, 24.1), "{s} {e}");
+    }
+
+    #[test]
+    fn suggest_trim_noi_cac_doan_im_cach_nhau_ngan() {
+        // im 0–0.3, tiếng 0.2s, im 0.5–1.2 → coi như im lặng dẫn nhập tới 1.2
+        let (s, e) = suggest_trim(&[(0.0, 0.3), (0.5, 1.2), (10.0, 10.5)], 20.0);
+        assert!(close(s, 1.1), "{s}");
+        assert_eq!(e, 20.0);
+        // Đoạn im cách đầu file 0.5s (> 0.3s) không phải im lặng dẫn nhập.
+        assert_eq!(suggest_trim(&[(0.5, 1.5)], 20.0), (0.0, 20.0));
+    }
+
+    #[test]
+    fn suggest_trim_toan_bo_im_hoac_con_qua_ngan_thi_khong_trim() {
+        assert_eq!(suggest_trim(&[(0.0, 5.0)], 5.0), (0.0, 5.0), "cả file im → không trim");
+        assert_eq!(suggest_trim(&[(0.0, 4.5)], 5.0), (0.0, 5.0), "còn 0.5s < 1s → không trim");
+    }
+
+    #[test]
+    fn trim_silence_filter_nhạy_hon_chia_phan() {
+        assert!(TRIM_SILENCE_FILTER.starts_with("silencedetect="));
+        assert_ne!(TRIM_SILENCE_FILTER, SILENCE_FILTER);
+    }
 }

@@ -140,6 +140,7 @@ pub fn resolve_stem(input: &str, strip: bool) -> Option<String> {
 /// Tên file mp4 của 1 preset theo quy tắc:
 /// - 1 preset: `<tên>.mp4`;
 /// - nhiều preset: `<tên>_<preset_id>.mp4`.
+///
 /// (Bản production gọi [`preset_filename_ext`]; hàm này giữ lại cho test hồi
 /// quy A2 cũ và làm alias dễ đọc.)
 #[allow(dead_code)]
@@ -172,6 +173,241 @@ pub fn part_filename(name: &str, index: usize) -> String {
         Some(i) if i > 0 && !name[i..].contains('/') => format!("{}{suffix}{}", &name[..i], &name[i..]),
         _ => format!("{name}{suffix}"),
     }
+}
+
+// ---------------------------------------------------------------------------
+// C2: mẫu đặt tên {ten} {preset} {ngay} {phan}
+// ---------------------------------------------------------------------------
+
+/// Các thẻ hợp lệ trong mẫu đặt tên + mô tả cho UI/API.
+pub const NAME_TOKENS: &[(&str, &str)] = &[
+    ("{ten}", "Tên sản phẩm đã làm sạch"),
+    ("{preset}", "ID preset (vd. tiktok_9x16, custom_1080x1920)"),
+    ("{ngay}", "Ngày tạo job, YYYY-MM-DD"),
+    ("{phan}", "Số phần khi chia phần (không chia thì bỏ kèm dấu ngăn ngay trước)"),
+    // C4: số thứ tự khi một lần xuất ra nhiều bộ file (chế độ ghép).
+    ("{stt}", "Số thứ tự của bộ file (1, 2, … — chỉ có khi xuất nhiều bộ)"),
+];
+
+/// Mẫu mặc định = `{ten}` = đúng hành vi cũ (A2/B2).
+pub const DEFAULT_NAME_PATTERN: &str = "{ten}";
+
+/// Dấu ngăn cách bị bỏ khi thẻ `{phan}` rỗng (không chia phần).
+const NAME_SEPARATORS: &[char] = &['_', '-', '.', ' '];
+
+/// Mẫu rỗng hoặc đúng `{ten}` (sau khi trim) → dùng hành vi mặc định cũ.
+pub fn is_default_pattern(pattern: Option<&str>) -> bool {
+    match pattern {
+        None => true,
+        Some(p) => {
+            let p = p.trim();
+            p.is_empty() || p == DEFAULT_NAME_PATTERN
+        }
+    }
+}
+
+/// Kiểm tra mẫu: dài tối đa 120 ký tự, mọi `{…}` phải là một thẻ trong
+/// [`NAME_TOKENS`]; `{` lẻ không đóng cũng lỗi. Trả về mẫu đã trim.
+pub fn validate_name_pattern(pattern: &str) -> Result<String, String> {
+    let p = pattern.trim();
+    if p.chars().count() > 120 {
+        return Err("Mẫu đặt tên dài tối đa 120 ký tự.".into());
+    }
+    if p.is_empty() {
+        return Ok(DEFAULT_NAME_PATTERN.to_string());
+    }
+    let mut rest = p;
+    while let Some(i) = rest.find('{') {
+        let after = &rest[i..];
+        let Some(j) = after.find('}') else {
+            return Err(format!("Mẫu đặt tên có \"{{\" chưa đóng tại \"{after}\"."));
+        };
+        let token = &after[..=j];
+        if !NAME_TOKENS.iter().any(|(t, _)| *t == token) {
+            return Err(format!(
+                "Thẻ \"{token}\" không hợp lệ. Chỉ dùng: {}.",
+                NAME_TOKENS.iter().map(|(t, _)| *t).collect::<Vec<_>>().join(", ")
+            ));
+        }
+        rest = &after[j + 1..];
+    }
+    // Phần sau thẻ cuối cùng không được còn "}" lẻ.
+    if rest.contains('}') {
+        return Err("Mẫu đặt tên có \"}\" thừa.".into());
+    }
+    Ok(p.to_string())
+}
+
+/// Ngày hôm nay theo múi giờ địa phương của máy chủ, `YYYY-MM-DD` (thẻ `{ngay}`).
+pub fn today_local_ymd() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+/// Kế hoạch đặt tên của một job (thuần): mẫu đã kiểm tra + tên đã làm sạch +
+/// ngày. Dùng chung cho tên file từng output, tên zip và API xem trước.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OutputNamePlan {
+    /// Mẫu đã kiểm tra (luôn khác rỗng; `{ten}` = mặc định).
+    pub pattern: String,
+    /// "Tên sản phẩm" đã làm sạch theo `strip` (None → rỗng).
+    pub stem: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    /// C4: số thứ tự 1-based khi một lần xuất ra nhiều bộ file (chế độ ghép
+    /// `audio_per_video` / `video_per_audio`). `None` = bộ duy nhất → hành vi cũ.
+    pub stt: Option<usize>,
+}
+
+impl OutputNamePlan {
+    /// Dựng kế hoạch; `pattern = None`/rỗng → mặc định. Lỗi khi mẫu có thẻ lạ.
+    pub fn new(pattern: Option<&str>, name: &str, strip: bool, date: &str) -> Result<Self, String> {
+        let pattern = if is_default_pattern(pattern) {
+            DEFAULT_NAME_PATTERN.to_string()
+        } else {
+            validate_name_pattern(pattern.unwrap_or_default())?
+        };
+        Ok(Self { pattern, stem: resolve_stem(name, strip), date: date.to_string(), stt: None })
+    }
+
+    /// C4: gắn số thứ tự của bộ file (builder — dùng khi tạo N job anh em).
+    /// Mẫu tuỳ chọn thiếu `{stt}` → nối `_{stt}`; mẫu mặc định giữ nguyên
+    /// (nhánh render mặc định tự nối `_<n>`). N >= 1 đều có số để các bộ
+    /// file đồng hạng: `<tên>_1`, `<tên>_2`, …
+    pub fn with_stt(mut self, stt: usize) -> Self {
+        self.stt = (stt > 0).then_some(stt);
+        if self.stt.is_some() && !self.pattern.contains("{stt}") && !self.is_default() {
+            self.pattern.push_str("_{stt}");
+        }
+        self
+    }
+
+    /// Kế hoạch mặc định (`{ten}`) — dùng khi không có mẫu (test, route cũ).
+    pub fn default_plan(name: &str, strip: bool, date: &str) -> Self {
+        Self::new(None, name, strip, date).expect("mẫu mặc định luôn hợp lệ")
+    }
+
+    pub fn is_default(&self) -> bool {
+        self.pattern == DEFAULT_NAME_PATTERN
+    }
+
+    /// Thân tên file (chưa có đuôi) của một output. `None` → rơi về tên mặc
+    /// định `radio_<preset>…` (tên rỗng sau khi làm sạch, hoặc mẫu mặc định
+    /// mà không có "Tên sản phẩm").
+    ///
+    /// - Mẫu mặc định: đúng quy tắc cũ — `<tên>` / `<tên>_<preset>` (nhiều
+    ///   preset) / `…_phan<n>` (chia phần).
+    /// - Mẫu tuỳ chọn: thay 4 thẻ; thiếu `{preset}` mà nhiều preset → tự nối
+    ///   `_<preset>`; thiếu `{phan}` mà chia phần → tự nối `_phan<n>` (không
+    ///   bao giờ để 2 output cùng tên). Kết quả qua `sanitize_filename`.
+    pub fn render(&self, preset_id: &str, multi: bool, part: Option<usize>) -> Option<String> {
+        if self.is_default() {
+            let stem = self.stem.as_deref()?;
+            let base = if multi {
+                format!("{stem}_{preset_id}")
+            } else {
+                stem.to_string()
+            };
+            let base = match self.stt {
+                Some(n) => format!("{base}_{n}"),
+                None => base,
+            };
+            return Some(match part {
+                Some(n) => format!("{base}_phan{n}"),
+                None => base,
+            });
+        }
+        let has_preset = self.pattern.contains("{preset}");
+        let has_part = self.pattern.contains("{phan}");
+        let has_stt = self.pattern.contains("{stt}");
+        let name = self.stem.as_deref().unwrap_or("");
+        let s = render_pattern(
+            &self.pattern,
+            &[
+                ("{ten}", name),
+                ("{preset}", if has_preset { preset_id } else { "" }),
+                ("{ngay}", &self.date),
+                ("{phan}", &part.map(|n| n.to_string()).unwrap_or_default()),
+                ("{stt}", &self.stt.map(|n| n.to_string()).unwrap_or_default()),
+            ],
+        );
+        let mut s = s;
+        if !has_stt {
+            if let Some(n) = self.stt {
+                s = format!("{s}_{n}");
+            }
+        }
+        if !has_preset && multi {
+            s = format!("{s}_{preset_id}");
+        }
+        if !has_part {
+            if let Some(n) = part {
+                s = format!("{s}_phan{n}");
+            }
+        }
+        // Thẻ rỗng ở đầu mẫu có thể để lại dấu ngăn đầu tên ("_phan1") → bỏ.
+        let s = s.trim_start_matches(|c| NAME_SEPARATORS.contains(&c)).to_string();
+        sanitize_filename(&s)
+    }
+
+    /// Tên file zip tải về: mẫu mặc định → `<tên>.zip` (không tên → giữ
+    /// `radio_outputs.zip` cũ); mẫu tuỳ chọn → render không preset/phần.
+    pub fn zip_name(&self) -> String {
+        if self.is_default() {
+            return self.stem.as_deref().map(zip_filename).unwrap_or_else(|| "radio_outputs.zip".into());
+        }
+        // Zip gom mọi preset: bỏ thẻ preset (kèm dấu ngăn cạnh nó).
+        let p = self.pattern.replace("{preset}", "\u{0}").replace("{stt}", "\u{0}");
+        let p = render_pattern(&p, &[("\u{0}", "")]);
+        let p = render_pattern(
+            &p,
+            &[
+                ("{ten}", self.stem.as_deref().unwrap_or("")),
+                ("{ngay}", &self.date),
+                ("{phan}", ""),
+            ],
+        );
+        sanitize_filename(&p).map(|s| zip_filename(&s)).unwrap_or_else(|| "radio_outputs.zip".into())
+    }
+
+    /// Thân tên dùng cho API xem trước (không preset/phần). Mẫu mặc định mà
+    /// không có tên → None (UI gợi ý "dùng tên mặc định").
+    pub fn preview_stem(&self) -> Option<String> {
+        if self.is_default() {
+            return self.stem.clone();
+        }
+        self.render("", false, None)
+    }
+}
+
+/// Thay các thẻ bằng giá trị. Thẻ có giá trị rỗng → xoá thẻ CÙNG một dấu
+/// ngăn cách đứng ngay trước nó (không có thì dấu ngay sau) để không để lại
+/// `Kem_` hay `Kem--2026`.
+fn render_pattern(pattern: &str, vars: &[(&str, &str)]) -> String {
+    let mut out: Vec<char> = Vec::new();
+    let mut rest = pattern;
+    'outer: while !rest.is_empty() {
+        for (token, value) in vars {
+            if let Some(after) = rest.strip_prefix(token) {
+                if value.is_empty() {
+                    // Bỏ dấu ngăn ngay trước (hoặc ngay sau) thẻ rỗng.
+                    if out.last().is_some_and(|c| NAME_SEPARATORS.contains(c)) {
+                        out.pop();
+                    } else if let Some(c) = after.chars().next().filter(|c| NAME_SEPARATORS.contains(c)) {
+                        rest = &after[c.len_utf8()..];
+                        continue 'outer;
+                    }
+                } else {
+                    out.extend(value.chars());
+                }
+                rest = after;
+                continue 'outer;
+            }
+        }
+        let c = rest.chars().next().expect("rest không rỗng");
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out.into_iter().collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -436,5 +672,136 @@ mod tests {
         // Tên tiếng Việt + " (2)" hợp lệ, chấm giữa tên hợp lệ.
         assert_eq!(safe_lookup_name("Kem chống nắng (2).mp4"), Some("Kem chống nắng (2).mp4".into()));
         assert_eq!(safe_lookup_name("a..b.mp4"), Some("a..b.mp4".into()));
+    }
+
+    // ---- mẫu đặt tên {ten}{preset}{ngay}{phan} (C2) ----------------------------
+
+    #[test]
+    fn validate_name_pattern_chi_nhan_the_hop_le() {
+        assert_eq!(validate_name_pattern("{ten}").unwrap(), "{ten}");
+        assert_eq!(validate_name_pattern("  {ten}_{ngay} ").unwrap(), "{ten}_{ngay}");
+        assert_eq!(validate_name_pattern("").unwrap(), DEFAULT_NAME_PATTERN);
+        for p in ["{ten}/{preset}", "{ngay} {phan}", "a{ten}b{preset}c", "{phan}{phan}"] {
+            assert!(validate_name_pattern(p).is_ok(), "{p}");
+        }
+        let err = validate_name_pattern("{Ten}").unwrap_err();
+        assert!(err.contains("{Ten}"), "{err}");
+        assert!(validate_name_pattern("{khong_co}").is_err());
+        assert!(validate_name_pattern("{ten").is_err(), "thẻ chưa đóng");
+        assert!(validate_name_pattern("ten}").is_err(), "dấu đóng thừa");
+        assert!(validate_name_pattern("{ten}}").is_err());
+        assert!(validate_name_pattern(&format!("{{ten}}{}", "a".repeat(130))).is_err(), "dài quá 120");
+        // Chỉ 4 thẻ trong NAME_TOKENS là hợp lệ (không tính {ten}).
+        assert_eq!(NAME_TOKENS.len(), 5);
+        assert!(is_default_pattern(None) && is_default_pattern(Some("")) && is_default_pattern(Some(" {ten} ")));
+        assert!(!is_default_pattern(Some("{ten}_{ngay}")));
+    }
+
+    #[test]
+    fn name_plan_mac_dinh_giong_hanh_vi_cu() {
+        let plan = OutputNamePlan::new(None, "Kem chống nắng", false, "2026-12-01").unwrap();
+        assert!(plan.is_default());
+        assert_eq!(plan.stem.as_deref(), Some("Kem chống nắng"));
+        assert_eq!(plan.render("tiktok_9x16", false, None).as_deref(), Some("Kem chống nắng"));
+        assert_eq!(plan.render("tiktok_9x16", true, None).as_deref(), Some("Kem chống nắng_tiktok_9x16"));
+        assert_eq!(plan.render("tiktok_9x16", false, Some(2)).as_deref(), Some("Kem chống nắng_phan2"));
+        assert_eq!(plan.render("tiktok_9x16", true, Some(1)).as_deref(), Some("Kem chống nắng_tiktok_9x16_phan1"));
+        assert_eq!(plan.zip_name(), "Kem chống nắng.zip");
+        assert_eq!(plan.preview_stem().as_deref(), Some("Kem chống nắng"));
+        // Không tên → None (caller rơi về tên mặc định), zip cũ.
+        let empty = OutputNamePlan::new(Some(""), "  ", true, "2026-12-01").unwrap();
+        assert!(empty.is_default() && empty.stem.is_none());
+        assert!(empty.render("tiktok_9x16", false, None).is_none());
+        assert_eq!(empty.zip_name(), "radio_outputs.zip");
+        // Bỏ dấu: tên đã bỏ dấu, khoảng trắng → "-".
+        let strip = OutputNamePlan::new(None, "Kem chống nắng", true, "2026-12-01").unwrap();
+        assert_eq!(strip.render("x", false, None).as_deref(), Some("Kem-chong-nang"));
+        // Mẫu lạ → Err.
+        assert!(OutputNamePlan::new(Some("{sai}"), "a", false, "2026-12-01").is_err());
+        assert_eq!(today_local_ymd().len(), 10, "YYYY-MM-DD");
+    }
+
+    #[test]
+    fn name_plan_mau_tuy_chon_thay_the_va_khong_de_dau_ngan() {
+        let p = |pat: &str| OutputNamePlan::new(Some(pat), "Kem chống nắng", true, "2026-12-01").unwrap();
+        // {phan} rỗng → bỏ dấu ngăn ngay trước nó.
+        let plan = p("{ten}_{phan}");
+        assert_eq!(plan.render("tiktok_9x16", false, None).as_deref(), Some("Kem-chong-nang"));
+        assert_eq!(plan.render("tiktok_9x16", false, Some(3)).as_deref(), Some("Kem-chong-nang_3"));
+        // Thẻ rỗng ở đầu → bỏ dấu ngăn ngay sau nó.
+        let plan = p("{phan}-{ten}");
+        assert_eq!(plan.render("tiktok_9x16", false, None).as_deref(), Some("Kem-chong-nang"));
+        assert_eq!(plan.render("tiktok_9x16", false, Some(1)).as_deref(), Some("1-Kem-chong-nang"));
+        // {ngay} đúng YYYY-MM-DD đã cho; {ten} rỗng → bỏ cả dấu ngăn.
+        let plan = p("{ngay}/{ten}".replace('/', "_").as_str());
+        assert_eq!(plan.render("x", false, None).as_deref(), Some("2026-12-01_Kem-chong-nang"));
+        let plan = OutputNamePlan::new(Some("{ten}-{ngay}"), "", false, "2026-12-01").unwrap();
+        assert_eq!(plan.render("x", false, None).as_deref(), Some("2026-12-01"));
+        // Thiếu {preset} mà nhiều preset → tự nối "_<preset>"; thiếu {phan} mà
+        // chia phần → tự nối "_phan<n>" (không bao giờ 2 output cùng tên).
+        let plan = p("{ten}");
+        assert_eq!(plan.render("fb_feed_4x5", true, Some(2)).as_deref(), Some("Kem-chong-nang_fb_feed_4x5_phan2"));
+        let plan = p("{preset}_{ngay}");
+        assert_eq!(plan.render("tiktok_9x16", true, Some(1)).as_deref(), Some("tiktok_9x16_2026-12-01_phan1"));
+        assert_eq!(plan.render("x_16x9", true, None).as_deref(), Some("x_16x9_2026-12-01"));
+        // Có đủ thẻ → dùng nguyên mẫu.
+        let plan = p("{ten}—{preset}—phan{phan}");
+        assert_eq!(plan.render("tiktok_9x16", true, Some(2)).as_deref(), Some("Kem-chong-nang—tiktok_9x16—phan2"));
+        // Kết quả vẫn qua sanitize: ký tự cấm bị xoá khỏi cả tên lẫn phần chữ
+        // cố định của mẫu; mẫu chỉ toàn ký tự cấm + tên rỗng → None.
+        let plan = OutputNamePlan::new(Some("{ten}:full"), "a:b", false, "2026-12-01").unwrap();
+        assert_eq!(plan.render("x", false, None).as_deref(), Some("abfull"));
+        let plan = OutputNamePlan::new(Some("{ten}/"), "..", false, "2026-12-01").unwrap();
+        assert!(plan.render("x", false, None).is_none());
+        // Mẫu chỉ có {phan} mà không chia → rỗng → None (caller dùng tên mặc định).
+        assert!(p("{phan}").render("x", false, None).is_none());
+        // Zip: bỏ thẻ preset (kèm dấu ngăn) và thẻ phần.
+        let plan = p("{ten}_{preset}_{phan}");
+        assert_eq!(plan.zip_name(), "Kem-chong-nang.zip");
+        let plan = p("{ngay}-{ten}");
+        assert_eq!(plan.zip_name(), "2026-12-01-Kem-chong-nang.zip");
+        assert_eq!(plan.preview_stem().as_deref(), Some("2026-12-01-Kem-chong-nang"));
+        let plan = p("{preset}");
+        assert_eq!(plan.zip_name(), "radio_outputs.zip", "zip gom mọi preset, chỉ còn thẻ preset → rỗng");
+        assert!(plan.preview_stem().is_none());
+    }
+
+    /// C4: thẻ {stt} — số thứ tự khi 1 lần xuất ra nhiều bộ file.
+    #[test]
+    fn the_stt_so_thu_tu_bo_file() {
+        // with_stt(0)/None → hành vi cũ.
+        let base = OutputNamePlan::default_plan("Hè sale", false, "2026-12-01");
+        assert_eq!(base.stt, None);
+        assert_eq!(base.render("tiktok_9x16", false, None).as_deref(), Some("Hè sale"));
+        // with_stt(n) n≥1 + mẫu mặc định → giữ nguyên mẫu, render nối "_<n>".
+        let p2 = base.clone().with_stt(2);
+        assert!(p2.pattern == "{ten}", "{}", p2.pattern);
+        assert_eq!(p2.render("tiktok_9x16", false, None).as_deref(), Some("Hè sale_2"));
+        // Mẫu đã có {stt} → thay tại chỗ, không nối thêm.
+        let p3 = OutputNamePlan::new(Some("{ten}-{stt}"), "Hè sale", false, "2026-12-01")
+            .unwrap()
+            .with_stt(3);
+        assert_eq!(p3.render("tiktok_9x16", false, None).as_deref(), Some("Hè sale-3"));
+        // Nhiều preset + chia phần vẫn tự nối _<preset>/_phan<n> như cũ.
+        assert_eq!(
+            p3.render("tiktok_9x16", true, Some(4)).as_deref(),
+            Some("Hè sale-3_tiktok_9x16_phan4")
+        );
+        // Mẫu mặc định (is_default) + stt ≥ 2 → "_<n>" sau tên (quy tắc cũ).
+        let plain = OutputNamePlan::default_plan("Hè sale", false, "2026-12-01").with_stt(2);
+        assert_eq!(plain.render("tiktok_9x16", false, None).as_deref(), Some("Hè sale_2"));
+        let plain1 = OutputNamePlan::default_plan("Hè sale", false, "2026-12-01").with_stt(1);
+        assert_eq!(plain1.render("tiktok_9x16", false, None).as_deref(), Some("Hè sale_1"));
+        // Zip bỏ thẻ {stt} như thẻ {preset}.
+        assert_eq!(
+            OutputNamePlan::new(Some("{ten}_{stt}"), "Hè sale", false, "2026-12-01")
+                .unwrap()
+                .with_stt(2)
+                .zip_name(),
+            "Hè sale.zip"
+        );
+        // Thẻ lạ {stt} giờ hợp lệ (trước đây bị từ chối).
+        assert!(validate_name_pattern("{stt}").is_ok());
+        assert!(validate_name_pattern("{sai}").is_err());
     }
 }

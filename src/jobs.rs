@@ -20,7 +20,8 @@ use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::ffmpeg::{self, build_final_args, build_final_args_with_segment, build_normalize_args, build_concat_args, build_xfade_args, concat_list_content, probe, validate_xfade, AudioSegment, FitMode};
+use crate::ffmpeg::{self, build_audio_merge_args, build_final_args, build_final_args_with_segment, build_loop_unit_args, build_normalize_args, build_concat_args, build_xfade_args, concat_list_content, needs_loop, probe, validate_xfade, AudioSegment, FitMode};
+use crate::naming::OutputNamePlan;
 use crate::presets::{Registry, RenderTarget};
 use crate::split::{self, Span};
 use crate::textover::{FrameCtx, SubtitleOptions, TextOverlayOptions, TextPosition, WatermarkOptions};
@@ -38,12 +39,14 @@ pub fn library_dir() -> PathBuf {
 }
 
 /// Các file đính kèm giai đoạn 3 (đã lưu xuống job_dir khi parse multipart).
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Uploads {
     pub subtitle: Option<PathBuf>,
     pub logo: Option<PathBuf>,
     /// Font upload: id (tên file gốc) → đường dẫn đã lưu.
     pub fonts: HashMap<String, PathBuf>,
+    /// C2: nhạc nền (1 file, tuỳ chọn) — trộn với radio ở bước [0b].
+    pub bgm: Option<PathBuf>,
 }
 
 /// Đường dẫn tuyệt đối tới thư mục job. Concat demuxer giải quy đường dẫn
@@ -56,8 +59,9 @@ pub fn job_dir_abs(job_id: &Uuid) -> PathBuf {
 // Tuỳ chọn
 // ---------------------------------------------------------------------------
 
-/// Tuỳ chọn audio (giữ đúng nghĩa từ giai đoạn 1).
-#[derive(Debug, Clone, Deserialize)]
+/// Tuỳ chọn audio (giữ đúng nghĩa từ giai đoạn 1). `Serialize` để C2 lưu
+/// vào template kênh.
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AudioOptions {
     /// Âm lượng audio radio, % (0–200). Mặc định 100.
     #[serde(default = "default_volume")]
@@ -71,10 +75,31 @@ pub struct AudioOptions {
     /// Mức chất lượng encode: "fast" | "balanced" | "high". Mặc định balanced.
     #[serde(default = "default_quality")]
     pub quality: String,
+    /// C3: encoder video cho pass cuối — TÊN codec ffmpeg, ĐÃ chọn theo máy
+    /// ("libx264", "h264_nvenc", "h264_qsv", "h264_videotoolbox", "h264_amf").
+    /// Lựa chọn của người dùng ("auto"/"cpu"/tên GPU) đi ở `JobOptions.encoder`;
+    /// create_job ghi vào đây encoder thật sự dùng. Tên lạ → libx264.
+    #[serde(default = "default_encoder")]
+    pub encoder: String,
 }
 
 fn default_quality() -> String {
     "balanced".into()
+}
+
+fn default_encoder() -> String {
+    crate::encoder::VideoEncoder::Libx264.name().into()
+}
+
+fn default_encoder_choice() -> String {
+    crate::encoder::EncoderChoice::Auto.as_wire().into()
+}
+
+impl AudioOptions {
+    /// C3: encoder đã chọn, parse từ tên codec (tên lạ → libx264).
+    pub fn video_encoder(&self) -> crate::encoder::VideoEncoder {
+        crate::encoder::VideoEncoder::parse(&self.encoder).unwrap_or_default()
+    }
 }
 
 fn default_volume() -> f64 {
@@ -100,12 +125,13 @@ impl Default for AudioOptions {
             fade_out: default_fade(),
             fast_mode: false,
             quality: default_quality(),
+            encoder: default_encoder(),
         }
     }
 }
 
 /// Lựa chọn preset từ UI: id (hoặc "custom" + kích thước).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PresetChoice {
     pub id: String,
     #[serde(default)]
@@ -118,17 +144,20 @@ pub struct PresetChoice {
 ///
 /// Audio nhận 2 dạng: flat (volume/fade_out/fast_mode ở gốc — UI hiện tại)
 /// hoặc lồng `audio:{...}`. Cả hai cùng tồn tại thì dạng lồng thắng.
-#[derive(Debug, Clone, Deserialize)]
+/// `Serialize` (C2) chỉ dùng để lưu template kênh: các alias flat KHÔNG ghi
+/// ra (đã gộp vào `audio`), dữ liệu theo-từng-file (trim, điểm cắt tay) và
+/// "Tên sản phẩm" không thuộc về template nên bị bỏ qua khi lưu.
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct JobOptions {
     #[serde(default)]
     pub audio: Option<AudioOptions>,
-    #[serde(default = "default_volume", alias = "volume")]
+    #[serde(default = "default_volume", alias = "volume", skip_serializing)]
     volume_flat: f64,
-    #[serde(default = "default_fade", alias = "fade_out")]
+    #[serde(default = "default_fade", alias = "fade_out", skip_serializing)]
     fade_flat: f64,
-    #[serde(default, alias = "fast_mode")]
+    #[serde(default, alias = "fast_mode", skip_serializing)]
     fast_mode_flat: bool,
-    #[serde(default = "default_quality", alias = "quality")]
+    #[serde(default = "default_quality", alias = "quality", skip_serializing)]
     quality_flat: String,
     /// Chế độ khớp khung cho các preset cố định kích thước.
     #[serde(default = "default_fit")]
@@ -155,7 +184,8 @@ pub struct JobOptions {
     pub visuals: VisualOptions,
     /// A2: "Tên sản phẩm" — tên file output người dùng nhập (tuỳ chọn).
     /// Trống/không gửi → giữ cách đặt tên mặc định (`radio_<preset>…`).
-    #[serde(default)]
+    /// (Không thuộc về template kênh — mỗi job một tên.)
+    #[serde(default, skip_serializing)]
     pub output_name: Option<String>,
     /// A2: bỏ dấu tiếng Việt trong tên file (đ→d, khoảng trắng→`-`).
     #[serde(default)]
@@ -163,12 +193,66 @@ pub struct JobOptions {
     /// B2: chia phần khi audio dài hơn `max_duration_sec` của preset.
     #[serde(default)]
     pub split: SplitOptions,
+    /// B4: crossfade tại điểm nối khi chuỗi video phải lặp (video ngắn hơn
+    /// audio), giây. 0 = tắt; mặc định 0.5; UI cho 0–2.
+    #[serde(default = "default_loop_crossfade")]
+    pub loop_crossfade_sec: f64,
+    /// B4: trim từng file audio theo thứ tự upload (`index` 0-based). Mọi
+    /// tính độ dài phía sau dùng độ dài SAU trim (file audio đã ghép/trim).
+    /// (Dữ liệu theo-từng-file → không thuộc về template.)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_trim: Vec<AudioTrim>,
+    /// C2: nhạc nền + ducking + chuẩn hoá âm lượng.
+    #[serde(default)]
+    pub mix: MixOptions,
+    /// C2: mẫu đặt tên `{ten} {preset} {ngay} {phan}`; None/rỗng/`{ten}` =
+    /// hành vi mặc định cũ. Đã kiểm tra ở create_job (thẻ lạ → 400).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_pattern: Option<String>,
+    /// C2: ngày (`YYYY-MM-DD`) dùng cho thẻ `{ngay}` — create_job ghi lại
+    /// lúc tạo job để tên file, tên zip và bản xem trước khớp nhau dù job
+    /// chạy qua nửa đêm. Không nhận/ghi qua JSON.
+    #[serde(skip)]
+    pub naming_date: Option<String>,
+    /// C4: số thứ tự của bộ file khi một lần xuất ra nhiều bộ (chế độ ghép) —
+    /// thẻ `{stt}`. create_job ghi lại giống naming_date; run_job tính lại
+    /// name_plan từ options nên phải nằm ở đây. Không nhận/ghi qua JSON.
+    #[serde(skip)]
+    pub naming_stt: Option<usize>,
+    /// C3: lựa chọn bộ mã hoá của người dùng — "auto" (mặc định: ưu tiên GPU nếu
+    /// máy dò thấy), "cpu", hoặc tên encoder GPU ("h264_nvenc", "h264_qsv",
+    /// "h264_videotoolbox", "h264_amf"). create_job kiểm tra tên và chọn encoder
+    /// thật sự theo máy (ghi vào `audio.encoder` + ghi chú nếu phải rơi về CPU).
+    #[serde(default = "default_encoder_choice")]
+    pub encoder: String,
+    /// C4: chế độ ghép — "sequential" (mặc định, hành vi cũ), "audio_per_video"
+    /// (1 audio × N video), "video_per_audio" (N audio × video, ghép cặp theo
+    /// thứ tự, video lặp vòng khi thiếu). create_job lập "biến thể" từ đây.
+    #[serde(default)]
+    pub merge_mode: String,
+    /// C4: bảng đặt tên "tên file nguồn → tên sản phẩm" (CSV/TSV, 1 dòng 1
+    /// mục) cho chế độ ghép; None/rỗng → "Tên sản phẩm" + số thứ tự `{stt}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_names: Option<String>,
+}
+
+/// B4: đoạn giữ lại của một file audio: `[start, end)` giây trên file gốc.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+pub struct AudioTrim {
+    /// Thứ tự file audio trong multipart (0-based).
+    pub index: usize,
+    pub start: f64,
+    pub end: f64,
+}
+
+fn default_loop_crossfade() -> f64 {
+    0.5
 }
 
 /// B2: tuỳ chọn chia phần. Chế độ chọn chung cho cả job ("cut" mặc định —
 /// hành vi cũ: bản xuất cắt cụt ở giới hạn nền tảng; "split" — chia thành
 /// nhiều video, mỗi video một job con).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SplitOptions {
     /// "cut" | "split".
     #[serde(default = "default_split_mode")]
@@ -184,7 +268,8 @@ pub struct SplitOptions {
     pub label_color: String,
     /// Điểm cắt kéo tay trên UI (giây trên audio gốc), theo preset id. Có
     /// điểm tay thì dùng đúng; không có thì chia tự động (ưu tiên im lặng).
-    #[serde(default)]
+    /// (Dữ liệu theo-từng-file → không ghi vào template.)
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub cuts: HashMap<String, Vec<f64>>,
 }
 
@@ -243,7 +328,166 @@ impl JobOptions {
             fade_out: self.fade_flat,
             fast_mode: self.fast_mode_flat,
             quality: self.quality_flat.clone(),
+            encoder: default_encoder(),
         })
+    }
+
+    /// C2: kế hoạch đặt tên của job — mẫu + "Tên sản phẩm" + ngày ghi lúc
+    /// tạo job (fallback = hôm nay). Mẫu đã được kiểm tra ở create_job nên
+    /// lỗi ở đây chỉ có thể do dữ liệu nội bộ sai → rơi về mặc định.
+    pub fn name_plan(&self) -> OutputNamePlan {
+        let date = self.naming_date.clone().unwrap_or_else(crate::naming::today_local_ymd);
+        let plan = OutputNamePlan::new(
+            self.output_pattern.as_deref(),
+            self.output_name.as_deref().unwrap_or(""),
+            self.output_name_strip,
+            &date,
+        )
+        .unwrap_or_else(|_| OutputNamePlan::default_plan(self.output_name.as_deref().unwrap_or(""), self.output_name_strip, &date));
+        match self.naming_stt {
+            Some(n) if n > 0 => plan.with_stt(n),
+            _ => plan,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// C2: nhạc nền + ducking + chuẩn hoá âm lượng
+// ---------------------------------------------------------------------------
+
+fn default_bgm_volume() -> f64 {
+    15.0
+}
+fn default_duck_threshold() -> f64 {
+    -26.0
+}
+fn default_duck_ratio() -> f64 {
+    6.0
+}
+fn default_duck_attack() -> f64 {
+    20.0
+}
+fn default_duck_release() -> f64 {
+    400.0
+}
+fn default_loudnorm_i() -> f64 {
+    -14.0
+}
+
+/// C2: tuỳ chọn trộn nhạc nền + ducking + loudnorm (`mix` trong options).
+/// Nhạc nền là file upload riêng (field multipart `bgm`); struct này chỉ mô
+/// tả cách trộn nó với radio. Mặc định = "hợp lý" cho radio + nhạc nhẹ:
+/// nhạc nền 15%, ducking ngưỡng −26 dB / tỉ lệ 6 / attack 20 ms / release
+/// 400 ms (tắt), loudnorm I = −14 (tắt).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MixOptions {
+    /// Âm lượng nhạc nền, % (0–100). 0 = có file nhưng làm im → không trộn.
+    #[serde(default = "default_bgm_volume")]
+    pub bgm_volume: f64,
+    /// Hạ nhạc nền khi radio có tiếng (`sidechaincompress`, radio là sidechain).
+    #[serde(default)]
+    pub ducking: bool,
+    /// Ngưỡng kích hoạt ducking, dB (âm so với full scale).
+    #[serde(default = "default_duck_threshold")]
+    pub duck_threshold_db: f64,
+    /// Tỷ lệ nén ducking (1 = không đổi).
+    #[serde(default = "default_duck_ratio")]
+    pub duck_ratio: f64,
+    /// Thời gian áp nén, ms.
+    #[serde(default = "default_duck_attack")]
+    pub duck_attack_ms: f64,
+    /// Thời gian hồi phục, ms.
+    #[serde(default = "default_duck_release")]
+    pub duck_release_ms: f64,
+    /// Chuẩn hoá độ ồn (loudnorm): I = `loudnorm_i`, TP = −1.5, LRA = 11.
+    #[serde(default)]
+    pub loudnorm: bool,
+    /// Độ ồn tích hợp mục tiêu, LUFS (−30…−5).
+    #[serde(default = "default_loudnorm_i")]
+    pub loudnorm_i: f64,
+    /// Chế độ "chính xác": chạy 2 lượt (đo rồi áp dụng tuyến tính).
+    #[serde(default)]
+    pub loudnorm_precise: bool,
+}
+
+impl Default for MixOptions {
+    fn default() -> Self {
+        Self {
+            bgm_volume: default_bgm_volume(),
+            ducking: false,
+            duck_threshold_db: default_duck_threshold(),
+            duck_ratio: default_duck_ratio(),
+            duck_attack_ms: default_duck_attack(),
+            duck_release_ms: default_duck_release(),
+            loudnorm: false,
+            loudnorm_i: default_loudnorm_i(),
+            loudnorm_precise: false,
+        }
+    }
+}
+
+impl MixOptions {
+    /// Kiểm tra khoảng các tham số (thông điệp lỗi tiếng Việt → API 400).
+    pub fn validate(&self) -> Result<(), String> {
+        if !(0.0..=100.0).contains(&self.bgm_volume) {
+            return Err("Âm lượng nhạc nền phải từ 0 đến 100%.".into());
+        }
+        if !(-60.0..=0.0).contains(&self.duck_threshold_db) {
+            return Err("Ngưỡng ducking phải từ -60 đến 0 dB.".into());
+        }
+        if !(1.0..=20.0).contains(&self.duck_ratio) {
+            return Err("Tỷ lệ ducking phải từ 1 đến 20.".into());
+        }
+        if !(1.0..=2000.0).contains(&self.duck_attack_ms) {
+            return Err("Thời gian áp ducking phải từ 1 đến 2000 ms.".into());
+        }
+        if !(1.0..=5000.0).contains(&self.duck_release_ms) {
+            return Err("Thời gian hồi phục ducking phải từ 1 đến 5000 ms.".into());
+        }
+        if !(-30.0..=-5.0).contains(&self.loudnorm_i) {
+            return Err("Độ ồn mục tiêu (I) phải từ -30 đến -5 LUFS.".into());
+        }
+        Ok(())
+    }
+
+    /// Bước trộn [0b] có việc phải làm không: có nhạc nền nghe được (âm
+    /// lượng > 0) hoặc bật loudnorm — xem `AudioMixSpec::needed`.
+    pub fn needed(&self, has_bgm: bool) -> bool {
+        self.mix_spec(has_bgm, 100.0, 0.0, None).needed()
+    }
+
+    /// Đặc tả MỘT lượt trộn (hàm thuần — xem `ffmpeg::AudioMixSpec`).
+    /// `radio_volume_pct` áp ngay đầu nhánh radio nên ducking/loudnorm thấy
+    /// đúng mức radio thực tế; pass cuối nhận volume 100 để không nhân đôi.
+    pub fn mix_spec(
+        &self,
+        has_bgm: bool,
+        radio_volume_pct: f64,
+        duration: f64,
+        measured: Option<crate::ffmpeg::LoudnormMeasured>,
+    ) -> crate::ffmpeg::AudioMixSpec {
+        let bgm = has_bgm && self.bgm_volume > 0.0;
+        crate::ffmpeg::AudioMixSpec {
+            radio_volume_pct,
+            bgm_volume_pct: if bgm { Some(self.bgm_volume) } else { None },
+            ducking: if bgm && self.ducking {
+                Some(crate::ffmpeg::Ducking {
+                    threshold_db: self.duck_threshold_db,
+                    ratio: self.duck_ratio,
+                    attack_ms: self.duck_attack_ms,
+                    release_ms: self.duck_release_ms,
+                })
+            } else {
+                None
+            },
+            loudnorm: if self.loudnorm {
+                Some(crate::ffmpeg::Loudnorm { target_i: self.loudnorm_i, measured })
+            } else {
+                None
+            },
+            duration,
+            window: None,
+        }
     }
 }
 
@@ -314,6 +558,17 @@ impl ChildJob {
     }
 }
 
+/// C4: toàn bộ input để chạy lại một job lỗi ("Thử lại"): options, uploads
+/// và đường dẫn file input đã nằm trong job dir. [`fail`] KHÔNG dọn job dir
+/// khi job có retry để các file input còn nguyên cho lần chạy lại.
+#[derive(Debug, Clone)]
+pub struct RetryPayload {
+    pub options: JobOptions,
+    pub uploads: Uploads,
+    pub video_paths: Vec<PathBuf>,
+    pub audio_paths: Vec<PathBuf>,
+}
+
 #[derive(Debug)]
 pub struct Job {
     pub id: Uuid,
@@ -329,17 +584,36 @@ pub struct Job {
     pub children: Vec<ChildJob>,
     /// Token kill ffmpeg của job con đang chạy.
     pub cancel: Option<CancellationToken>,
-    /// A2: "Tên sản phẩm" đã làm sạch (None → đặt tên mặc định). Dùng để
-    /// sinh tên file zip tải về và cho API preview tên file.
-    pub output_stem: Option<String>,
+    /// A2/C2: kế hoạch đặt tên của job — "Tên sản phẩm" đã làm sạch (None →
+    /// đặt tên mặc định) + mẫu `{ten}{preset}{ngay}{phan}` + ngày tạo job.
+    /// Dùng để sinh tên mọi output, tên file zip tải về và API xem trước.
+    pub name_plan: OutputNamePlan,
     /// B2: run_job còn bước cuối (nén zip, dọn file) — mọi job con đã xong
     /// nhưng cha CHƯA chuyển "done", để UI không báo xong khi chưa có zip
     /// (job chia phần có nhiều file, bước nén thấy rõ). `finish()` gỡ cờ.
     pub finalizing: bool,
+    /// B4: ghi chú không nghiêm trọng biết được sau khi tạo job (vd. crossfade
+    /// điểm nối bị tắt vì chuỗi video quá ngắn) — UI hiện khi job xong.
+    pub notes: Vec<String>,
+    /// C3: encoder video thật sự dùng cho pass cuối (đã chọn theo máy) — UI
+    /// hiện trong log job; pipeline tự thử lại libx264 nếu encoder GPU lỗi.
+    pub encoder: crate::encoder::VideoEncoder,
+    /// C3: job là bản xem thử 10 giây (`POST /api/preview`) — không lưu vào kho,
+    /// file tạm tự xoá sau [`crate::preview::PREVIEW_TTL_SECS`] giây.
+    pub preview: bool,
+    /// C4: thứ tự tạo job — hàng đợi FIFO + hiển thị (mới nhất = seq lớn nhất).
+    pub seq: u64,
+    /// C4: nhãn hiển thị trong hàng đợi ("Xuất video" / tên file nguồn của
+    /// biến thể / "Bản xem thử 10 giây — <preset>").
+    pub label: String,
+    /// C4: dữ liệu thử lại (Some với job xuất — bản xem thử không thử lại).
+    pub retry: Option<Arc<RetryPayload>>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct JobStatusResponse {
+    /// C4: id của job (dạng string) — UI hàng đợi cần để huỷ/thử lại/xoá.
+    pub id: String,
     pub status: JobStatus,
     pub progress: f64,
     pub done_count: usize,
@@ -349,11 +623,26 @@ pub struct JobStatusResponse {
     pub error: Option<String>,
     /// Có zip sẵn sàng để tải (>= 2 file done).
     pub has_zip: bool,
+    /// B4: ghi chú không nghiêm trọng (rỗng → không gửi).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    /// C3: encoder video đang dùng (tên codec ffmpeg) — UI hiện trong log job.
+    pub encoder: crate::encoder::VideoEncoder,
+    /// C3: đây là bản xem thử (không vào kho, tự xoá sau 10 phút).
+    pub preview: bool,
+    /// C4: nhãn hiển thị trong hàng đợi.
+    pub label: String,
+    /// C4: vị trí trong hàng đợi (1 = kế tiếp) — chỉ có khi đang chờ.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue_pos: Option<usize>,
+    /// C4: thứ tự tạo (hàng đợi sắp theo số này).
+    pub seq: u64,
 }
 
 impl From<&Job> for JobStatusResponse {
     fn from(j: &Job) -> Self {
         Self {
+            id: j.id.to_string(),
             status: j.status,
             progress: j.progress,
             done_count: j.done_count,
@@ -361,6 +650,12 @@ impl From<&Job> for JobStatusResponse {
             children: j.children.clone(),
             error: j.error.clone(),
             has_zip: j.zip.is_some(),
+            notes: j.notes.clone(),
+            encoder: j.encoder,
+            preview: j.preview,
+            label: j.label.clone(),
+            queue_pos: None,
+            seq: j.seq,
         }
     }
 }
@@ -372,14 +667,45 @@ pub struct JobStore {
     /// A3: giới hạn kho — run_job cần dọn sau mỗi job con mà không nhận
     /// AppState; giữ tham chiếu SettingsStore (None trong unit test).
     settings: Option<crate::storage::SettingsStore>,
+    /// C3: encoder video dò thấy trên máy này lúc khởi động (luôn có libx264).
+    /// Chưa dò (unit test) → chỉ libx264.
+    encoders: Arc<Vec<crate::encoder::VideoEncoder>>,
+    /// C4: cổng chạy song song — tối đa `max_jobs` job chạy cùng lúc; job khác
+    /// chờ FIFO theo `seq` ([`JobStore::acquire_job_slot`]).
+    gate: Arc<tokio::sync::Semaphore>,
+    /// C4: số job tối đa chạy cùng lúc (RVM_MAX_JOBS, 1..=4 — hiện trong API).
+    max_jobs: usize,
+    /// C4: đếm thứ tự job đã tạo (gán vào `Job.seq` khi insert).
+    seq: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl JobStore {
     pub fn new() -> Self {
+        let max_jobs = parse_max_jobs(std::env::var("RVM_MAX_JOBS").ok().as_deref());
         Self {
             jobs: Arc::new(RwLock::new(HashMap::new())),
             settings: None,
+            encoders: Arc::new(vec![crate::encoder::VideoEncoder::Libx264]),
+            gate: Arc::new(tokio::sync::Semaphore::new(max_jobs)),
+            max_jobs,
+            seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
+    }
+
+    /// C4: số job tối đa chạy cùng lúc (RVM_MAX_JOBS, mặc định 1, tối đa 4).
+    pub fn max_jobs(&self) -> usize {
+        self.max_jobs
+    }
+
+    /// C3: gắn danh sách encoder đã dò (main gọi sau `encoder::detect_available`).
+    pub fn with_encoders(mut self, encoders: Vec<crate::encoder::VideoEncoder>) -> Self {
+        self.encoders = Arc::new(crate::encoder::working_encoders(&encoders, |_| true));
+        self
+    }
+
+    /// C3: encoder dùng được trên máy này (libx264 luôn đứng đầu).
+    pub fn encoders(&self) -> Vec<crate::encoder::VideoEncoder> {
+        self.encoders.as_ref().clone()
     }
 
     /// A3: gắn settings vào store (main gọi sau khi load settings.json).
@@ -393,13 +719,103 @@ impl JobStore {
         self.settings.as_ref().map(|s| s.inner_blocking_get())
     }
 
-    pub async fn insert(&self, job: Job) {
+    pub async fn insert(&self, mut job: Job) {
+        // C4: thứ tự tạo — hàng đợi FIFO sắp theo số này.
+        job.seq = self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.jobs.write().await.insert(job.id, job);
     }
 
     pub async fn get_status(&self, id: &Uuid) -> Option<JobStatusResponse> {
         let jobs = self.jobs.read().await;
-        jobs.get(id).map(|j| j.into())
+        let job = jobs.get(id)?;
+        let mut resp: JobStatusResponse = job.into();
+        if resp.status == JobStatus::Queued {
+            resp.queue_pos = Some(
+                1 + jobs
+                    .values()
+                    .filter(|j| j.status == JobStatus::Queued && j.seq < job.seq)
+                    .count(),
+            );
+        }
+        Some(resp)
+    }
+
+    /// C4: danh sách mọi job cho `/api/queue` — mới nhất trước, job đang chờ
+    /// kèm vị trí (1 = kế tiếp được chạy).
+    pub async fn queue_snapshot(&self) -> Vec<JobStatusResponse> {
+        let jobs = self.jobs.read().await;
+        let mut queued: Vec<u64> = jobs
+            .values()
+            .filter(|j| j.status == JobStatus::Queued)
+            .map(|j| j.seq)
+            .collect();
+        queued.sort_unstable();
+        let mut out: Vec<JobStatusResponse> = jobs
+            .values()
+            .map(|j| {
+                let mut r: JobStatusResponse = j.into();
+                if r.status == JobStatus::Queued {
+                    r.queue_pos = Some(1 + queued.iter().position(|s| *s == j.seq).unwrap_or(0));
+                }
+                r
+            })
+            .collect();
+        out.sort_by_key(|r| std::cmp::Reverse(r.seq));
+        out
+    }
+
+    /// C4: chờ slot hàng đợi (tối đa `RVM_MAX_JOBS` job chạy cùng lúc). Trả về
+    /// permit giữ slot — thả khi job xong/lỗi/huỷ. Job bị huỷ/bị xoá/không còn
+    /// "queued" khi đang chờ → None (không chạy, không tốn slot).
+    /// Có slot → job chuyển sang Running ngay để UI thấy nó thật sự chạy.
+    pub async fn acquire_job_slot(&self, id: &Uuid) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let permit = self
+            .gate
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("semaphore hàng đợi không bao giờ bị đóng");
+        {
+            let jobs = self.jobs.read().await;
+            match jobs.get(id) {
+                Some(j) if j.status == JobStatus::Queued => {}
+                _ => return None,
+            }
+        }
+        self.update(id, |j| {
+            if j.status == JobStatus::Queued {
+                j.status = JobStatus::Running;
+            }
+        })
+        .await;
+        Some(permit)
+    }
+
+    /// C4: đưa job lỗi về trạng thái ban đầu để chạy lại ("Thử lại"). Giữ
+    /// nguyên id/children/name_plan; input còn nguyên trong job dir (fail
+    /// không dọn khi job có retry). Trả về dữ liệu chạy lại; None khi job
+    /// không lỗi hoặc không có retry.
+    pub async fn reset_for_retry(&self, id: &Uuid) -> Option<Arc<RetryPayload>> {
+        let mut jobs = self.jobs.write().await;
+        let job = jobs.get_mut(id)?;
+        if job.status != JobStatus::Error {
+            return None;
+        }
+        let payload = job.retry.clone()?;
+        job.status = JobStatus::Queued;
+        job.error = None;
+        job.progress = 0.0;
+        job.zip = None;
+        job.done_count = 0;
+        job.finalizing = true;
+        job.cancel = None;
+        for c in job.children.iter_mut() {
+            c.status = JobStatus::Queued;
+            c.progress = 0.0;
+            c.error = None;
+            c.filename = None;
+        }
+        Some(payload)
     }
 
     pub async fn update<F>(&self, id: &Uuid, f: F)
@@ -412,18 +828,27 @@ impl JobStore {
         }
     }
 
+    /// B4: thêm ghi chú không nghiêm trọng cho job (UI hiện khi xong).
+    pub async fn add_note(&self, id: &Uuid, note: String) {
+        self.update(id, |j| {
+            if !j.notes.contains(&note) {
+                j.notes.push(note);
+            }
+        })
+        .await;
+    }
+
     /// Lấy đường dẫn zip nếu job xong và có zip.
     pub async fn get_zip(&self, id: &Uuid) -> Option<PathBuf> {
         let jobs = self.jobs.read().await;
         jobs.get(id).and_then(|j| j.zip.clone())
     }
 
-    /// A2: tên file zip tải về ("<Tên sản phẩm>.zip"; None khi không đặt tên).
+    /// A2/C2: tên file zip tải về theo kế hoạch đặt tên của job ("<Tên sản
+    /// phẩm>.zip", hoặc theo mẫu `{ten}{ngay}…`; không tên → `radio_outputs.zip`).
     pub async fn get_output_zip_name(&self, id: &Uuid) -> Option<String> {
         let jobs = self.jobs.read().await;
-        jobs.get(id)
-            .and_then(|j| j.output_stem.clone())
-            .map(|stem| crate::naming::zip_filename(&stem))
+        jobs.get(id).map(|j| j.name_plan.zip_name())
     }
 
     /// Lay duong dan 1 file output cua job con (theo preset id): uu tien
@@ -585,7 +1010,7 @@ impl JobStore {
     }
 
     /// Cập nhật 1 job con theo khoá rồi tính lại tổng trạng thái job cha.
-    async fn update_child(&self, id: &Uuid, key: &str, f: impl FnOnce(&mut ChildJob)) {
+    pub(crate) async fn update_child(&self, id: &Uuid, key: &str, f: impl FnOnce(&mut ChildJob)) {
         let mut jobs = self.jobs.write().await;
         let Some(job) = jobs.get_mut(id) else { return };
         if let Some(child) = job.children.iter_mut().find(|c| c.key == key) {
@@ -595,7 +1020,7 @@ impl JobStore {
     }
 
     /// Đánh dấu 1 job con bắt đầu chạy thật (đã có slot) rồi tính lại cha.
-    async fn mark_child_running(&self, id: &Uuid, key: &str) {
+    pub(crate) async fn mark_child_running(&self, id: &Uuid, key: &str) {
         self.update_child(id, key, |c| {
             if c.status == JobStatus::Queued {
                 c.status = JobStatus::Running;
@@ -614,6 +1039,26 @@ impl JobStore {
             }
         })
         .await;
+    }
+}
+
+/// C4: đọc `RVM_MAX_JOBS` — số job chạy cùng lúc. Mặc định 1; kẹp vào
+/// 1..=4 (lớn hơn → 4 kèm cảnh báo log; 0/âm/không phải số → 1). Thuần để
+/// test; [`JobStore::new`] gọi với biến môi trường thật.
+pub fn parse_max_jobs(raw: Option<&str>) -> usize {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return 1;
+    };
+    match raw.parse::<u32>() {
+        Ok(n) if (1..=4).contains(&n) => n as usize,
+        Ok(n) if n > 4 => {
+            tracing::warn!("RVM_MAX_JOBS={n} vượt tối đa 4 — dùng 4 job cùng lúc.");
+            4
+        }
+        _ => {
+            tracing::warn!("RVM_MAX_JOBS=\"{raw}\" không hợp lệ (1..=4) — dùng mặc định 1.");
+            1
+        }
     }
 }
 
@@ -695,12 +1140,12 @@ fn recompute_parent(job: &mut Job) {
 // ---------------------------------------------------------------------------
 
 /// Thông tin 1 clip sau khi validate (đường dẫn + metadata cần cho pipeline).
-struct ClipInfo {
-    path: PathBuf,
-    duration: f64,
-    width: Option<u32>,
-    height: Option<u32>,
-    rotation: i32,
+pub(crate) struct ClipInfo {
+    pub(crate) path: PathBuf,
+    pub(crate) duration: f64,
+    pub(crate) width: Option<u32>,
+    pub(crate) height: Option<u32>,
+    pub(crate) rotation: i32,
 }
 
 /// Chạy job cha: validate → render song song các preset (bounded) → zip.
@@ -741,11 +1186,12 @@ pub async fn run_job(
         }
     }
 
-    // 1. Validate TỪNG file audio bằng ffprobe (trước khi ghép).
-    let mut audio_total = 0.0f64;
+    // 1. Validate TỪNG file audio bằng ffprobe (trước khi ghép) + ghi độ dài
+    //    GỐC từng file (B4: cần để biết trim có sát mép file không).
+    let mut audio_durations: Vec<f64> = Vec::with_capacity(audio_paths.len());
     for (i, p) in audio_paths.iter().enumerate() {
         match probe(p).await {
-            Ok(info) if info.has_audio && info.duration > 0.0 => audio_total += info.duration,
+            Ok(info) if info.has_audio && info.duration > 0.0 => audio_durations.push(info.duration),
             Ok(_) => {
                 fail(
                     &store,
@@ -786,9 +1232,13 @@ pub async fn run_job(
     // 1b. Nhiều file audio → ghép nối tiếp thành MỘT file chung bằng concat
     //     filter (chuẩn hoá sample-rate/channel để không lệch nhịp), rồi mọi
     //     pipeline phía sau dùng file chung này như audio duy nhất.
-    let audio_path: PathBuf = if audio_paths.len() > 1 {
-        tracing::info!(job = %job_id, count = audio_paths.len(), "Ghép {} file audio", audio_paths.len());
-        match concat_audios(&store, &job_id, &audio_paths, &job_dir, &parent_token).await {
+    //     B4: có trim (atrim + fade tại điểm trim) thì chạy bước này cả khi
+    //     chỉ có 1 file — `audio_info.duration` bên dưới luôn là độ dài SAU trim.
+    let has_trim = options.audio_trim.iter().any(|t| t.index < audio_paths.len());
+    // C2: `audio_path` có thể được thay bằng bản đã trộn nhạc nền ở bước 2c.
+    let mut audio_path: PathBuf = if audio_paths.len() > 1 || has_trim {
+        tracing::info!(job = %job_id, count = audio_paths.len(), trimmed = has_trim, "Ghép {} file audio", audio_paths.len());
+        match merge_audios(&store, &job_id, &audio_paths, &options.audio_trim, &audio_durations, &job_dir, &parent_token).await {
             Ok(p) => {
                 intermediates.push(p.clone());
                 p
@@ -807,7 +1257,8 @@ pub async fn run_job(
         audio_paths[0].clone()
     };
 
-    // Duration chuẩn của audio cuối (file ghép hoặc file đơn).
+    // Duration chuẩn của audio cuối (file ghép/trim hoặc file đơn) — MỌI phép
+    // tính độ dài phía sau (lặp video, chia phần, giới hạn, -t) dùng số này.
     let audio_info = match probe(&audio_path).await {
         Ok(info) => info,
         Err(e) => {
@@ -824,7 +1275,19 @@ pub async fn run_job(
         .await;
         return;
     }
-    let _ = audio_total;
+    // B4: đối chiếu độ dài file đã ghép/trim với tổng độ dài SAU trim dự kiến
+    //     (chênh > 0.5s → log cảnh báo; mọi tính toán vẫn dùng số đo thật).
+    let expected_audio: f64 = (0..audio_paths.len())
+        .map(|i| ffmpeg::trimmed_len(&options.audio_trim, i, audio_durations[i]))
+        .sum();
+    if has_trim && (audio_info.duration - expected_audio).abs() > 0.5 {
+        tracing::warn!(
+            job = %job_id,
+            measured = audio_info.duration,
+            expected = expected_audio,
+            "Độ dài audio sau trim lệch nhiều so với dự kiến"
+        );
+    }
 
     // 1c. Phụ đề Tự động: sinh .srt bằng ASR từ audio (viết vào uploads.subtitle
     //     để mọi pass cuối dùng như file upload). Lỗi không làm chết job —
@@ -875,6 +1338,8 @@ pub async fn run_job(
     }
 
     store.update(&job_id, |j| j.status = JobStatus::Running).await;
+    // C3: encoder thật sự dùng cho mọi pass cuối của job (đã chọn ở create_job).
+    tracing::info!(job = %job_id, encoder = %options.audio().video_encoder().name(), "Encoder video của job");
 
     // 2b. B2 — chia phần: chế độ "split" + audio dài hơn giới hạn preset →
     //     dò im lặng một lần, tính kế hoạch từng preset, rồi mở rộng job con
@@ -898,12 +1363,71 @@ pub async fn run_job(
         store.expand_children(&job_id, &split_plans).await;
     }
 
-    // A2: "Tên sản phẩm" → stem dùng chung cho mọi tên file output của job.
-    // Rỗng sau khi làm sạch → None → mọi chỗ rơi về tên mặc định cũ.
-    let output_stem = options
-        .output_name
-        .as_deref()
-        .and_then(|n| crate::naming::resolve_stem(n, options.output_name_strip));
+    // 2c. C2 — trộn nhạc nền (lặp/cắt, fade 1s/2s, ducking) + loudnorm (1
+    //     lượt hoặc 2 lượt "chính xác") MỘT lần cho cả job → audio_mix.wav.
+    //     Đặt SAU ghép/trim và SAU ASR/dò im lặng/chia phần (các bước đó phải
+    //     nghe đúng audio radio gốc, không nghe nhạc nền), TRƯỚC mọi pass
+    //     cuối (video preset và cả preset MP3 đều đọc `audio_path`). Radio
+    //     volume đã áp trong bản trộn → pass cuối nhận volume 100 để không
+    //     nhân đôi; fade-out cuối vẫn do pass cuối làm (đúng thứ tự yêu cầu).
+    let mut options = options;
+    if options.mix.needed(uploads.bgm.is_some()) {
+        let radio_volume = options.audio().volume;
+        match mix_audio(
+            &store,
+            &job_id,
+            &audio_path,
+            uploads.bgm.as_deref(),
+            audio_info.duration,
+            &options.mix,
+            radio_volume,
+            &job_dir,
+            &parent_token,
+            None,
+        )
+        .await
+        {
+            Ok(p) => {
+                // Bản trộn phải đúng độ dài radio (±0.5s) — lệch là lỗi của
+                // ffmpeg/bản ghi, không âm thầm cắt mất nội dung.
+                match probe(&p).await {
+                    Ok(info) if info.has_audio && (info.duration - audio_info.duration).abs() <= 0.5 => {}
+                    Ok(info) => {
+                        fail(
+                            &store,
+                            &job_id,
+                            &format!(
+                                "Bản trộn nhạc nền có độ dài {:.2}s khác với radio {:.2}s.",
+                                info.duration, audio_info.duration
+                            ),
+                        )
+                        .await;
+                        return;
+                    }
+                    Err(e) => {
+                        fail(&store, &job_id, &format!("Không đọc được bản trộn nhạc nền: {e:#}")).await;
+                        return;
+                    }
+                }
+                intermediates.push(p.clone());
+                audio_path = p;
+                options.audio = Some(AudioOptions { volume: 100.0, ..options.audio() });
+            }
+            Err(PresetError::Cancelled) => return,
+            Err(e) => {
+                let msg = match e {
+                    PresetError::Fatal(m) | PresetError::Preset(m) => m,
+                    PresetError::Cancelled => String::new(),
+                };
+                fail(&store, &job_id, &msg).await;
+                return;
+            }
+        }
+    }
+
+    // A2/C2: kế hoạch đặt tên dùng chung cho mọi output của job — "Tên sản
+    // phẩm" đã làm sạch + mẫu `{ten}{preset}{ngay}{phan}` + ngày tạo job.
+    let name_plan = options.name_plan();
 
     // 3. Validate + probe từng video clip MỘT LẦN (dùng chung cho mọi preset).
     //    (Job chỉ-audio không gửi video — routes đã cho phép; khối này bỏ qua.)
@@ -930,31 +1454,9 @@ pub async fn run_job(
     // Với preset "giữ nguyên gốc", các clip phải cùng kích thước thì concat
     // mới hoạt động — báo lỗi rõ thay vì để ffmpeg lỗi mơ hồ.
     // (audio_only cũng width=None nhưng không cần clip, loại khỏi kiểm tra.)
-    let has_original = targets
-        .iter()
-        .any(|t| t.width.is_none() && !crate::presets::is_audio_only(&t.preset_id));
-    if has_original && clips.len() >= 2 {
-        let first = (clips[0].width, clips[0].height);
-        let mismatch = clips.iter().enumerate().find(|(_, c)| {
-            c.width.is_none() || c.height.is_none() || (c.width, c.height) != first
-        });
-        if let Some((idx, _)) = mismatch {
-            let (w0, h0) = (first.0.unwrap_or(0), first.1.unwrap_or(0));
-            let c = &clips[idx];
-            fail(
-                &store,
-                &job_id,
-                &format!(
-                    "Preset \"Giữ nguyên gốc\" yêu cầu các clip cùng độ phân giải, \
-                     nhưng clip thứ {idx} là {}×{} trong khi clip đầu là {w0}×{h0}. \
-                     Hãy chọn một preset có kích thước cố định hoặc bỏ clip lệch.",
-                    c.width.unwrap_or(0),
-                    c.height.unwrap_or(0)
-                ),
-            )
-            .await;
-            return;
-        }
+    if let Some(msg) = original_size_mismatch(&targets, &clips) {
+        fail(&store, &job_id, &msg).await;
+        return;
     }
 
     let clips = Arc::new(clips);
@@ -994,14 +1496,14 @@ pub async fn run_job(
 
     // 4a. Chuỗi ghép chung cho mọi preset cố định: chuẩn hoá + ghép MỘT lần
     //     ở khung lớn nhất của nhóm (thay vì lặp N lần cho từng preset).
+    let fps_common = fixed.iter().map(|t| t.fps).max().unwrap_or(30);
     let chain_common: Option<PathBuf> = if fixed.is_empty() {
         None
     } else {
         let (gw, gh) = common_frame(&fixed, &clips);
-        let fps = fixed.iter().map(|t| t.fps).max().unwrap_or(30);
         match build_common_chain(
-            &store, &job_id, &clips, (gw, gh), fps, options.fit_mode, &options,
-            &job_dir, &fixed_keys, &mut intermediates,
+            &store, &job_id, &clips, (gw, gh), fps_common, options.fit_mode, &options,
+            &job_dir, &fixed_keys, &mut intermediates, ChainOpts::default(),
         )
         .await
         {
@@ -1015,6 +1517,80 @@ pub async fn run_job(
                 // Lỗi chuỗi chung đánh chết mọi preset cố định → fail cả job.
                 fail(&store, &job_id, &msg).await;
                 return;
+            }
+        }
+    };
+
+    // 4a-bis. B4 loop mượt: output nào DÀI HƠN chuỗi (phải lặp) mới cần
+    //     crossfade điểm nối. Có ít nhất một phần như vậy và tuỳ chọn bật →
+    //     dựng "đơn vị lặp" U = xfade(C[f:D], C[0:f]) MỘT lần từ chuỗi chung
+    //     (tiến độ 45–49% chỉ cộng cho những phần dùng U); các phần phải lặp
+    //     dùng U, phần không lặp vẫn dùng C. Pass cuối giữ `-stream_loop -1`
+    //     nên chữ/watermark/visualizer vẫn vẽ SAU khi lặp, mỗi phần chia vẫn
+    //     lặp từ đầu U. Chuỗi quá ngắn → tắt và ghi chú báo UI.
+    let chain_common_duration = match &chain_common {
+        Some(p) => probe(p).await.map(|i| i.duration).unwrap_or(0.0),
+        None => 0.0,
+    };
+    let loop_keys: Vec<String> = fixed
+        .iter()
+        .flat_map(|t| parts_for(t, &split_plans).into_iter().map(move |p| (t.max_duration_sec, p)))
+        .filter(|(max, p)| needs_loop(chain_common_duration, part_out_duration(p.part.as_ref(), audio_info.duration, *max)))
+        .map(|(_, p)| p.key)
+        .collect();
+    let loop_unit: Option<(PathBuf, f64)> = if loop_keys.is_empty() {
+        None
+    } else {
+        match ffmpeg::loop_crossfade_sec(chain_common_duration, options.loop_crossfade_sec) {
+            Some(f) => {
+                let unit_path = job_dir.join("loop_unit.mp4");
+                intermediates.push(unit_path.clone());
+                let args = build_loop_unit_args(
+                    chain_common.as_deref().expect("chuỗi chung có khi có phần cần lặp"),
+                    &unit_path,
+                    chain_common_duration,
+                    f,
+                    fps_common,
+                );
+                // run_job trả () → xử lý lỗi tường minh như các bước khác.
+                if let Err(e) = run_step(&store, &job_id, &loop_keys, "đơn vị lặp crossfade", args,
+                                         |frac| 45.0 + frac * 4.0, // 45–49%
+                                         chain_common_duration - f)
+                    .await
+                {
+                    match e {
+                        PresetError::Cancelled => return,
+                        PresetError::Fatal(m) | PresetError::Preset(m) => {
+                            fail(&store, &job_id, &m).await;
+                            return;
+                        }
+                    }
+                }
+                if f + 0.01 < options.loop_crossfade_sec {
+                    store
+                        .add_note(
+                            &job_id,
+                            format!(
+                                "Crossfade điểm nối giảm còn {f:.2}s (yêu cầu {:.2}s) vì chuỗi video chỉ dài {chain_common_duration:.1}s (cần ≥ 2f + 0.5s).",
+                                options.loop_crossfade_sec
+                            ),
+                        )
+                        .await;
+                }
+                Some((unit_path, f))
+            }
+            None => {
+                if options.loop_crossfade_sec > 0.0 {
+                    store
+                        .add_note(
+                            &job_id,
+                            format!(
+                                "Crossfade điểm nối đã TẮT: chuỗi video chỉ dài {chain_common_duration:.2}s (cần ≥ 1s) — lặp cắt cứng.",
+                            ),
+                        )
+                        .await;
+                }
+                None
             }
         }
     };
@@ -1038,7 +1614,14 @@ pub async fn run_job(
             for part in parts_for(target, &split_plans) {
                 let store = store.clone();
                     let target = target.clone();
-                let chain = chain_common.clone().unwrap_or_else(|| clips[0].path.clone());
+                // B4: phần phải lặp (dài hơn chuỗi) và đã có đơn vị lặp U →
+                // dùng U (pass cuối bắt đầu 49% vì bước dựng U đã ăn 45–49%);
+                // phần không lặp dùng chuỗi C như cũ.
+                let part_out = part_out_duration(part.part.as_ref(), audio_info.duration, target.max_duration_sec);
+                let (chain, final_base) = match &loop_unit {
+                    Some((unit, _)) if needs_loop(chain_common_duration, part_out) => (unit.clone(), 49.0),
+                    _ => (chain_common.clone().unwrap_or_else(|| clips[0].path.clone()), 45.0),
+                };
                 let audio_path = audio_path.clone();
                 let uploads = Arc::clone(&uploads);
                 let overlay_text_path = overlay_text_path.clone();
@@ -1046,7 +1629,7 @@ pub async fn run_job(
                 let options = options.clone();
                 let job_dir = job_dir.clone();
                 let sem = Arc::clone(&sem);
-                let out_stem = output_stem.clone();
+                let name_plan = name_plan.clone();
                 let multi = targets.len() > 1;
                 let key = part.key.clone();
                 set.spawn(async move {
@@ -1063,7 +1646,7 @@ pub async fn run_job(
                     let res = render_preset_from_chain(
                         &store, &job_id, &target, &chain, &audio_path, &uploads, &frame,
                         &overlay_text_path, &wm_text_path, audio_info.duration, &options,
-                        &job_dir, out_stem.as_deref(), multi, part.part.as_ref(),
+                        &job_dir, &name_plan, multi, part.part.as_ref(), final_base,
                     )
                     .await;
                     vec![(key, res)]
@@ -1106,7 +1689,7 @@ pub async fn run_job(
             let options = options.clone();
             let job_dir = job_dir.clone();
             let sem = Arc::clone(&sem);
-            let out_stem = output_stem.clone();
+            let name_plan = name_plan.clone();
             let multi = targets.len() > 1;
             let parts = parts_for(&target, &split_plans);
             set.spawn(async move {
@@ -1128,7 +1711,7 @@ pub async fn run_job(
                     let res = render_preset_original(
                         &store, &job_id, &target, &clips, &audio_path, &uploads, &frame,
                         &overlay_text_path, &wm_text_path, audio_info.duration, &options,
-                        &job_dir, out_stem.as_deref(), multi, part.part.as_ref(), &mut chain,
+                        &job_dir, &name_plan, multi, part.part.as_ref(), &mut chain,
                     )
                     .await;
                     let stop = matches!(res, Err(PresetError::Cancelled) | Err(PresetError::Fatal(_)));
@@ -1168,7 +1751,7 @@ pub async fn run_job(
             let audio_path = audio_path.clone();
             let options = options.clone();
             let job_dir = job_dir.clone();
-            let out_stem = output_stem.clone();
+            let name_plan = name_plan.clone();
             let multi = targets.len() > 1;
             let audio_duration = audio_info.duration;
             let key = target.preset_id.clone();
@@ -1179,7 +1762,7 @@ pub async fn run_job(
                 store.mark_child_running(&job_id, &key).await;
                 let res = render_audio_only(
                     &store, &job_id, &target, &audio_path, audio_duration, &options,
-                    &job_dir, out_stem.as_deref(), multi,
+                    &job_dir, &name_plan, multi,
                 )
                 .await;
                 vec![(key, res)]
@@ -1381,6 +1964,14 @@ struct PartRender {
     part: Option<ChildPart>,
 }
 
+/// Độ dài output của một phần (hoặc của cả preset khi không chia): dùng để
+/// biết chuỗi video có phải lặp không (B4) và để vẽ thanh tiến độ.
+fn part_out_duration(part: Option<&ChildPart>, audio_duration: f64, max_duration_sec: Option<u64>) -> f64 {
+    part
+        .map(|p| p.end - p.start)
+        .unwrap_or_else(|| ffmpeg::out_duration(audio_duration, max_duration_sec))
+}
+
 /// Các phần cần render của một preset theo kế hoạch chia (1 phần khi không chia).
 fn parts_for(target: &RenderTarget, plans: &HashMap<String, Vec<Span>>) -> Vec<PartRender> {
     match plans.get(&target.preset_id) {
@@ -1492,6 +2083,10 @@ struct PreparedOriginal {
     chain_path: PathBuf,
     list_path: Option<PathBuf>,
     single_source: Option<PathBuf>,
+    /// Độ dài chuỗi đã ghép (ffprobe) — biết output có phải lặp không (B4).
+    chain_duration: f64,
+    /// B4: đơn vị lặp có crossfade (dựng lười khi có phần cần lặp).
+    loop_unit: Option<PathBuf>,
 }
 
 impl PreparedOriginal {
@@ -1537,7 +2132,7 @@ fn cleanup_orphans_in(ws_dir: &std::path::Path) -> usize {
 }
 
 /// Safe-zone của preset theo id (original/custom → None).
-fn registry_safe(registry: &Registry, preset_id: &str) -> Option<crate::presets::SafeZone> {
+pub(crate) fn registry_safe(registry: &Registry, preset_id: &str) -> Option<crate::presets::SafeZone> {
     // preset_id của custom là "custom_WxH" — không có trong registry.
     registry.get(preset_id).and_then(|p| p.safe_zone)
 }
@@ -1675,49 +2270,24 @@ async fn drain_preset_results(
 }
 
 // ---------------------------------------------------------------------------
-// Ghép nhiều audio — dùng concat filter của ffmpeg (an toàn hơn demuxer vì
-// ép cùng sample rate/channel/pix). File ra: audio_merged.m4a (AAC).
+// Ghép nhiều audio (hoặc trim 1 audio) — lệnh do hàm thuần
+// `ffmpeg::build_audio_merge_args` dựng (concat filter + atrim/afade, xem unit
+// test ở đó). File ra: audio_merged.m4a (AAC).
 // ---------------------------------------------------------------------------
 #[allow(clippy::too_many_arguments)]
-async fn concat_audios(
+pub(crate) async fn merge_audios(
     store: &JobStore,
     job_id: &Uuid,
     audio_paths: &[PathBuf],
+    trims: &[AudioTrim],
+    durations: &[f64],
     job_dir: &std::path::Path,
     parent_token: &CancellationToken,
 ) -> Result<PathBuf, PresetError> {
     use crate::ffmpeg::run_ffmpeg;
 
     let out = job_dir.join("audio_merged.m4a");
-    let mut args: Vec<String> = vec![
-        "-hide_banner".into(),
-        "-loglevel".into(),
-        "error".into(),
-    ];
-    for p in audio_paths {
-        args.push("-i".into());
-        args.push(p.to_string_lossy().into_owned());
-    }
-    // concat filter: n input → 1 chuỗi; mỗi input chuẩn hoá 44.1kHz stereo.
-    let n = audio_paths.len();
-    let mut filter = String::new();
-    for i in 0..n {
-        filter.push_str(&format!("[{i}:a]aresample=44100,aformat=channel_layouts=stereo[a{i}];"));
-    }
-    for i in 0..n {
-        filter.push_str(&format!("[a{i}]"));
-    }
-    filter.push_str(&format!("concat=n={n}:v=0:a=1[aout]"));
-    args.push("-filter_complex".into());
-    args.push(filter);
-    args.push("-map".into());
-    args.push("[aout]".into());
-    args.push("-c:a".into());
-    args.push("aac".into());
-    args.push("-b:a".into());
-    args.push("192k".into());
-    args.push("-y".into());
-    args.push(out.to_string_lossy().into_owned());
+    let args = build_audio_merge_args(audio_paths, trims, durations, &out);
 
     let cancel = CancellationToken::new();
     store.update(job_id, |j| j.cancel = Some(cancel.clone())).await;
@@ -1738,13 +2308,83 @@ async fn concat_audios(
 }
 
 // ---------------------------------------------------------------------------
+// C2: trộn nhạc nền + ducking + loudnorm — MỘT lần cho cả job (bước 2c).
+// Lệnh do các hàm thuần `ffmpeg::build_audio_mix_args` /
+// `ffmpeg::build_audio_mix_measure_args` dựng (unit test tổ hợp ở đó).
+// File ra: audio_mix.wav (PCM 16-bit stereo 44,1k — không thêm thế hệ nén).
+// Thứ tự: radio volume → trộn nhạc nền (lặp/cắt, fade, ducking) → loudnorm.
+// Fade-out cuối vẫn do pass cuối làm.
+// ---------------------------------------------------------------------------
+/// `window = Some` (C3 bản xem thử): chỉ trộn đoạn `[start, start+len)` của
+/// radio (nhạc nền dời đúng pha, fade-in/out nhạc nền vẫn tính theo mốc tuyệt
+/// đối của bài) — không phải xử lý cả bài dài chỉ để xem 10 giây.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn mix_audio(
+    store: &JobStore,
+    job_id: &Uuid,
+    radio: &std::path::Path,
+    bgm: Option<&std::path::Path>,
+    duration: f64,
+    mix: &MixOptions,
+    radio_volume_pct: f64,
+    job_dir: &std::path::Path,
+    parent_token: &CancellationToken,
+    window: Option<crate::ffmpeg::MixWindow>,
+) -> Result<PathBuf, PresetError> {
+    use crate::ffmpeg::{build_audio_mix_args, build_audio_mix_measure_args, parse_loudnorm_measure};
+
+    let has_bgm = bgm.is_some();
+    let out = job_dir.join("audio_mix.wav");
+
+    // Chế độ "chính xác": lượt 1 đo loudnorm trên CÙNG chuỗi filter (không
+    // xuất file, JSON đo in ở stderr mức INFO) → lượt 2 áp dụng tuyến tính.
+    // Đo không được (file im hoàn toàn → -inf, ffmpeg lỗi) → vẫn chạy 1 lượt
+    // (loudnorm động) và báo người dùng qua ghi chú của job.
+    let mut measured: Option<crate::ffmpeg::LoudnormMeasured> = None;
+    if mix.loudnorm && mix.loudnorm_precise {
+        let spec = crate::ffmpeg::AudioMixSpec { window, ..mix.mix_spec(has_bgm, radio_volume_pct, duration, None) };
+        let args = build_audio_mix_measure_args(radio, bgm, &spec);
+        let (o, stderr) = ffmpeg::run_ffmpeg_capture_stderr(&args, parent_token.clone())
+            .await
+            .map_err(|e| PresetError::Fatal(format!("Không chạy được ffmpeg đo loudnorm: {e:#}")))?;
+        if o.cancelled {
+            return Err(PresetError::Cancelled);
+        }
+        if o.success {
+            measured = parse_loudnorm_measure(&stderr);
+        }
+        if measured.is_none() {
+            tracing::warn!(job = %job_id, success = o.success, "loudnorm chính xác: không có kết quả đo → chuẩn hoá 1 lượt");
+            store
+                .add_note(job_id, "Chuẩn hoá âm lượng: không đo được ở lượt 1 (audio im lặng hoặc ffmpeg không in kết quả) — đã dùng chế độ 1 lượt.".to_string())
+                .await;
+        }
+    }
+
+    let spec = crate::ffmpeg::AudioMixSpec { window, ..mix.mix_spec(has_bgm, radio_volume_pct, duration, measured) };
+    let args = build_audio_mix_args(radio, bgm, &out, &spec);
+    let outcome = ffmpeg::run_ffmpeg(&args, parent_token.clone(), |_| {}).await;
+    match outcome {
+        Ok(o) if o.success => Ok(out),
+        Ok(o) if o.cancelled => Err(PresetError::Cancelled),
+        Ok(o) => Err(PresetError::Fatal(format!(
+            "Trộn nhạc nền / chuẩn hoá âm lượng lỗi:\n{}",
+            o.stderr_tail.join("\n")
+        ))),
+        Err(e) => Err(PresetError::Fatal(format!(
+            "Không chạy được ffmpeg trộn audio: {e:#}"
+        ))),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Phụ đề tự động — chiến lược 2 bước (không cần timestamps từ ASR):
 // 1. ffmpeg silencedetect chia audio thành các đoạn có tiếng (≥ 0.8s, ngắt
 //    khi im ≥ 0.35s) → khoảng [start, end] cho mỗi câu.
 // 2. Mỗi đoạn cắt ra WAV 16k mono → gọi `z-ai asr` → text.
 // Ghép thành SRT chuẩn (số thứ tự + HH:MM:SS,mmm).
 // ---------------------------------------------------------------------------
-async fn generate_srt_auto(
+pub(crate) async fn generate_srt_auto(
     audio_path: &std::path::Path,
     total_duration: f64,
     cancel: &CancellationToken,
@@ -1918,7 +2558,7 @@ fn extract_json_object(s: &str) -> Option<&str> {
 }
 
 /// 12.345s → "00:00:12,345"
-fn srt_time(sec: f64) -> String {
+pub(crate) fn srt_time(sec: f64) -> String {
     let ms = (sec * 1000.0).round() as u64;
     format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
 }
@@ -1962,7 +2602,7 @@ fn library_save(job_id: &Uuid, preset_id: &str, out_path: &std::path::Path) -> R
     std::fs::copy(out_path, dest).map(|_| ()).map_err(|e| format!("copy: {e}"))
 }
 
-async fn is_cancelled(store: &JobStore, id: &Uuid) -> bool {
+pub(crate) async fn is_cancelled(store: &JobStore, id: &Uuid) -> bool {
     store
         .get_cancel_token(id)
         .await
@@ -1971,13 +2611,38 @@ async fn is_cancelled(store: &JobStore, id: &Uuid) -> bool {
 }
 
 /// Lỗi khi render 1 preset.
-enum PresetError {
+pub(crate) enum PresetError {
     /// Người dùng huỷ.
     Cancelled,
     /// Lỗi hệ thống nặng — dừng cả job cha.
     Fatal(String),
     /// Lỗi riêng preset này — preset khác vẫn chạy.
     Preset(String),
+}
+
+/// Với preset "giữ nguyên gốc", các clip phải cùng kích thước thì concat mới
+/// hoạt động — trả về thông báo lỗi rõ (thay vì để ffmpeg lỗi mơ hồ), `None`
+/// khi không có gì trái. (audio_only cũng width=None nhưng không cần clip,
+/// loại khỏi kiểm tra.) Bản xuất và bản xem thử (C3) dùng chung một kiểm tra.
+pub(crate) fn original_size_mismatch(targets: &[RenderTarget], clips: &[ClipInfo]) -> Option<String> {
+    let has_original = targets
+        .iter()
+        .any(|t| t.width.is_none() && !crate::presets::is_audio_only(&t.preset_id));
+    if !has_original || clips.len() < 2 {
+        return None;
+    }
+    let first = (clips[0].width, clips[0].height);
+    let (idx, c) = clips.iter().enumerate().find(|(_, c)| {
+        c.width.is_none() || c.height.is_none() || (c.width, c.height) != first
+    })?;
+    let (w0, h0) = (first.0.unwrap_or(0), first.1.unwrap_or(0));
+    Some(format!(
+        "Preset \"Giữ nguyên gốc\" yêu cầu các clip cùng độ phân giải, \
+         nhưng clip thứ {idx} là {}×{} trong khi clip đầu là {w0}×{h0}. \
+         Hãy chọn một preset có kích thước cố định hoặc bỏ clip lệch.",
+        c.width.unwrap_or(0),
+        c.height.unwrap_or(0)
+    ))
 }
 
 /// Khung chung cho chuỗi ghép dùng chung mọi preset cố định: cạnh ngắn =
@@ -2006,11 +2671,22 @@ fn common_frame(fixed: &[RenderTarget], clips: &[ClipInfo]) -> (u32, u32) {
     }
 }
 
+/// C3: tuỳ chọn của chuỗi ghép dùng chung — bản xuất dùng `default()` nên
+/// hành vi không đổi; bản xem thử 10 giây truyền giá trị để chạy nhanh.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ChainOpts {
+    /// `Some(L)` → mỗi clip chỉ chuẩn hoá L giây đầu (đủ cho cửa sổ 10 giây,
+    /// không phải xử lý cả clip dài). `None` = cả clip.
+    pub max_clip_len: Option<f64>,
+    /// Đổi `-preset` libx264 của bước chuẩn hoá (bản xem thử: `ultrafast`).
+    pub x264_preset: Option<&'static str>,
+}
+
 /// Chuỗi ghép dùng chung: chuẩn hoá từng clip ở khung chung → ghép (xfade hoặc
 /// concat) MỘT lần → `chain_common.mp4`. Progress gán cho mọi preset cố định.
 /// Lỗi trả về là Fatal cho job (mọi preset cố định đều phụ thuộc chuỗi này).
 #[allow(clippy::too_many_arguments)]
-async fn build_common_chain(
+pub(crate) async fn build_common_chain(
     store: &JobStore,
     job_id: &Uuid,
     clips: &[ClipInfo],
@@ -2021,16 +2697,25 @@ async fn build_common_chain(
     job_dir: &std::path::Path,
     preset_ids: &[String],
     intermediates: &mut Vec<PathBuf>,
+    opts: ChainOpts,
 ) -> Result<PathBuf, PresetError> {
     // --- Chuẩn hoá từng clip ở khung chung ---
     let mut norm_paths: Vec<PathBuf> = Vec::new();
     for (i, clip) in clips.iter().enumerate() {
         let out = job_dir.join(format!("norm_common_{i:03}.mp4"));
         intermediates.push(out.clone());
-        let args = build_normalize_args(&clip.path, &out, Some(frame.0), Some(frame.1), fps, fit_mode, clip.rotation);
+        let mut args = build_normalize_args(&clip.path, &out, Some(frame.0), Some(frame.1), fps, fit_mode, clip.rotation);
+        // Tiến độ theo độ dài thật của file chuẩn hoá (có thể bị chặn bởi max_clip_len).
+        let norm_expected = opts.max_clip_len.map_or(clip.duration, |l| l.min(clip.duration));
+        if let Some(l) = opts.max_clip_len {
+            args = ffmpeg::limit_args_duration(args, l);
+        }
+        if let Some(p) = opts.x264_preset {
+            args = ffmpeg::with_x264_preset(args, p);
+        }
         run_step(store, job_id, preset_ids, &format!("chuẩn hoá chung clip {i}"), args,
                  |frac| 2.0 + frac * 18.0, // 2–20%
-                 clip.duration,
+                 norm_expected,
         )
         .await?;
         norm_paths.push(out);
@@ -2100,11 +2785,14 @@ async fn render_preset_from_chain(
     audio_duration: f64,
     options: &JobOptions,
     job_dir: &std::path::Path,
-    // A2: "Tên sản phẩm" đã làm sạch (None → tên mặc định).
-    out_stem: Option<&str>,
+    // A2/C2: kế hoạch đặt tên (tên sản phẩm + mẫu {ten}{preset}{ngay}{phan}).
+    name_plan: &OutputNamePlan,
     // Job có nhiều preset → tên file kèm hậu tố preset_id.
     multi: bool,
     part: Option<&ChildPart>,
+    // B4: pass cuối bắt đầu từ % này (45 = bình thường; 49 khi bước dựng đơn
+    // vị lặp crossfade đã chiếm 45–49% của phần này).
+    final_base: f64,
 ) -> Result<PathBuf, PresetError> {
     let sub = match part {
         Some(p) => format!("preset {} phần {}/{}", target.preset_id, p.index, p.total),
@@ -2115,9 +2803,7 @@ async fn render_preset_from_chain(
     // --- Overlay spec theo FrameCtx của preset + filter khớp khung đích ---
     // (tag = khoá job con: các phần render song song không ghi đè file nhau)
     let base = format!("fit_{}", tid.replace(['-', '.'], "_"));
-    let out_duration = part
-        .map(|p| p.end - p.start)
-        .unwrap_or_else(|| crate::ffmpeg::out_duration(audio_duration, target.max_duration_sec));
+    let out_duration = part_out_duration(part, audio_duration, target.max_duration_sec);
     let mut overlay =
         build_overlay_spec(options, uploads, frame, wm_text_path, job_dir, &base, out_duration, part)
             .await
@@ -2130,22 +2816,33 @@ async fn render_preset_from_chain(
     ));
 
     // --- Pass cuối ---
-    let out_final = job_dir.join(output_filename(target, out_stem, multi, part.map(|p| p.index)));
+    let out_final = job_dir.join(output_filename(target, name_plan, multi, part.map(|p| p.index)));
     let segment = part.map(|p| AudioSegment::new(p.start, p.end, p.index == 1, p.index == p.total));
-    let args = final_args(
-        chain,
-        audio_path,
-        &out_final,
-        audio_duration,
-        target.max_duration_sec,
-        &options.audio(),
-        &overlay,
-        uploads.logo.as_deref(),
-        segment,
-    );
-    run_step(store, job_id, std::slice::from_ref(&tid), &format!("{sub}: hoàn thiện"), args,
-             |frac| 45.0 + frac * 55.0, // 45–100%
-             out_duration,
+    // C3: pass cuối dùng encoder đã chọn cho job; encoder GPU lỗi → tự thử lại
+    // bằng libx264 + ghi cảnh báo vào job (run_final_pass).
+    let audio_opts = options.audio();
+    run_final_pass(
+        store,
+        job_id,
+        &tid,
+        &format!("{sub}: hoàn thiện"),
+        audio_opts.video_encoder(),
+        final_base,
+        out_duration,
+        |enc| {
+            let ao = AudioOptions { encoder: enc.name().into(), ..audio_opts.clone() };
+            final_args(
+                chain,
+                audio_path,
+                &out_final,
+                audio_duration,
+                target.max_duration_sec,
+                &ao,
+                &overlay,
+                uploads.logo.as_deref(),
+                segment,
+            )
+        },
     )
     .await
     .map(|_| out_final)
@@ -2170,8 +2867,8 @@ async fn render_preset_original(
     audio_duration: f64,
     options: &JobOptions,
     job_dir: &std::path::Path,
-    // A2: "Tên sản phẩm" đã làm sạch (None → tên mặc định).
-    out_stem: Option<&str>,
+    // A2/C2: kế hoạch đặt tên (tên sản phẩm + mẫu {ten}{preset}{ngay}{phan}).
+    name_plan: &OutputNamePlan,
     // Job có nhiều preset → tên file kèm hậu tố preset_id.
     multi: bool,
     part: Option<&ChildPart>,
@@ -2246,14 +2943,14 @@ async fn render_preset_original(
             // 1 clip duy nhất: chính nó là chuỗi.
             Some(norm_paths[0].clone())
         };
-        *prepared = Some(PreparedOriginal { norm_paths, chain_path, list_path, single_source });
+        let built = PreparedOriginal { norm_paths, chain_path, list_path, single_source, chain_duration: 0.0, loop_unit: None };
+        let chain_duration = probe(built.chain()).await.map(|i| i.duration).unwrap_or(0.0);
+        *prepared = Some(PreparedOriginal { chain_duration, ..built });
     }
-    let prep = prepared.as_ref().expect("chuỗi đã dựng ở trên");
+    let prep = prepared.as_mut().expect("chuỗi đã dựng ở trên");
 
     // --- Bước 3: dựng overlay spec (theo FrameCtx của preset này) ---
-    let out_duration = part
-        .map(|p| p.end - p.start)
-        .unwrap_or_else(|| crate::ffmpeg::out_duration(audio_duration, target.max_duration_sec));
+    let out_duration = part_out_duration(part, audio_duration, target.max_duration_sec);
     let tag = tid.replace(['-', '.'], "_");
     let overlay = build_overlay_spec(
         options,
@@ -2268,24 +2965,75 @@ async fn render_preset_original(
     .await
     .map_err(PresetError::Fatal)?;
 
+    // --- Bước 3b (B4 loop mượt): phần này dài hơn chuỗi → phải lặp; crossfade
+    //     bật thì dựng đơn vị lặp U từ chuỗi (một lần cho cả preset) và dùng U
+    //     cho pass cuối. Chuỗi quá ngắn → ghi chú báo UI, lặp cắt cứng. ---
+    let mut final_base = 45.0;
+    let mut chain: std::path::PathBuf = prep.chain().to_path_buf();
+    if needs_loop(prep.chain_duration, out_duration) {
+        match ffmpeg::loop_crossfade_sec(prep.chain_duration, options.loop_crossfade_sec) {
+            Some(f) => {
+                if prep.loop_unit.is_none() {
+                    let unit_path = job_dir.join(format!("loop_unit_{tid}.mp4"));
+                    let args = build_loop_unit_args(prep.chain(), &unit_path, prep.chain_duration, f, target.fps);
+                    run_step(store, job_id, std::slice::from_ref(&tid), &format!("{sub}: đơn vị lặp crossfade"), args,
+                             |frac| 45.0 + frac * 4.0, // 45–49%
+                             prep.chain_duration - f,
+                    )
+                    .await?;
+                    prep.loop_unit = Some(unit_path);
+                    if f + 0.01 < options.loop_crossfade_sec {
+                        store
+                            .add_note(
+                                job_id,
+                                format!(
+                                    "Crossfade điểm nối giảm còn {f:.2}s (yêu cầu {:.2}s) vì chuỗi video chỉ dài {:.1}s (cần ≥ 2f + 0.5s).",
+                                    options.loop_crossfade_sec, prep.chain_duration
+                                ),
+                            )
+                            .await;
+                    }
+                }
+                chain = prep.loop_unit.clone().expect("đơn vị lặp vừa dựng ở trên");
+                final_base = 49.0;
+            }
+            None => {
+                if options.loop_crossfade_sec > 0.0 {
+                    store
+                        .add_note(
+                            job_id,
+                            format!(
+                                "Crossfade điểm nối đã TẮT: chuỗi video chỉ dài {:.2}s (cần ≥ 1s) — lặp cắt cứng.",
+                                prep.chain_duration
+                            ),
+                        )
+                        .await;
+                }
+            }
+        }
+    }
+
     // --- Bước 4: pass cuối ---
-    let chain = prep.chain();
-    let out_final = job_dir.join(output_filename(target, out_stem, multi, part.map(|p| p.index)));
+    let out_final = job_dir.join(output_filename(target, name_plan, multi, part.map(|p| p.index)));
     let segment = part.map(|p| AudioSegment::new(p.start, p.end, p.index == 1, p.index == p.total));
-    let args = final_args(
-        chain,
-        audio_path,
-        &out_final,
-        audio_duration,
-        target.max_duration_sec,
-        &options.audio(),
-        &overlay,
-        uploads.logo.as_deref(),
-        segment,
-    );
-    let result = run_step(store, job_id, std::slice::from_ref(&tid), &format!("{sub}: hoàn thiện"), args,
-             |frac| 45.0 + frac * 55.0, // 45–100%
-             out_duration,
+    // C3: pass cuối với tự thử lại libx264 khi encoder GPU lỗi (run_final_pass).
+    let audio_opts = options.audio();
+    let result = run_final_pass(
+        store, job_id, &tid, &format!("{sub}: hoàn thiện"), audio_opts.video_encoder(), final_base, out_duration,
+        |enc| {
+            let ao = AudioOptions { encoder: enc.name().into(), ..audio_opts.clone() };
+            final_args(
+                &chain,
+                audio_path,
+                &out_final,
+                audio_duration,
+                target.max_duration_sec,
+                &ao,
+                &overlay,
+                uploads.logo.as_deref(),
+                segment,
+            )
+        },
     )
     .await
     .map(|_| out_final);
@@ -2301,6 +3049,9 @@ async fn render_preset_original(
             let _ = tokio::fs::remove_file(&prep.chain_path).await;
             if let Some(l) = &prep.list_path {
                 let _ = tokio::fs::remove_file(l).await;
+            }
+            if let Some(u) = &prep.loop_unit {
+                let _ = tokio::fs::remove_file(u).await;
             }
         }
     }
@@ -2320,7 +3071,7 @@ async fn render_preset_original(
 /// ngoài phần bị bỏ; nếu bật `split.label_enabled`, thêm lớp chữ "Phần i/n"
 /// (dùng lại đúng cơ chế drawtext của chữ overlay: vị trí/cỡ/màu chọn được).
 #[allow(clippy::too_many_arguments)]
-async fn build_overlay_spec(
+pub(crate) async fn build_overlay_spec(
     options: &JobOptions,
     uploads: &Uploads,
     frame: &FrameCtx,
@@ -2420,12 +3171,14 @@ async fn build_overlay_spec(
     // 3b. B2 — nhãn "Phần i/n": một lớp drawtext dùng lại cơ chế chữ overlay
     // (font chữ overlay, cỡ/màu/vị trí riêng, viền mặc định để đọc được).
     if let Some(p) = part.filter(|_| options.split.label_enabled) {
-        let mut label_opts = TextOverlayOptions::default();
-        label_opts.enabled = true;
-        label_opts.font = options.text.font.clone();
-        label_opts.size_px = options.split.label_size_clamped();
-        label_opts.color = options.split.label_color_safe();
-        label_opts.position = options.split.label_position;
+        let label_opts = TextOverlayOptions {
+            enabled: true,
+            font: options.text.font.clone(),
+            size_px: options.split.label_size_clamped(),
+            color: options.split.label_color_safe(),
+            position: options.split.label_position,
+            ..Default::default()
+        };
         let label_item = crate::textover::TextItem {
             content: format!("Phần {}/{}", p.index, p.total),
             start_sec: None,
@@ -2474,33 +3227,36 @@ fn final_args(
     }
 }
 
-/// Tên file output cho 1 preset: `radio_<preset>_<WxH>.mp4`.
-/// Tên file output của 1 preset. Có "Tên sản phẩm" (`out_stem`) thì đặt theo
-/// quy tắc A2: `<tên>.mp4` (1 preset) / `<tên>_<preset_id>.mp4` (nhiều
-/// preset); không có thì giữ cách đặt tên mặc định cũ.
+/// Tên file output của 1 preset theo kế hoạch đặt tên (A2/C2):
+/// - có "Tên sản phẩm" (hoặc mẫu tuỳ chọn) → `OutputNamePlan::render`:
+///   `<tên>.mp4` (1 preset) / `<tên>_<preset_id>.mp4` (nhiều preset), mẫu
+///   `{ten}{preset}{ngay}{phan}` thay thẻ tương ứng; `_phan<n>` khi chia phần;
+/// - không có tên + mẫu mặc định → cách đặt tên mặc định cũ
+///   `radio_<preset>_<WxH>.mp4` (`_phan<n>` khi chia phần).
+///
 /// A1: preset audio_only dùng đuôi `.mp3`.
-/// B2: `part_index = Some(n)` → chèn `_phan<n>` trước đuôi file:
-/// `<tên>_phan1.mp4` (1 preset) / `<tên>_<preset>_phan1.mp4` (nhiều preset) /
-/// `radio_<preset>_<WxH>_phan1.mp4` (không đặt tên).
-fn output_filename(target: &RenderTarget, out_stem: Option<&str>, multi: bool, part_index: Option<usize>) -> String {
+fn output_filename(target: &RenderTarget, plan: &OutputNamePlan, multi: bool, part_index: Option<usize>) -> String {
     let ext = if crate::presets::is_audio_only(&target.preset_id) { "mp3" } else { "mp4" };
-    let name = match out_stem {
-        Some(stem) => crate::naming::preset_filename_ext(stem, &target.preset_id, multi, ext),
-        None => match (target.width, target.height) {
-            (Some(w), Some(h)) => format!("radio_{}_{}x{}.{ext}", target.preset_id, w, h),
-            _ => format!("radio_{}.{ext}", target.preset_id),
-        },
-    };
-    match part_index {
-        Some(n) => crate::naming::part_filename(&name, n),
-        None => name,
+    match plan.render(&target.preset_id, multi, part_index) {
+        Some(stem) => format!("{stem}.{ext}"),
+        None => {
+            let base = match (target.width, target.height) {
+                (Some(w), Some(h)) => format!("radio_{}_{w}x{h}.{ext}", target.preset_id),
+                _ => format!("radio_{}.{ext}", target.preset_id),
+            };
+            match part_index {
+                Some(n) => crate::naming::part_filename(&base, n),
+                None => base,
+            }
+        }
     }
 }
 
 /// A1 — render preset "Tách âm thanh": 1 ffmpeg duy nhất, input là audio
-/// đã ghép (nhiều file đã concat từ bước 1), output MP3 320 kbps. Tiến độ
-/// 0→100 theo out_time / audio_duration. Không đụng clip video, không
-/// overlay/watermark (không có khung hình để đặt lên).
+/// đã ghép (nhiều file đã concat từ bước 1; C2: đã trộn nhạc nền/chuẩn hoá
+/// nếu bật), output MP3 320 kbps. Tiến độ 0→100 theo out_time /
+/// audio_duration. Không đụng clip video, không overlay/watermark (không có
+/// khung hình để đặt lên).
 #[allow(clippy::too_many_arguments)]
 async fn render_audio_only(
     store: &JobStore,
@@ -2510,12 +3266,12 @@ async fn render_audio_only(
     audio_duration: f64,
     options: &JobOptions,
     job_dir: &std::path::Path,
-    out_stem: Option<&str>,
+    name_plan: &OutputNamePlan,
     multi: bool,
 ) -> Result<PathBuf, PresetError> {
     let tid = target.preset_id.clone();
     let target_label = target.preset_id.clone();
-    let out_final = job_dir.join(output_filename(target, out_stem, multi, None));
+    let out_final = job_dir.join(output_filename(target, name_plan, multi, None));
     let args = crate::ffmpeg::build_mp3_args(
         audio_path,
         &out_final,
@@ -2536,12 +3292,58 @@ async fn render_audio_only(
     Ok(out_final)
 }
 
+/// C3: pass cuối với TỰ THỬ LẠI — chạy bằng `first` (encoder đã chọn); nếu
+/// encoder GPU lỗi giữa chừng (driver, hết bộ nhớ, SDK không khớp) thì chạy
+/// lại bằng libx264 và ghi cảnh báo vào job thay vì báo lỗi cho người dùng.
+/// Lỗi huỷ / lỗi hệ thống (không chạy được ffmpeg) vẫn trả nguyên.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_final_pass<F>(
+    store: &JobStore,
+    job_id: &Uuid,
+    tid: &str,
+    label: &str,
+    first: crate::encoder::VideoEncoder,
+    final_base: f64,
+    out_duration: f64,
+    build_args: F,
+) -> Result<(), PresetError>
+where
+    F: Fn(crate::encoder::VideoEncoder) -> Vec<String>,
+{
+    let attempts = crate::encoder::fallback_chain(first);
+    let last = attempts.len() - 1;
+    for (i, enc) in attempts.into_iter().enumerate() {
+        tracing::info!(job = %job_id, preset = %tid, encoder = %enc.name(), "Pass cuối bắt đầu");
+        let args = build_args(enc);
+        let base = final_base;
+        let tid = tid.to_string();
+        let res = run_step(store, job_id, std::slice::from_ref(&tid), label, args,
+                           move |frac| base + frac * (100.0 - base), out_duration)
+            .await;
+        match res {
+            Err(PresetError::Preset(msg)) if i < last => {
+                // Dòng đầu của msg là "ffmpeg lỗi:" — lấy dòng stderr đầu để ghi chú ngắn.
+                let detail: String = msg.lines().nth(1).unwrap_or("").chars().take(160).collect();
+                let note = format!(
+                    "Encoder {} lỗi khi render — đã tự thử lại bằng CPU (libx264).{}",
+                    enc.display(),
+                    if detail.is_empty() { String::new() } else { format!(" ({detail})") }
+                );
+                tracing::warn!(job = %job_id, preset = %tid, "{note}");
+                store.add_note(job_id, note).await;
+            }
+            other => return other,
+        }
+    }
+    Err(PresetError::Preset("Không có encoder video nào để render.".into()))
+}
+
 /// Chạy 1 bước ffmpeg của job con, cập nhật tiến độ theo trọng số.
-async fn run_step(
+pub(crate) async fn run_step(
     store: &JobStore,
     job_id: &Uuid,
     preset_ids: &[String],
-    _label: &str,
+    label: &str,
     args: Vec<String>,
     weight: impl Fn(f64) -> f64 + Send + Sync + 'static,
     expected_duration: f64,
@@ -2573,6 +3375,7 @@ async fn run_step(
         }
     };
 
+    tracing::debug!(job = %job_id, step = label, n_args = args.len(), "Chạy ffmpeg");
     let outcome = ffmpeg::run_ffmpeg(&args, cancel, on_progress).await;
 
     match outcome {
@@ -2591,7 +3394,7 @@ async fn run_step(
     }
 }
 
-async fn fail(store: &JobStore, id: &Uuid, msg: &str) {
+pub(crate) async fn fail(store: &JobStore, id: &Uuid, msg: &str) {
     // Job đã bị huỷ rồi: route huỷ xoá thư mục job ngay, trong khi pipeline
     // còn đang chạy bước cuối (ffprobe sau chuẩn hoá, ghép chuỗi…) nên bước
     // đó báo lỗi. Đó là hệ quả của việc huỷ — giữ "đã huỷ", không thành "lỗi".
@@ -2610,6 +3413,15 @@ async fn fail(store: &JobStore, id: &Uuid, msg: &str) {
     // B6: job fail → dọn sạch file input/trung gian trong workspace để
     // không phình đĩa khi upload nhiều lần hỏng (output tốt đã nằm trong
     // library, không mất).
+    // C4: job có "thử lại" → GIỮ nguyên input trong job dir để chạy lại
+    // được; dir được dọn khi xoá job (DELETE /api/jobs/{id}) hoặc tắt app.
+    {
+        let jobs = store.jobs.read().await;
+        if jobs.get(id).map(|j| j.retry.is_some()).unwrap_or(false) {
+            tracing::info!(job = %id, "Giữ input để thử lại job (Thử lại trong hàng đợi).");
+            return;
+        }
+    }
     let dir = job_dir_abs(id);
     if let Err(e) = tokio::fs::remove_dir_all(&dir).await {
         if e.kind() != std::io::ErrorKind::NotFound {
@@ -2682,6 +3494,110 @@ mod parallel_tests {
     }
 
     // -----------------------------------------------------------------
+    // C4: hàng đợi + thử lại + RVM_MAX_JOBS.
+    // -----------------------------------------------------------------
+
+    #[test]
+    fn parse_max_jobs_mac_dinh_1_toi_da_4() {
+        assert_eq!(parse_max_jobs(None), 1);
+        assert_eq!(parse_max_jobs(Some("")), 1);
+        assert_eq!(parse_max_jobs(Some("  ")), 1);
+        assert_eq!(parse_max_jobs(Some("1")), 1);
+        assert_eq!(parse_max_jobs(Some(" 3 ")), 3);
+        assert_eq!(parse_max_jobs(Some("4")), 4);
+        assert_eq!(parse_max_jobs(Some("8")), 4, "vượt tối đa → kẹp về 4");
+        assert_eq!(parse_max_jobs(Some("0")), 1);
+        assert_eq!(parse_max_jobs(Some("-2")), 1);
+        assert_eq!(parse_max_jobs(Some("abc")), 1);
+    }
+
+    #[tokio::test]
+    async fn hang_doi_cho_slot_khi_toi_da_job() {
+        let store = JobStore::new(); // RVM_MAX_JOBS mặc định 1
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        store.insert(job_with_children_setlabel(&a, "A")).await;
+        store.insert(job_with_children_setlabel(&b, "B")).await;
+        // A chiếm slot duy nhất.
+        let permit_a = store.acquire_job_slot(&a).await.expect("job A có slot");
+        assert!(store.get_status(&a).await.unwrap().status == JobStatus::Running);
+        // B phải CHỜ: timeout 150ms vẫn chưa có slot.
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(150), store.acquire_job_slot(&b))
+                .await
+                .is_err(),
+            "job B phải chờ khi A còn giữ slot"
+        );
+        assert_eq!(store.get_status(&b).await.unwrap().queue_pos, Some(1), "B đứng đầu hàng chờ");
+        // Thả slot → B chạy.
+        drop(permit_a);
+        let permit_b = tokio::time::timeout(std::time::Duration::from_secs(2), store.acquire_job_slot(&b))
+            .await
+            .expect("B có slot sau khi A thả")
+            .expect("B vẫn queued");
+        assert!(store.get_status(&b).await.unwrap().status == JobStatus::Running);
+        // Job bị huỷ khi đang chờ → có slot cũng không chạy.
+        let c = Uuid::new_v4();
+        store.insert(job_with_children_setlabel(&c, "C")).await;
+        store.cancel(&c).await;
+        drop(permit_b);
+        assert!(store.acquire_job_slot(&c).await.is_none(), "job đã huỷ không chạy");
+    }
+
+    #[tokio::test]
+    async fn vi_tri_hang_doi_theo_thu_tu_tao() {
+        let store = JobStore::new();
+        let ids: Vec<Uuid> = (0..3).map(|_| Uuid::new_v4()).collect();
+        for (i, id) in ids.iter().enumerate() {
+            store.insert(job_with_children_setlabel(id, &format!("J{i}"))).await;
+        }
+        let q = store.queue_snapshot().await;
+        assert_eq!(q.len(), 3);
+        // Mới nhất trước; vị trí hàng đợi 1..3 theo thứ tự tạo.
+        assert_eq!(q[0].label, "J2");
+        assert_eq!(q.iter().map(|j| j.queue_pos).collect::<Vec<_>>(), vec![Some(3), Some(2), Some(1)]);
+        for id in &ids {
+            assert_eq!(store.get_status(id).await.unwrap().status, JobStatus::Queued);
+        }
+    }
+
+    #[tokio::test]
+    async fn reset_for_retry_chi_ap_dung_job_loi() {
+        let store = JobStore::new();
+        let id = Uuid::new_v4();
+        let payload = RetryPayload {
+            // JobOptions không có Default — dựng qua serde (mọi field có default).
+            options: serde_json::from_str(r#"{"presets":[]}"#).unwrap(),
+            uploads: Uploads::default(),
+            video_paths: vec![PathBuf::from("/in/v.mp4")],
+            audio_paths: vec![PathBuf::from("/in/a.wav")],
+        };
+        let mut j = job_with_children_setlabel(&id, "Lỗi");
+        j.retry = Some(Arc::new(payload));
+        store.insert(j).await;
+        // Chưa lỗi → không retry được.
+        assert!(store.reset_for_retry(&id).await.is_none());
+        store.update(&id, |j| j.status = JobStatus::Error).await;
+        store.update(&id, |j| j.error = Some("ffmpeg lỗi".into())).await;
+        store.update(&id, |j| j.children[0].progress = 40.0).await;
+        let p = store.reset_for_retry(&id).await.expect("job lỗi có retry");
+        assert_eq!(p.video_paths, vec![PathBuf::from("/in/v.mp4")]);
+        let s = store.get_status(&id).await.unwrap();
+        assert!(s.status == JobStatus::Queued && s.error.is_none() && s.progress == 0.0);
+        assert!(s.children.iter().all(|c| c.progress == 0.0 && c.filename.is_none()));
+        // Retry xong (đã chuyển Queued) → lần thứ hai không chạy lại.
+        assert!(store.reset_for_retry(&id).await.is_none());
+    }
+
+    /// Job cha mẫu có label tuỳ ý — dùng cho test hàng đợi C4.
+    fn job_with_children_setlabel(id: &Uuid, label: &str) -> Job {
+        let mut j = job_with_children();
+        j.id = *id;
+        j.label = label.to_string();
+        j
+    }
+
+    // -----------------------------------------------------------------
     // Hồi quy mục 3 (bản 0.4.1): vòng đời job con + tổng hợp job cha.
     // -----------------------------------------------------------------
 
@@ -2707,8 +3623,14 @@ mod parallel_tests {
             total_count: 0,
             children: vec![mk("tiktok"), mk("fb"), mk("yt")],
             cancel: None,
-            output_stem: None,
+            name_plan: crate::naming::OutputNamePlan::default_plan("", false, "2026-01-01"),
             finalizing: false,
+            notes: Vec::new(),
+            encoder: Default::default(),
+            preview: false,
+            seq: 0,
+            label: "Xuất video".into(),
+            retry: None,
         }
     }
 
@@ -3091,10 +4013,102 @@ mod parallel_tests {
     #[test]
     fn output_filename_phan_theo_quy_tac_a2() {
         let t = target("tiktok_9x16", Some(180));
-        assert_eq!(output_filename(&t, Some("Ten"), false, Some(1)), "Ten_phan1.mp4");
-        assert_eq!(output_filename(&t, Some("Ten"), true, Some(2)), "Ten_tiktok_9x16_phan2.mp4");
-        assert_eq!(output_filename(&t, Some("Ten"), false, None), "Ten.mp4");
-        assert_eq!(output_filename(&t, None, false, Some(3)), "radio_tiktok_9x16_1080x1920_phan3.mp4");
+        let named = OutputNamePlan::default_plan("Ten", false, "2026-01-01");
+        let unnamed = OutputNamePlan::default_plan("", false, "2026-01-01");
+        assert_eq!(output_filename(&t, &named, false, Some(1)), "Ten_phan1.mp4");
+        assert_eq!(output_filename(&t, &named, true, Some(2)), "Ten_tiktok_9x16_phan2.mp4");
+        assert_eq!(output_filename(&t, &named, false, None), "Ten.mp4");
+        assert_eq!(output_filename(&t, &unnamed, false, Some(3)), "radio_tiktok_9x16_1080x1920_phan3.mp4");
+    }
+
+    #[test]
+    fn output_filename_theo_mau_c2() {
+        let t = target("tiktok_9x16", Some(180));
+        let mp3 = target("audio_only", Some(0));
+        let plan = |p: &str| OutputNamePlan::new(Some(p), "Kem chống nắng", true, "2026-12-01").expect("mẫu hợp lệ");
+        // Thiếu {preset} + nhiều preset → tự nối preset; thiếu {phan} + chia phần → tự nối _phan<n>.
+        let p = plan("{ten}-{ngay}");
+        assert_eq!(output_filename(&t, &p, false, None), "Kem-chong-nang-2026-12-01.mp4");
+        assert_eq!(output_filename(&t, &p, true, Some(2)), "Kem-chong-nang-2026-12-01_tiktok_9x16_phan2.mp4");
+        assert_eq!(output_filename(&mp3, &p, false, None), "Kem-chong-nang-2026-12-01.mp3");
+        // Có đủ thẻ → dùng nguyên mẫu.
+        let p = plan("{ngay}/{ten}".replace('/', "_").as_str());
+        assert_eq!(output_filename(&t, &p, false, None), "2026-12-01_Kem-chong-nang.mp4");
+        let p = plan("{phan}_{preset}");
+        assert_eq!(output_filename(&t, &p, true, Some(1)), "1_tiktok_9x16.mp4");
+        assert_eq!(output_filename(&t, &p, true, None), "tiktok_9x16.mp4");
+        // Mẫu không có {ten} mà tên trống vẫn ra tên; mẫu ra rỗng → tên mặc định cũ.
+        let p = plan("{ngay}");
+        assert_eq!(output_filename(&t, &p, false, None), "2026-12-01.mp4");
+        let p = OutputNamePlan::new(Some("{phan}"), "", false, "2026-12-01").expect("mẫu hợp lệ");
+        assert_eq!(output_filename(&t, &p, false, None), "radio_tiktok_9x16_1080x1920.mp4");
+    }
+
+    #[test]
+    fn mix_options_validate_va_can_buoc_tron() {
+        let m = MixOptions::default();
+        assert!(m.validate().is_ok());
+        // Mặc định: nhạc nền 15% (có file thì trộn), loudnorm tắt.
+        assert!(m.needed(true), "có file nhạc nền → phải trộn");
+        assert!(!m.needed(false), "không file, không loudnorm → bỏ qua bước trộn");
+        let mut m2 = m.clone();
+        m2.bgm_volume = 0.0;
+        assert!(!m2.needed(true), "nhạc nền 0% = im → không trộn");
+        m2.loudnorm = true;
+        assert!(m2.needed(false), "loudnorm một mình vẫn cần bước trộn");
+        let mut bad = m.clone();
+        bad.loudnorm_i = -40.0;
+        assert!(bad.validate().is_err());
+        bad = m.clone();
+        bad.duck_ratio = 0.5;
+        assert!(bad.validate().is_err());
+        bad = m.clone();
+        bad.bgm_volume = 150.0;
+        assert!(bad.validate().is_err());
+        bad = m.clone();
+        bad.duck_threshold_db = 5.0;
+        assert!(bad.validate().is_err());
+        // Đặc tả: ducking chỉ xuất hiện khi có nhạc nền + bật; loudnorm có measured của lượt 2.
+        let spec = m.mix_spec(true, 80.0, 20.0, None);
+        assert_eq!(spec.radio_volume_pct, 80.0);
+        assert_eq!(spec.bgm_volume_pct, Some(15.0));
+        assert!(spec.ducking.is_none());
+        assert!(spec.loudnorm.is_none());
+        assert!(spec.needed());
+        let mut m3 = m.clone();
+        m3.ducking = true;
+        m3.loudnorm = true;
+        m3.loudnorm_i = -16.0;
+        let spec = m3.mix_spec(false, 100.0, 20.0, None);
+        assert!(spec.ducking.is_none(), "không nhạc nền → không ducking");
+        assert!(spec.bgm_volume_pct.is_none());
+        let ln = spec.loudnorm.expect("loudnorm bật");
+        assert_eq!(ln.target_i, -16.0);
+        assert!(ln.measured.is_none());
+        let spec = m3.mix_spec(true, 100.0, 20.0, None);
+        let d = spec.ducking.expect("có nhạc nền + bật ducking");
+        assert_eq!((d.threshold_db, d.ratio, d.attack_ms, d.release_ms), (-26.0, 6.0, 20.0, 400.0));
+    }
+
+    #[test]
+    fn job_options_serialise_dung_dang_cho_template() {
+        // Dạng flat (UI cũ) → JSON chỉ còn `audio` lồng, không rò alias flat.
+        let opts: JobOptions = serde_json::from_str(
+            r#"{"presets":[{"id":"tiktok_9x16"}],"volume":120,"fade_out":1.5,"output_name":"Ten","mix":{"bgm_volume":25,"ducking":true}}"#,
+        )
+        .expect("options hợp lệ");
+        assert_eq!(opts.audio().volume, 120.0);
+        assert_eq!(opts.mix.bgm_volume, 25.0);
+        assert!(opts.mix.ducking);
+        let v = serde_json::to_value(&opts).expect("serialize");
+        assert!(v.get("volume").is_none(), "alias flat không được ghi ra");
+        assert!(v.get("fade_out").is_none());
+        assert!(v.get("output_name").is_none(), "tên sản phẩm không thuộc template");
+        assert_eq!(v["mix"]["bgm_volume"], 25.0);
+        assert_eq!(v["mix"]["duck_threshold_db"], -26.0);
+        assert_eq!(v["presets"][0]["id"], "tiktok_9x16");
+        let round: JobOptions = serde_json::from_value(v).expect("deserialize lại");
+        assert_eq!(round.mix, opts.mix);
     }
 
     #[test]
@@ -3128,5 +4142,61 @@ mod parallel_tests {
         std::fs::remove_dir_all(&ws).unwrap();
         let missing = std::env::temp_dir().join(format!("rvm_test_missing_{}", Uuid::new_v4()));
         assert_eq!(cleanup_orphans_in(&missing), 0);
+    }
+
+    // ==== B4: options mặc định + độ dài phần =================================
+
+    #[test]
+    fn b4_options_mac_dinh_crossfade_0_5_va_khong_trim() {
+        let o: JobOptions = serde_json::from_str(r#"{"presets":[{"id":"tiktok"}]}"#).unwrap();
+        assert!((o.loop_crossfade_sec - 0.5).abs() < 1e-9, "mặc định 0.5s");
+        assert!(o.audio_trim.is_empty());
+    }
+
+    #[test]
+    fn b4_options_doc_duoc_trim_va_crossfade_0() {
+        let o: JobOptions = serde_json::from_str(
+            r#"{"presets":[{"id":"tiktok"}],"loop_crossfade_sec":0,"audio_trim":[{"index":1,"start":5.5,"end":17}]}"#,
+        )
+        .unwrap();
+        assert_eq!(o.loop_crossfade_sec, 0.0, "0 = tắt");
+        assert_eq!(o.audio_trim, vec![AudioTrim { index: 1, start: 5.5, end: 17.0 }]);
+    }
+
+    #[test]
+    fn part_out_duration_theo_phan_hoac_gioi_han() {
+        let max = Some(60u64);
+        // Không chia: min(audio, giới hạn).
+        assert_eq!(part_out_duration(None, 25.0, max), 25.0);
+        assert_eq!(part_out_duration(None, 150.0, max), 60.0);
+        assert_eq!(part_out_duration(None, 150.0, Some(0)), 150.0, "0 = không giới hạn");
+        // Có phần: đúng độ dài phần, bất kể giới hạn.
+        let p = ChildPart { index: 2, total: 3, start: 60.0, end: 110.0 };
+        assert_eq!(part_out_duration(Some(&p), 150.0, max), 50.0);
+    }
+
+    #[tokio::test]
+    async fn job_notes_xuat_hien_trong_status_va_khong_trung() {
+        let store = JobStore::new();
+        let job = job_with_children();
+        let id = job.id;
+        let notes = vec!["Crossfade điểm nối đã TẮT: chuỗi video chỉ dài 0.80s (cần ≥ 1s) — lặp cắt cứng.".to_string()];
+        store.insert(job).await;
+        store.add_note(&id, notes[0].clone()).await;
+        store.add_note(&id, notes[0].clone()).await;
+        let resp = store.get_status(&id).await.unwrap();
+        assert_eq!(resp.notes, notes, "ghi chú có trong response, không thêm trùng");
+        let json = serde_json::to_value(&resp).unwrap();
+        assert_eq!(json["notes"][0], serde_json::json!(notes[0]));
+    }
+
+    #[tokio::test]
+    async fn job_status_khong_gui_notes_khi_trong() {
+        let store = JobStore::new();
+        let job = job_with_children();
+        let id = job.id;
+        store.insert(job).await;
+        let json = serde_json::to_value(store.get_status(&id).await.unwrap()).unwrap();
+        assert!(json.get("notes").is_none(), "không có ghi chú thì không gửi field: {json}");
     }
 }

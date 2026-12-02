@@ -9,11 +9,16 @@ mod presets;
 mod routes;
 mod split;
 mod subtitle;
+mod templates;
 mod textover;
 mod visuals;
 mod zipwriter;
 mod datadir;
+mod encoder;
+mod preview;
+mod merge;
 
+use encoder::EncoderChoice;
 use jobs::JobStore;
 use presets::Registry;
 use routes::AppState;
@@ -24,39 +29,83 @@ use tokio::signal::unix::{signal, SignalKind};
 /// Frontend nhúng thẳng vào binary bằng include_str!.
 static STATIC_INDEX: &str = include_str!("../static/index.html");
 
+/// Tên hiển thị của app (in ở `--check`, `--version`).
+const APP_TITLE: &str = "Radio Video Studio";
+
+/// Tham số dòng lệnh (C5):
+/// - `--check` — chẩn đoán (ffmpeg, encoder, thư mục dữ liệu…) rồi thoát.
+/// - `--version` / `-V` — in phiên bản rồi thoát.
+///
+/// Tham số lạ bị bỏ qua (app không nhận tham số nào khác).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct CliArgs {
+    check: bool,
+    version: bool,
+}
+
+impl CliArgs {
+    fn parse<S: AsRef<str>>(args: impl IntoIterator<Item = S>) -> Self {
+        let mut cli = Self::default();
+        for a in args {
+            match a.as_ref().trim() {
+                "--check" => cli.check = true,
+                "--version" | "-V" => cli.version = true,
+                _ => {}
+            }
+        }
+        cli
+    }
+}
+
+/// Cổng nghe (`RVM_PORT`, mặc định 3000; giá trị sai → 3000).
+fn listen_port() -> u16 {
+    std::env::var("RVM_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(3000)
+}
+
+/// Địa chỉ bind (`RVM_HOST`, mặc định loopback 127.0.0.1; giá trị sai → 127.0.0.1).
+fn listen_host() -> std::net::IpAddr {
+    std::env::var("RVM_HOST")
+        .ok()
+        .and_then(|h| h.parse().ok())
+        .unwrap_or(std::net::IpAddr::from([127, 0, 0, 1]))
+}
+
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "radio_video_merger=info".into()),
-        )
-        .init();
+    let cli = CliArgs::parse(std::env::args().skip(1));
+    init_tracing(cli.check);
+
+    if cli.version {
+        println!("{APP_TITLE} {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
 
     // Resolve ffmpeg + ffprobe (tự tải nếu máy chưa có), thiếu thì in hướng
-    // dẫn rồi thoát — làm NGAY lúc khởi động, trước khi nhận request nào.
+    // dẫn cài theo hệ điều hành rồi thoát — làm NGAY lúc khởi động, trước khi
+    // nhận request nào.
     if let Err(msg) = ffmpeg::ensure_bins() {
         eprintln!("{msg}");
+        write_startup_error_log(&msg);
         std::process::exit(1);
     }
 
-    // M8: thư mục dữ liệu (RVM_DATA_DIR / tương thích CWD / cạnh exe) — in
-    // đường dẫn đang dùng + cảnh báo nếu rơi vào nhánh tương thích ngược.
-    let data_dir = datadir::data_dir();
-    std::fs::create_dir_all(&data_dir).ok();
+    // C3: dò encoder phần cứng MỘT lần lúc khởi động (`ffmpeg -encoders` + thử
+    // encode 1 khung thật với từng encoder) — kết quả cache trong store, mọi
+    // job chọn encoder theo danh sách này. Máy không GPU → chỉ còn libx264.
+    let encoders = encoder::detect_available(ffmpeg::ffmpeg_bin()).await;
+    tracing::info!(
+        encoders = %encoders.iter().map(|e| e.name()).collect::<Vec<_>>().join(", "),
+        "Encoder video dùng được"
+    );
 
-    // Chuẩn bị thư mục workspace (trong thư mục dữ liệu).
-    if let Err(e) = std::fs::create_dir_all(jobs::workspace_dir()) {
-        tracing::error!("Không tạo được thư mục workspace ({}): {e}", jobs::workspace_dir().display());
-        return;
-    }
-    // Dọn thư mục job mồ côi từ lần chạy trước bị kill đột ngột.
-    jobs::cleanup_orphan_job_dirs();
-
-    // Preset: builtin + override từ presets_config.json (nếu có) cạnh file chạy.
-    let config_path = std::env::current_dir()
-        .ok()
-        .map(|d| d.join("presets_config.json"));
+    // Preset: builtin + override từ presets_config.json — tìm ở thư mục chạy
+    // rồi cạnh file exe (bản phát hành để file mẫu cạnh file chạy).
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::Path::to_path_buf));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let config_path = presets::find_config_file(&cwd, exe_dir.as_deref());
     let registry = Registry::load(config_path.as_deref());
     tracing::info!(
         "Đã nạp {} preset (config: {})",
@@ -67,11 +116,35 @@ async fn main() {
             .unwrap_or_else(|| "không".into())
     );
 
+    // M8: thư mục dữ liệu (RVM_DATA_DIR / tương thích CWD / cạnh exe) — in
+    // đường dẫn đang dùng + cảnh báo nếu rơi vào nhánh tương thích ngược.
+    let data_dir = datadir::data_dir();
+
     let store = JobStore::new();
     // A3: giới hạn kho video (settings.json + env override) — gắn vào store
     // để run_job dọn kho sau mỗi job con.
     let settings = storage::SettingsStore::load();
-    let store = store.with_settings(settings.clone());
+    let store = store.with_encoders(encoders).with_settings(settings.clone());
+
+    // C5: `--check` — in chẩn đoán rồi thoát, không tạo thư mục / mở trình duyệt.
+    if cli.check {
+        let state = AppState { store: store.clone(), registry, settings: settings.clone() };
+        std::process::exit(run_check(&state, &data_dir).await);
+    }
+
+    if let Err(e) = std::fs::create_dir_all(&data_dir) {
+        tracing::error!("Không tạo được thư mục dữ liệu ({}): {e}", data_dir.display());
+        return;
+    }
+
+    // Chuẩn bị thư mục workspace (trong thư mục dữ liệu).
+    if let Err(e) = std::fs::create_dir_all(jobs::workspace_dir()) {
+        tracing::error!("Không tạo được thư mục workspace ({}): {e}", jobs::workspace_dir().display());
+        return;
+    }
+    // Dọn thư mục job mồ côi từ lần chạy trước bị kill đột ngột.
+    jobs::cleanup_orphan_job_dirs();
+
     let state = AppState { store: store.clone(), registry, settings: settings.clone() };
     let app = routes::router(state);
 
@@ -95,19 +168,15 @@ async fn main() {
     // Bind mặc định loopback (an toàn: app local, không lộ ra LAN). Muốn mở
     // ra ngoài (dùng từ máy khác/điện thoại trong mạng), đặt RVM_HOST=0.0.0.0
     // (hoặc IP cụ thể) trước khi chạy.
-    let port: u16 = std::env::var("RVM_PORT")
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(3000);
-    let host: std::net::IpAddr = std::env::var("RVM_HOST")
-        .ok()
-        .and_then(|h| h.parse().ok())
-        .unwrap_or(std::net::IpAddr::from([127, 0, 0, 1]));
+    let (port, host) = (listen_port(), listen_host());
     let addr = std::net::SocketAddr::from((host, port));
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(l) => l,
         Err(e) => {
-            tracing::error!("Không bind được {addr}: {e}");
+            tracing::error!(
+                "Không bind được {addr}: {e}. Cổng {port} có thể đang bị app khác chiếm — \
+                 đổi bằng RVM_PORT=<cổng khác> rồi chạy lại."
+            );
             return;
         }
     };
@@ -119,7 +188,7 @@ async fn main() {
     } else {
         host.to_string()
     };
-    println!("Ứng dụng đang chạy tại: http://{display_host}:{port}");
+    println!("{APP_TITLE} {} đang chạy tại: http://{display_host}:{port}", env!("CARGO_PKG_VERSION"));
     println!("Nhấn Ctrl+C để tắt.");
 
     // Tự mở trình duyệt (không chết nếu thất bại, ví dụ server không có GUI).
@@ -148,6 +217,98 @@ async fn main() {
     }
 }
 
+/// Khởi tạo log: `RUST_LOG` nếu đặt; không thì mức info (hoặc warn khi
+/// `--check` để stdout chỉ chứa kết quả chẩn đoán).
+fn init_tracing(quiet: bool) {
+    let default = if quiet { "radio_video_merger=warn" } else { "radio_video_merger=info" };
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| default.into()),
+        )
+        .init();
+}
+
+/// Ghi lỗi khởi động (thiếu ffmpeg…) vào `error.log` CẠNH FILE CHẠY (append)
+/// kèm mốc thời gian: người dùng Windows nhấp đúp sẽ thấy cửa sổ đóng ngay,
+/// không kịp đọc stderr — mở file này là thấy hướng dẫn. Best effort: không
+/// ghi được (thư mục chỉ đọc) thì bỏ qua.
+fn write_startup_error_log(msg: &str) {
+    use std::io::Write;
+    let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::Path::to_path_buf)) else {
+        return;
+    };
+    let path = dir.join("error.log");
+    let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) else {
+        return;
+    };
+    let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    if writeln!(f, "----- {stamp} -----\n{msg}\n").is_ok() {
+        eprintln!("(Đã ghi lỗi vào {})", path.display());
+    }
+}
+
+/// `--check`: in chẩn đoán ra stdout rồi trả về exit code (0 = sẵn sàng chạy).
+/// Không tạo thư mục, không bind cổng, không mở trình duyệt.
+async fn run_check(state: &AppState, data_dir: &std::path::Path) -> i32 {
+    let settings = state.settings.get().await;
+    println!("{APP_TITLE} {} — kiểm tra cài đặt", env!("CARGO_PKG_VERSION"));
+    println!("Hệ điều hành      : {} {}", std::env::consts::OS, std::env::consts::ARCH);
+    if let Ok(exe) = std::env::current_exe() {
+        println!("File chạy         : {}", exe.display());
+    }
+
+    // ffmpeg / ffprobe: đường dẫn đã resolve (tra PATH nếu chỉ có tên) + dòng
+    // đầu của `-version`.
+    for (bin, name) in [(ffmpeg::ffmpeg_bin(), "ffmpeg"), (ffmpeg::ffprobe_bin(), "ffprobe")] {
+        let shown = ffmpeg::which_in_path(bin).unwrap_or_else(|| bin.to_path_buf());
+        match ffmpeg::tool_version(bin) {
+            Some(v) => println!("{name:<17}: {} — {}", shown.display(), v),
+            None => println!("{name:<17}: {} — KHÔNG CHẠY ĐƯỢC", shown.display()),
+        }
+    }
+
+    // Encoder video dò được + encoder chế độ "Tự động" sẽ chọn.
+    let available = state.store.encoders();
+    let names = available.iter().map(|e| e.display()).collect::<Vec<_>>().join(", ");
+    println!("Encoder           : {}", if names.is_empty() { "(không)".to_string() } else { names });
+    let auto = encoder::choose_encoder(EncoderChoice::Auto, &available);
+    println!("Encoder tự động   : {}", auto.encoder.display());
+
+    println!(
+        "Preset            : {} (presets_config.json: {})",
+        state.registry.list().len(),
+        config_path_display()
+    );
+    println!(
+        "Thư mục dữ liệu   : {} — {}",
+        data_dir.display(),
+        if data_dir.is_dir() { "đã có" } else { "chưa có, sẽ tạo lúc chạy" }
+    );
+    println!(
+        "Kho video         : tối đa {} GB / {} file (RVM_LIBRARY_MAX_GB, RVM_LIBRARY_MAX_FILES)",
+        settings.max_gb, settings.max_files
+    );
+    println!(
+        "Hàng đợi          : tối đa {} job chạy cùng lúc (RVM_MAX_JOBS)",
+        state.store.max_jobs()
+    );
+    println!(
+        "Cổng / máy chủ    : {}:{} (RVM_HOST, RVM_PORT)",
+        listen_host(),
+        listen_port()
+    );
+    0
+}
+
+/// Đường dẫn presets_config.json đang nạp (None → "không có — dùng preset mặc định").
+fn config_path_display() -> String {
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(std::path::Path::to_path_buf));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    presets::find_config_file(&cwd, exe_dir.as_deref())
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "không có — dùng preset mặc định".into())
+}
+
 /// Chờ tín hiệu dừng: Ctrl+C luôn; SIGTERM (kill/systemd/docker stop) trên
 /// unix. Trả về Some(()) khi nhận được tín hiệu, None nếu cài handler lỗi
 /// (thì cứ mặc định tiếp tục chạy).
@@ -169,5 +330,36 @@ async fn shutdown_signal() -> Option<()> {
     #[cfg(not(unix))]
     {
         ctrl_c().await.ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_khong_co_tham_so() {
+        assert_eq!(CliArgs::parse(Vec::<String>::new()), CliArgs::default());
+        assert!(!CliArgs::default().check && !CliArgs::default().version);
+    }
+
+    #[test]
+    fn cli_nhan_check_va_version_bo_tham_so_la() {
+        let cli = CliArgs::parse(["--check", "--version"]);
+        assert!(cli.check && cli.version);
+        let cli = CliArgs::parse(["-V"]);
+        assert!(cli.version && !cli.check);
+        let cli = CliArgs::parse(["--foo", "bar"]);
+        assert_eq!(cli, CliArgs::default(), "tham số lạ bị bỏ qua, không panic");
+        // Xoá khoảng trắng thừa (chạy qua shortcut có thể dính khoảng trắng).
+        assert!(CliArgs::parse(["  --check "]).check);
+    }
+
+    #[test]
+    fn version_in_ten_va_phien_ban() {
+        assert_eq!(APP_TITLE, "Radio Video Studio");
+        // CARGO_PKG_VERSION là x.y.z.
+        let v = env!("CARGO_PKG_VERSION");
+        assert_eq!(v.split('.').count(), 3, "{v}");
     }
 }

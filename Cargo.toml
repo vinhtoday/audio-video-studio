@@ -1,6 +1,6 @@
 [package]
 name = "radio-video-merger"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 # Cargo.lock định dạng v4 (version = 4) — cargo >= 1.78 mới đọc được.
 rust-version = "1.78"
@@ -26,6 +26,8 @@ unicode-normalization = "0.1"
 # Đọc dung lượng đĩa còn trống (statvfs / GetDiskFreeSpaceEx) đa nền tảng (storage.rs).
 fs4 = "0.13"
 fontdb = "0.24.0"
+# C2: ngày địa phương cho thẻ {ngay} trong mẫu đặt tên (YYYY-MM-DD).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [profile.release]
 opt-level = 2

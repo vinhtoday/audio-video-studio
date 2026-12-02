@@ -24,7 +24,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::fontconfig;
 use crate::fontinfo::FontMetrics;
@@ -36,7 +36,7 @@ use crate::subtitle::{self, AssStyle, SubtitleStyleKind};
 // ---------------------------------------------------------------------------
 
 /// Vị trí chữ overlay: trên / giữa / dưới (căn ngang giữa).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TextPosition {
     Top,
@@ -46,7 +46,7 @@ pub enum TextPosition {
 }
 
 /// Vị trí watermark: 4 góc + giữa.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WmPosition {
     TopLeft,
@@ -58,7 +58,7 @@ pub enum WmPosition {
 }
 
 /// Watermark dạng chữ hay logo ảnh.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WmKind {
     #[default]
@@ -67,7 +67,7 @@ pub enum WmKind {
 }
 
 /// Hiệu ứng vào/ra của chữ overlay.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TextAnimation {
     /// Mờ dần vào lúc đầu, mờ dần ra lúc cuối (mặc định).
@@ -88,7 +88,7 @@ pub enum TextAnimation {
 
 /// Font cho chữ/watermark/phụ đề: mặc định, font hệ thống (family) hoặc font
 /// người dùng upload (id file trong job dir).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FontChoice {
     #[default]
@@ -190,7 +190,7 @@ impl ResolvedFont {
 // ---------------------------------------------------------------------------
 
 /// Chữ overlay (tiêu đề, câu chat radio...).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TextOverlayOptions {
     #[serde(default)]
     pub enabled: bool,
@@ -254,7 +254,7 @@ pub struct TextOverlayOptions {
 }
 
 /// Một cảnh chữ: nội dung + khoảng thời gian hiện (giây theo timeline audio).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 pub struct TextScene {
     #[serde(default)]
     pub content: String,
@@ -269,7 +269,7 @@ pub struct TextScene {
 }
 
 /// Lớp accent vẽ dưới chữ chính (đúng thứ tự filter: accent trước, chính sau).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AccentLayer {
     /// Màu lớp nền (đỏ neon, vàng, xanh...).
     pub color: String,
@@ -310,7 +310,7 @@ impl Default for TextOverlayOptions {
 }
 
 /// Phụ đề burn-in: file .srt upload hoặc tự nhận diện (ASR), app sinh ASS.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct SubtitleOptions {
     #[serde(default)]
     pub enabled: bool,
@@ -361,7 +361,7 @@ impl SubtitleOptions {
 }
 
 /// Watermark tên kênh / logo. Tên kênh để trống (kind=text) = ẩn hoàn toàn.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct WatermarkOptions {
     #[serde(default)]
     pub enabled: bool,
@@ -569,7 +569,7 @@ impl FrameCtx {
     }
 
     /// Lề hiệu dụng từng cạnh cho watermark: margin người dùng + vùng an toàn
-    /// + vùng bị chiếm (visualizer/thanh tiến độ), để watermark không bị
+    /// và vùng bị chiếm (visualizer/thanh tiến độ), để watermark không bị
     /// nền tảng che và không đè lên visualizer. Trả (top, bottom, left, right).
     fn wm_edges(&self, margin_px: u32, reserve: Reserves) -> (f64, f64, f64, f64) {
         let (top, bottom, left, right) = self.insets();
@@ -619,6 +619,9 @@ pub struct ProgressSpec {
     pub fps: u32,
     /// Thời lượng phần video (giây).
     pub duration: f64,
+    /// C3 bản xem thử: thanh bắt đầu từ mốc này của bài (giây) thay vì từ 0 —
+    /// xem thử đoạn giữa bài vẫn thấy thanh đúng vị trí như bản xuất.
+    pub offset: f64,
     /// Màu thanh, dạng `0xRRGGBB`.
     pub color: String,
     pub track_y: u32,
@@ -640,6 +643,7 @@ impl ProgressSpec {
             width: frame.width,
             fps: frame.fps.max(1),
             duration: duration.max(0.1),
+            offset: 0.0,
             color: drawtext_color(color, 1.0),
             track_y,
             track_h,
@@ -730,9 +734,11 @@ pub fn compose_filter_complex(spec: &OverlaySpec) -> String {
             p.track_y, p.track_h
         );
         let _ = write!(g, "color=c={}:s={}x{}:r={}[pbar];", p.color, p.width, p.bar_h, p.fps);
+        // C3: có mốc bắt đầu (bản xem thử đoạn giữa bài) → t tính từ mốc đó.
+        let t = if p.offset > 0.0 { format!("(t+{})", fmt_num(p.offset)) } else { "t".to_string() };
         let _ = write!(
             g,
-            "[{cur}d][pbar]overlay=x='-{}+{}*t/{}':y={}:shortest=0[{n}];",
+            "[{cur}d][pbar]overlay=x='-{}+{}*{t}/{}':y={}:shortest=0[{n}];",
             p.width,
             p.width,
             fmt_num(p.duration),
@@ -933,7 +939,7 @@ pub fn text_items(t: &TextOverlayOptions, font: &ResolvedFont, frame: &FrameCtx)
             continue;
         }
         let start = sc.start_sec.map(|v| v.max(0.0));
-        let end = sc.end_sec.filter(|e| start.is_none_or(|s| *e > s));
+        let end = sc.end_sec.filter(|e| start.map_or(true, |s| *e > s));
         plan.push((sc.content.clone(), start, end, sc.position.unwrap_or(t.position)));
     }
     let from_scenes = !plan.is_empty();
@@ -2143,6 +2149,7 @@ mod tests {
                 width: 1080,
                 fps: 30,
                 duration: 120.0,
+                offset: 0.0,
                 color: "0x39FF14".into(),
                 track_y: 1468, // 1920 - 440 (safe) - 12
                 track_h: 12,
@@ -2154,6 +2161,22 @@ mod tests {
         let p = ProgressSpec::new(&frame_720p(), 0.0, "red");
         assert_eq!((p.track_y, p.track_h, p.bar_y, p.bar_h), (712, 8, 713, 5));
         assert_eq!((p.duration, p.color), (0.1, "red".into()));
+    }
+
+    /// C3: thanh tiến độ của bản xem thử đoạn giữa bài bắt đầu đúng mốc.
+    #[test]
+    fn progress_spec_offset_ban_xem_thu() {
+        let frame = frame_tiktok();
+        let p = ProgressSpec::new(&frame, 120.0, "#39FF14");
+        assert_eq!(p.offset, 0.0);
+        let spec = OverlaySpec { progress: Some(p), ..Default::default() };
+        assert!(compose_filter_complex(&spec).contains("overlay=x='-1080+1080*t/120':y=1470"), "{}", compose_filter_complex(&spec));
+        let mut p2 = ProgressSpec::new(&frame, 120.0, "#39FF14");
+        p2.offset = 45.0;
+        let spec = OverlaySpec { progress: Some(p2), ..Default::default() };
+        let g = compose_filter_complex(&spec);
+        assert!(g.contains("overlay=x='-1080+1080*(t+45)/120':y=1470"), "{g}");
+        assert!(g.ends_with("[vout]"), "{g}");
     }
 
     // ==== compose ==========================================================

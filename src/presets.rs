@@ -3,10 +3,12 @@
 //!
 //! - Danh sách gốc nằm trong hằng số [`PRESET_DEFS`] để dễ sửa.
 //! - Khi khởi động, [`Registry::load`] gộp thêm override từ file
-//!   `presets_config.json` (nếu có) trong thư mục chạy — nhờ vậy chỉnh
-//!   `max_duration_sec` hay safe-zone mà không cần build lại.
+//!   `presets_config.json` (nếu có) — nhờ vậy chỉnh `max_duration_sec`
+//!   hay safe-zone mà không cần build lại. File được tìm bằng
+//!   [`find_config_file`]: thư mục chạy trước, rồi thư mục chứa file exe
+//!   (bản phát hành để file mẫu cạnh file chạy).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -227,6 +229,21 @@ struct PresetOverride {
     max_duration_sec: Option<Option<u64>>,
 }
 
+/// Tìm `presets_config.json` để nạp lúc khởi động (C5): thư mục chạy
+/// trước (hành vi cũ), rồi thư mục chứa file exe — chép cả thư mục bản
+/// phát hành đi nơi khác và chạy từ thư mục khác vẫn đọc được file mẫu
+/// đi kèm. None → chỉ dùng preset builtin.
+pub fn find_config_file(cwd: &Path, exe_dir: Option<&Path>) -> Option<PathBuf> {
+    let mut candidates = vec![cwd.join("presets_config.json")];
+    if let Some(exe) = exe_dir {
+        let p = exe.join("presets_config.json");
+        if !candidates.contains(&p) {
+            candidates.push(p);
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
 impl Registry {
     /// Danh sách builtin + gộp `presets_config.json` nếu file tồn tại.
     /// File lỗi (đọc/parse) không làm app chết: log cảnh báo rồi dùng builtin.
@@ -388,6 +405,47 @@ fn apply_override(presets: &mut Vec<Preset>, id: &str, ov: PresetOverride) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ----- C5: tìm presets_config.json cạnh file chạy / cạnh exe -----
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("rvm_presets_test_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn config_file_uu_tien_thu_muc_chay() {
+        let cwd = tmp("cwd");
+        let exe = tmp("exe");
+        std::fs::write(cwd.join("presets_config.json"), "{}").unwrap();
+        std::fs::write(exe.join("presets_config.json"), "{}").unwrap();
+        assert_eq!(find_config_file(&cwd, Some(&exe)), Some(cwd.join("presets_config.json")));
+    }
+
+    #[test]
+    fn config_file_canh_exe_khi_thu_muc_chay_khong_co() {
+        let cwd = tmp("cwd2");
+        let exe = tmp("exe2");
+        std::fs::write(exe.join("presets_config.json"), "{}").unwrap();
+        assert_eq!(find_config_file(&cwd, Some(&exe)), Some(exe.join("presets_config.json")));
+    }
+
+    #[test]
+    fn config_file_khong_co_tra_ve_none() {
+        let cwd = tmp("cwd3");
+        let exe = tmp("exe3");
+        assert_eq!(find_config_file(&cwd, Some(&exe)), None);
+        assert_eq!(find_config_file(&cwd, None), None);
+    }
+
+    #[test]
+    fn config_file_cung_thu_muc_khong_trung() {
+        let d = tmp("same");
+        std::fs::write(d.join("presets_config.json"), "{}").unwrap();
+        assert_eq!(find_config_file(&d, Some(&d)), Some(d.join("presets_config.json")));
+    }
 
     #[test]
     fn builtin_matches_spec_table() {

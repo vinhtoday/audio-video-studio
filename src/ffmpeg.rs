@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
-use crate::jobs::AudioOptions;
+use crate::jobs::{AudioOptions, AudioTrim};
 
 /// B2: fade-in ở đầu mỗi phần chia (trừ phần đầu) — không bị "bụp".
 const CUT_FADE_IN: f64 = crate::split::CUT_FADE_IN_SEC;
@@ -33,14 +33,19 @@ const CUT_FADE_OUT: f64 = crate::split::CUT_FADE_OUT_SEC;
 //
 // Thứ tự resolve (chạy đúng 1 lần):
 // 1. Override thủ công: `RVM_FFMPEG_PATH` + `RVM_FFPROBE_PATH`.
-// 2. Đã tải về ./bin từ lần chạy trước.
-// 3. Trong PATH (discovery của sidecar, hỗ trợ cả Windows).
-// 4. Không có → TỰ TẢI bản build chính thức của ffmpeg về ./bin (Windows
-//    không cần cài ffmpeg thủ công nữa).
+// 2. Đã có sẵn trong `bin/` của thư mục chạy hoặc `bin/` cạnh file exe
+//    (bản cũ của app đặt ở đây).
+// 3. Cạnh file exe (nơi sidecar tải về) hoặc trong PATH (discovery của
+//    sidecar, hỗ trợ cả Windows).
+// 4. Không có → TỰ TẢI bản build chính thức của ffmpeg về CẠNH FILE EXE
+//    (Windows không cần cài ffmpeg thủ công; cần mạng + thư mục ghi được).
 // ---------------------------------------------------------------------------
 
 /// Binary đã resolve: (ffmpeg, ffprobe).
 static BINS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+/// Lý do bước tự tải thất bại (nếu có) — để [`ensure_bins`] in đúng nguyên
+/// nhân thay vì chỉ báo "không chạy được ffmpeg".
+static RESOLVE_ERROR: OnceLock<Option<String>> = OnceLock::new();
 
 fn bin_name(name: &str) -> String {
     if cfg!(windows) { format!("{name}.exe") } else { name.to_string() }
@@ -57,43 +62,182 @@ pub fn ffprobe_bin() -> &'static PathBuf {
 }
 
 fn bins() -> &'static (PathBuf, PathBuf) {
-    BINS.get_or_init(|| {
-        resolve_bins().unwrap_or_else(|e| {
-            tracing::warn!("Không resolve được ffmpeg tự động ({e}) — dùng 'ffmpeg' trong PATH");
+    BINS.get_or_init(|| match resolve_bins() {
+        Ok(pair) => {
+            let _ = RESOLVE_ERROR.set(None);
+            pair
+        }
+        Err(e) => {
+            tracing::warn!("Không resolve được ffmpeg tự động ({e}) — thử `ffmpeg` trong PATH");
+            let _ = RESOLVE_ERROR.set(Some(e));
             (PathBuf::from("ffmpeg"), PathBuf::from("ffprobe"))
-        })
+        }
     })
+}
+
+/// Hệ điều hành đang chạy — chọn hướng dẫn cài ffmpeg đúng (C5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostOs {
+    Windows,
+    Macos,
+    Linux,
+}
+
+impl HostOs {
+    /// Hệ điều hành của binary này (quyết định lúc compile bằng `cfg!`).
+    pub fn current() -> Self {
+        if cfg!(windows) {
+            HostOs::Windows
+        } else if cfg!(target_os = "macos") {
+            HostOs::Macos
+        } else {
+            HostOs::Linux
+        }
+    }
+}
+
+/// Hướng dẫn cài ffmpeg + ffprobe theo hệ điều hành — in khi thiếu công cụ
+/// (`--check` và lúc khởi động). Thuần để test; hệ đang chạy lấy từ
+/// [`HostOs::current`].
+pub fn ffmpeg_install_hint(os: HostOs) -> String {
+    match os {
+        HostOs::Windows => {
+            "Windows (chọn 1 cách, rồi MỞ LẠI cửa sổ terminal để PATH cập nhật):\n\
+             \x20   winget install --id Gyan.FFmpeg -e\n\
+             \x20   choco install ffmpeg\n\
+             \x20   hoặc tải https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip,\n\
+             \x20   giải nén rồi thêm thư mục `bin` của nó vào PATH."
+        }
+        HostOs::Macos => {
+            "macOS:\n\
+             \x20   brew install ffmpeg\n\
+             \x20   (MacPorts: sudo port install ffmpeg)"
+        }
+        HostOs::Linux => {
+            "Linux:\n\
+             \x20   Debian/Ubuntu/Mint:   sudo apt install ffmpeg\n\
+             \x20   Fedora/RHEL:          sudo dnf install ffmpeg\n\
+             \x20   Arch:                 sudo pacman -S ffmpeg"
+        }
+    }
+    .to_string()
+}
+
+/// Thông báo lỗi khi thiếu ffmpeg/ffprobe (thuần để test). `resolve_error` =
+/// lý do bước tự tải thất bại (None nếu không có lỗi).
+pub fn missing_ffmpeg_message(name: &str, bin: &Path, os: HostOs, resolve_error: Option<&str>) -> String {
+    let mut s = format!(
+        "\n==================== THIẾU CÔNG CỤ: {name} ====================\n\
+         Ứng dụng cần ffmpeg VÀ ffprobe để xử lý media (chạy `{}` thất bại).\n\n",
+        bin.display()
+    );
+    if let Some(e) = resolve_error {
+        s.push_str(&format!("Đã thử tự tải ffmpeg nhưng không thành công: {e}\n\n"));
+    }
+    s.push_str(&format!(
+        "Cài theo hệ điều hành của bạn:\n{}\n\n\
+         Hoặc đặt ffmpeg + ffprobe vào cùng thư mục với file chạy (hoặc thư mục `bin/` cạnh đó), \
+         hoặc chỉ đường dẫn bằng biến môi trường:\n\
+         \x20   RVM_FFMPEG_PATH=/đường/dẫn/ffmpeg  RVM_FFPROBE_PATH=/đường/dẫn/ffprobe\n\n\
+         Sau khi cài, mở cửa sổ terminal mới rồi chạy lại. \
+         Kiểm tra bằng: {} --check\n\
+         ===============================================================",
+        ffmpeg_install_hint(os),
+        exe_display_name()
+    ));
+    s
+}
+
+/// Tên file chạy để in trong gợi ý (vd `radio-video-merger.exe`) — không
+/// đọc được `current_exe` thì dùng tên gói.
+fn exe_display_name() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
+        .unwrap_or_else(|| format!("{}{}", env!("CARGO_PKG_NAME"), if cfg!(windows) { ".exe" } else { "" }))
 }
 
 /// Resolve ffmpeg/ffprobe và kiểm tra chạy được NGAY lúc khởi động. Trước đây
 /// `main` kiểm tra `which` rồi thoát trước khi kịp tới bước tự tải của sidecar
 /// — máy không có ffmpeg không bao giờ được tải về. Giờ lần resolve (tự tải
-/// nếu cần mạng) diễn ra ở đây và lỗi trả kèm hướng dẫn cài.
+/// nếu cần mạng) diễn ra ở đây và lỗi trả kèm hướng dẫn cài theo hệ điều hành.
 pub fn ensure_bins() -> Result<(), String> {
+    let os = HostOs::current();
     for (bin, name) in [(ffmpeg_bin(), "ffmpeg"), (ffprobe_bin(), "ffprobe")] {
-        let ok = std::process::Command::new(bin)
-            .arg("-version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !ok {
-            return Err(format!(
-                "\n==================== THIẾU CÔNG CỤ: {name} ====================\n\
-                 Ứng dụng cần ffmpeg và ffprobe để xử lý media (không chạy được `{}`).\n\
-                 Hãy cài rồi chạy lại:\n\n\
-                 Windows (PowerShell):\n  winget install ffmpeg\n\n\
-                 macOS:\n  brew install ffmpeg\n\n\
-                 Linux (Debian/Ubuntu):\n  sudo apt install ffmpeg\n\n\
-                 Sau khi cài, mở terminal/cửa sổ mới để PATH được cập nhật.\n\
-                 ===============================================================",
-                bin.display()
-            ));
+        if !bin_runs(bin) {
+            let resolve_error = RESOLVE_ERROR.get().and_then(|o| o.as_deref());
+            return Err(missing_ffmpeg_message(name, bin, os, resolve_error));
         }
     }
     Ok(())
+}
+
+/// Chạy `<bin> -version` và trả về true nếu exit code = 0 (stdout/stderr bỏ).
+fn bin_runs(bin: &Path) -> bool {
+    std::process::Command::new(bin)
+        .arg("-version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Dòng đầu của `<bin> -version` (vd `ffmpeg version 7.1.5-0+deb13u1 …`) —
+/// cho `--check`. None nếu không chạy được. ffmpeg in ra stdout, một số bản
+/// build in ra stderr nên đọc cả hai.
+pub fn tool_version(bin: &Path) -> Option<String> {
+    let out = std::process::Command::new(bin)
+        .arg("-version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let pick = if out.stdout.is_empty() { out.stderr } else { out.stdout };
+    let first = String::from_utf8_lossy(&pick).lines().next()?.trim().to_string();
+    (!first.is_empty()).then_some(first)
+}
+
+/// Đường dẫn hiển thị của binary trong `--check`: nếu `bin` chỉ là tên trần
+/// (resolve qua PATH) thì tra PATH lấy đường dẫn đầy đủ; có thư mục rồi →
+/// giữ nguyên nếu file tồn tại, không thì trả None để caller in nguyên giá trị.
+pub fn which_in_path(bin: &Path) -> Option<PathBuf> {
+    if bin.components().count() > 1 {
+        return bin.is_file().then(|| bin.to_path_buf());
+    }
+    let name = bin.file_name()?;
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths)
+        .flat_map(|dir| candidate_names(name).into_iter().map(move |n| dir.join(n)))
+        .find(|p| p.is_file())
+}
+
+/// Tên file có thể có trong một thư mục PATH cho `name` trần: chính nó; trên
+/// Windows thêm `<name>.exe` (CreateProcess tìm theo PATHEXT, ta chỉ cần exe).
+fn candidate_names(name: &std::ffi::OsStr) -> Vec<std::ffi::OsString> {
+    let mut names = vec![name.to_os_string()];
+    if cfg!(windows) && Path::new(name).extension().is_none() {
+        names.push(format!("{}.exe", name.to_string_lossy()).into());
+    }
+    names
+}
+
+/// Thư mục có thể chứa ffmpeg do app tự quản (thuần để test): `bin/` trong
+/// thư mục chạy trước (nơi bản cũ đặt), rồi `bin/` cạnh file exe — để chép
+/// cả thư mục sang chỗ khác vẫn dùng được, không trùng khi 2 đường dẫn là một.
+pub fn bin_search_dirs(cwd: &Path, exe_dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs = vec![cwd.join("bin")];
+    if let Some(exe) = exe_dir {
+        let d = exe.join("bin");
+        if !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    dirs
 }
 
 fn resolve_bins() -> Result<(PathBuf, PathBuf), String> {
@@ -108,14 +252,18 @@ fn resolve_bins() -> Result<(PathBuf, PathBuf), String> {
             return Ok((f, p));
         }
     }
-    // 2. Đã tải về ./bin từ lần chạy trước (app tự quản).
-    let bin_dir = PathBuf::from("bin");
-    let (f, p) = (bin_dir.join(bin_name("ffmpeg")), bin_dir.join(bin_name("ffprobe")));
-    if f.exists() && p.exists() {
-        tracing::info!("ffmpeg (./bin): {}", f.display());
-        return Ok((f, p));
+    // 2. `bin/` do app quản từ lần chạy trước (thư mục chạy hoặc cạnh exe).
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    for dir in bin_search_dirs(&cwd, exe_dir.as_deref()) {
+        let (f, p) = (dir.join(bin_name("ffmpeg")), dir.join(bin_name("ffprobe")));
+        if f.exists() && p.exists() {
+            tracing::info!("ffmpeg ({}): {}", dir.display(), f.display());
+            return Ok((f, p));
+        }
     }
-    // 3. Trong PATH hoặc cạnh binary (discovery của sidecar, đa nền tảng).
+    // 3. Cạnh file exe (sidecar tải về đây) hoặc trong PATH (discovery của
+    //    sidecar, đa nền tảng).
     if ffmpeg_sidecar::command::ffmpeg_is_installed()
         && ffmpeg_sidecar::ffprobe::ffprobe_is_installed()
     {
@@ -124,9 +272,9 @@ fn resolve_bins() -> Result<(PathBuf, PathBuf), String> {
         tracing::info!("ffmpeg (hệ thống/sidecar): {}", f.display());
         return Ok((f, p));
     }
-    // 4. Không có — tự tải bản build chính thức qua sidecar (mạng cần hoạt
-    //    động). Binary được đặt cạnh executable → dùng luôn, copy thêm vào
-    //    ./bin cho các lần chạy sau từ thư mục khác.
+    // 4. Không có — tự tải bản build chính thức qua sidecar (cần mạng) về
+    //    CẠNH FILE EXE (sidecar_dir()); lần sau bước 3 bắt được, không phụ
+    //    thuộc thư mục chạy.
     tracing::info!("Không thấy ffmpeg — tự tải bản build chính thức qua ffmpeg-sidecar…");
     ffmpeg_sidecar::download::auto_download()
         .map_err(|e| format!("Tự tải ffmpeg thất bại: {e}"))?;
@@ -134,13 +282,6 @@ fn resolve_bins() -> Result<(PathBuf, PathBuf), String> {
     let src_p = ffmpeg_sidecar::ffprobe::ffprobe_path();
     if !src_f.exists() || !src_p.exists() {
         return Err("sidecar tải xong nhưng không tìm thấy binary".to_string());
-    }
-    let _ = std::fs::create_dir_all(&bin_dir);
-    let dst_f = bin_dir.join(bin_name("ffmpeg"));
-    let dst_p = bin_dir.join(bin_name("ffprobe"));
-    if src_f != dst_f {
-        let _ = std::fs::copy(&src_f, &dst_f);
-        let _ = std::fs::copy(&src_p, &dst_p);
     }
     tracing::info!("ffmpeg (sidecar → {}): dùng ngay", src_f.display());
     Ok((src_f, src_p))
@@ -534,8 +675,8 @@ pub fn build_xfade_args(
         let mut f = String::new();
         let mut last_label = "0:v".to_string();
         let mut cumulative = 0.0; // tổng độ dài thô của các clip đã vào chuỗi
-        for i in 0..inputs.len() - 1 {
-            cumulative += clip_durations[i];
+        for (i, d) in clip_durations.iter().enumerate().take(inputs.len() - 1) {
+            cumulative += d;
             // Mỗi transition "ăn" mất `dur` giây: offset_i = Σdur - (i+1)*dur.
             let offset = cumulative - dur * (i as f64 + 1.0);
             let out = if i + 2 == inputs.len() { "vout" } else { &format!("v{i}") };
@@ -579,6 +720,103 @@ pub fn concat_list_content(paths: &[PathBuf]) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// B4: loop mượt — "đơn vị lặp" có crossfade tại điểm nối
+// ---------------------------------------------------------------------------
+
+/// Chuỗi video ngắn hơn mức này thì tắt crossfade điểm nối (không đủ chỗ
+/// cho một chuyển cảnh có nghĩa) — báo lên UI.
+pub const LOOP_CROSSFADE_MIN_CHAIN_SEC: f64 = 1.0;
+/// Dự phòng khi tính crossfade tối đa theo điều kiện `D >= 2f + 0.5`.
+const LOOP_CROSSFADE_MARGIN: f64 = 0.5;
+/// Crossfade ngắn hơn mức này coi như tắt (không thấy hiệu ứng).
+const LOOP_CROSSFADE_MIN_SEC: f64 = 0.1;
+
+/// B4: crossfade điểm nối thực sự áp dụng (giây) hay tắt.
+///
+/// `d` = độ dài chuỗi video đã ghép, `requested` = tuỳ chọn `loop_crossfade_sec`
+/// (0 = tắt). `d < 1s` → tắt; điều kiện `d >= 2f + 0.5` không đủ → tự giảm
+/// `f = (d - 0.5) / 2`; giảm còn dưới 0.1s → tắt.
+pub fn loop_crossfade_sec(d: f64, requested: f64) -> Option<f64> {
+    if !requested.is_finite() || !d.is_finite() || requested <= 0.0 {
+        return None;
+    }
+    if d < LOOP_CROSSFADE_MIN_CHAIN_SEC {
+        return None;
+    }
+    let f = requested.min((d - LOOP_CROSSFADE_MARGIN) / 2.0);
+    (f >= LOOP_CROSSFADE_MIN_SEC).then_some(f)
+}
+
+/// B4: output dài hơn chuỗi video → chuỗi phải lặp (đây là lúc crossfade
+/// điểm nối có tác dụng).
+pub fn needs_loop(chain_duration: f64, out_duration: f64) -> bool {
+    out_duration > chain_duration + 1e-3
+}
+
+/// B4: filter graph dựng "đơn vị lặp" U từ chuỗi C đã ghép (input 0, dài `d`):
+/// `U = xfade(C[f:d], C[0:f], transition=fade, duration≈f, offset=d-2f)` → dài
+/// `d - f`; khung đầu của U (= C[f]) nối liền với khung cuối của U nên lặp U
+/// không thấy điểm nối.
+///
+/// `split=2` → mỗi nhánh `trim` + `setpts=PTS-STARTPTS` + `fps` (trim làm mất
+/// frame rate, xfade đòi frame rate cố định) → `xfade` → `[vout]`.
+///
+/// Hai hiệu chỉnh để điểm nối THẬT sự liền mạch (đo thực nghiệm trong
+/// `scripts/b4_probe_seam.sh`: MAD tại điểm nối 2.31 → 0.80 = chuyển động thường):
+/// - `f` làm tròn XUỐNG số khung nguyên (`frames = floor(f·fps)`, tối thiểu 2) và
+///   điểm cắt giữa hai nhánh đặt giữa khung `frames-1` và `frames` của C → U dài
+///   đúng `d - frames/fps`; hai nhánh giữ đúng số khung dù `f` không tròn.
+/// - xfade kết thúc sớm đúng 1 khung (`duration = f - 1/fps`): xfade tính tiến độ
+///   theo mốc thời gian từng khung nên với `duration = f` khung cuối của U chỉ hoà
+///   trộn tới `1 - 1/(f·fps)` (còn sót phía fade-out, nhảy nhỏ khi lặp). Lùi 1 khung
+///   thì khung cuối của U là khung TRỌN của `C[0:f]` — ngay trước khung đầu `C[f]` —
+///   nên khung cuối → khung đầu giống hai khung liền nhau của clip gốc. U vẫn dài `d - f`.
+pub fn loop_unit_filter(d: f64, f: f64, fps: u32) -> String {
+    let fps_f = fps.max(1) as f64;
+    let frames = ((f * fps_f).floor() as u32).max(2);
+    let f_eff = frames as f64 / fps_f;
+    let cut = (frames as f64 - 0.5) / fps_f;
+    let fade = f_eff - 1.0 / fps_f;
+    let offset = (d - 2.0 * f_eff).max(0.0);
+    format!(
+        "[0:v]split=2[la][lb];\
+         [la]trim=start={cut:.6}:end={d:.3},setpts=PTS-STARTPTS,fps={fps}[la2];\
+         [lb]trim=start=0:end={cut:.6},setpts=PTS-STARTPTS,fps={fps}[lb2];\
+         [la2][lb2]xfade=transition=fade:duration={fade:.6}:offset={offset:.3}[vout]"
+    )
+}
+
+/// B4: args dựng file "đơn vị lặp" từ chuỗi đã ghép (`-i chain`, 1 input).
+/// Encode chất lượng cao (crf 16) vì là file trung gian — pass cuối encode lại.
+/// Pass cuối giữ nguyên `-stream_loop -1` trên file này, overlay vẽ sau lặp.
+pub fn build_loop_unit_args(chain: &Path, output: &Path, d: f64, f: f64, fps: u32) -> Vec<String> {
+    vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-i".into(),
+        chain.to_string_lossy().into_owned(),
+        "-filter_complex".into(),
+        loop_unit_filter(d, f, fps),
+        "-map".into(),
+        "[vout]".into(),
+        "-an".into(),
+        "-c:v".into(),
+        "libx264".into(),
+        "-preset".into(),
+        "veryfast".into(),
+        "-crf".into(),
+        "16".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-video_track_timescale".into(),
+        "15360".into(),
+        "-y".into(),
+        output.to_string_lossy().into_owned(),
+    ]
+}
+
+// ---------------------------------------------------------------------------
 // Bước 3: pass cuối — lặp chuỗi + audio radio + cắt theo audio
 // ---------------------------------------------------------------------------
 
@@ -618,6 +856,7 @@ pub fn out_duration(audio_duration: f64, max_duration_sec: Option<u64>) -> f64 {
 /// - `overlay`: filter_complex dựng sẵn từ textover (subtitles/drawtext/logo);
 ///   khi có overlay, `-c:v copy` bị tắt (filter buộc re-encode).
 /// - `logo`: input thứ 3 (index 2) cho watermark logo.
+#[allow(clippy::too_many_arguments)] // tham số map 1:1 với các đầu vào của pass cuối
 pub fn build_final_args(
     chain: &Path,
     audio: &Path,
@@ -665,6 +904,56 @@ impl AudioSegment {
     }
 }
 
+/// C3: chỉnh nhỏ của pass cuối cho bản xem thử 10 giây — bản xuất dùng
+/// `PassTweaks::default()` nên lệnh ffmpeg của bản xuất không đổi.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PassTweaks {
+    /// Thay `-preset` của libx264 (bản xem thử: `ultrafast`); crf giữ nguyên.
+    pub x264_preset: Option<&'static str>,
+    /// `Some((w, h))` → co khung hình về `w:h` SAU mọi filter (frame/chữ/phụ
+    /// đề/watermark/visualizer vẫn dựng đúng theo kích thước preset rồi mới
+    /// co lại) và buộc re-encode.
+    pub out_size: Option<(u32, u32)>,
+}
+
+/// Thêm bước co giãn cuối cùng vào `filter_complex` đã dựng (kết thúc bằng nhãn
+/// `[vout]`): giữ nguyên nhãn đó rồi nối thêm chuỗi `;[vout]scale=W:H[vprev]` —
+/// nhánh ra mới là `[vprev]` để code gọi map đúng. Không được bỏ nhãn `[vout]`:
+/// khi đó ffmpeg gán `[vout]` thẳng vào stream đầu vào, chuỗi overlay bị tách
+/// thành stream riêng và kết quả ra không qua `scale` (đã kiểm bằng ffmpeg
+/// thật). Thuần.
+pub fn with_final_scale(graph: &str, width: u32, height: u32) -> String {
+    const OUT: &str = "[vout]";
+    let graph = graph.trim_end();
+    let body = graph.strip_suffix(OUT).unwrap_or(graph);
+    format!("{body}{OUT};{OUT}scale={width}:{height}[vprev]")
+}
+
+/// C3 bản xem thử: chặn lệnh ffmpeg chỉ xử lý `max` giây đầu — thêm `-t`
+/// ngay trước đường dẫn output (phần tử cuối của args do các hàm build trả về).
+pub fn limit_args_duration(mut args: Vec<String>, max: f64) -> Vec<String> {
+    let out = args.pop().unwrap_or_default();
+    args.push("-t".into());
+    args.push(format!("{:.3}", max.max(0.0)));
+    args.push(out);
+    args
+}
+
+/// C3 bản xem thử: đổi `-preset` của libx264 trong args (bỏ qua nếu không có
+/// `-preset` hoặc encoder không phải libx264) — dùng cho bước chuẩn hoá clip.
+pub fn with_x264_preset(mut args: Vec<String>, preset: &str) -> Vec<String> {
+    let is_x264 = args.windows(2).any(|w| w[0] == "-c:v" && w[1] == "libx264");
+    if !is_x264 {
+        return args;
+    }
+    if let Some(i) = args.iter().position(|a| a == "-preset") {
+        if i + 1 < args.len() {
+            args[i + 1] = preset.into();
+        }
+    }
+    args
+}
+
 /// Bản đầy đủ của [`build_final_args`]: `segment = Some` khi render một phần
 /// của audio dài hơn giới hạn preset.
 /// - `-ss <start>` trước `-i audio`: lấy đúng đoạn (ffmpeg seek chính xác khi
@@ -684,11 +973,37 @@ pub fn build_final_args_with_segment(
     logo: Option<&Path>,
     segment: Option<AudioSegment>,
 ) -> Vec<String> {
-    let mut args: Vec<String> = Vec::new();
+    build_final_args_tweaked(
+        chain,
+        audio,
+        output,
+        audio_duration,
+        max_duration_sec,
+        options,
+        overlay,
+        logo,
+        segment,
+        PassTweaks::default(),
+    )
+}
 
-    args.push("-hide_banner".into());
-    args.push("-loglevel".into());
-    args.push("error".into());
+/// C3: bản đầy đủ nhất của lệnh pass cuối (thêm [`PassTweaks`]). Encoder video
+/// lấy theo `options.video_encoder()` (libx264 mặc định; GPU khi người dùng
+/// chọn và máy dò thấy) — cùng một bảng ánh xạ chất lượng cho mọi đường.
+#[allow(clippy::too_many_arguments)]
+pub fn build_final_args_tweaked(
+    chain: &Path,
+    audio: &Path,
+    output: &Path,
+    audio_duration: f64,
+    max_duration_sec: Option<u64>,
+    options: &AudioOptions,
+    overlay: &crate::textover::OverlaySpec,
+    logo: Option<&Path>,
+    segment: Option<AudioSegment>,
+    tweaks: PassTweaks,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
 
     args.push("-stream_loop".into());
     args.push("-1".into());
@@ -712,11 +1027,26 @@ pub fn build_final_args_with_segment(
     }
 
     let has_video_filters = overlay.has_video_filters();
-    if has_video_filters {
+    let out_size = tweaks.out_size.filter(|(w, h)| *w > 0 && *h > 0);
+    // Filter (hoặc bước co khung hình của bản xem thử) buộc re-encode — copy
+    // bị vô hiệu.
+    let reencode_required = has_video_filters || out_size.is_some();
+    if reencode_required {
+        // Không có overlay → đưa thẳng video chuỗi vào nhánh [vout] để nối scale.
+        let graph = if has_video_filters {
+            crate::textover::compose_filter_complex(overlay)
+        } else {
+            "[0:v:0]null[vout]".to_string()
+        };
+        // C3 bản xem thử: co khung hình SAU mọi filter → nhánh ra là [vprev].
+        let (graph, map_label) = match out_size {
+            Some((w, h)) => (with_final_scale(&graph, w, h), "[vprev]"),
+            None => (graph, "[vout]"),
+        };
         args.push("-filter_complex".into());
-        args.push(crate::textover::compose_filter_complex(overlay));
+        args.push(graph);
         args.push("-map".into());
-        args.push("[vout]".into());
+        args.push(map_label.into());
     } else {
         args.push("-map".into());
         args.push("0:v:0".into());
@@ -724,24 +1054,12 @@ pub fn build_final_args_with_segment(
     args.push("-map".into());
     args.push("1:a:0".into());
 
-    // Filter buộc re-encode — copy bị vô hiệu khi có filter video.
-    if options.fast_mode && !has_video_filters {
+    // C3: encoder theo job + bảng ánh xạ 3 mức chất lượng của encoder đó.
+    if options.fast_mode && !reencode_required {
         args.push("-c:v".into());
         args.push("copy".into());
     } else {
-        let profile = encode_profile(&options.quality);
-        for a in [
-            "-c:v",
-            "libx264",
-            "-preset",
-            profile.preset,
-            "-crf",
-            profile.crf.as_str(),
-            "-pix_fmt",
-            "yuv420p",
-        ] {
-            args.push(a.into());
-        }
+        args.extend(crate::encoder::encode_args(options.video_encoder(), &options.quality, tweaks.x264_preset));
     }
 
     args.push("-c:a".into());
@@ -812,10 +1130,7 @@ pub fn build_mp3_args(
     max_duration_sec: Option<u64>,
     options: &AudioOptions,
 ) -> Vec<String> {
-    let mut args: Vec<String> = Vec::new();
-    args.push("-hide_banner".into());
-    args.push("-loglevel".into());
-    args.push("error".into());
+    let mut args: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
 
     args.push("-i".into());
     args.push(audio.to_string_lossy().into_owned());
@@ -856,6 +1171,487 @@ pub fn build_mp3_args(
 }
 
 // ---------------------------------------------------------------------------
+// B4: trim audio — atrim/asetpts (+ fade tại điểm trim) TRƯỚC khi nối
+// ---------------------------------------------------------------------------
+
+/// Fade-in tại điểm trim đầu (không áp khi trim sát đầu file gốc).
+pub const TRIM_FADE_IN_SEC: f64 = 0.15;
+/// Fade-out tại điểm trim cuối (không áp khi trim sát cuối file gốc).
+pub const TRIM_FADE_OUT_SEC: f64 = 0.3;
+/// Trim trong khoảng này tính từ mép file gốc coi là "sát mép" → không fade.
+const TRIM_EDGE_EPS: f64 = 0.1;
+/// Đoạn trim ngắn hơn mức này là không hợp lệ.
+pub const TRIM_MIN_SEC: f64 = 1.0;
+/// Dung sai khi client gửi start/end lệch nhẹ ngoài file (độ dài đo bởi
+/// trình duyệt và ffprobe khác nhau vài chục ms) → tự kẹp về mép.
+const TRIM_TOLERANCE: f64 = 0.05;
+
+/// B4: chuỗi filter áp lên MỘT input audio trước khi nối. `None` (không
+/// trim) → rỗng; `Some` → `atrim=start=S:end=E,asetpts=PTS-STARTPTS` + fade-in
+/// 0.15s khi `start > 0.1s` và fade-out 0.3s khi `end < duration - 0.1s`
+/// (không fade khi trim nằm sát đầu/cuối file gốc). `duration` = độ dài file gốc.
+pub fn trim_filter_chain(trim: Option<&AudioTrim>, duration: f64) -> String {
+    let Some(t) = trim else { return String::new() };
+    let len = (t.end - t.start).max(0.0);
+    let mut parts = vec![
+        format!("atrim=start={:.3}:end={:.3}", t.start.max(0.0), t.end),
+        "asetpts=PTS-STARTPTS".to_string(),
+    ];
+    if t.start > TRIM_EDGE_EPS {
+        parts.push(format!("afade=t=in:st=0:d={:.3}", TRIM_FADE_IN_SEC.min(len / 2.0)));
+    }
+    if t.end < duration - TRIM_EDGE_EPS {
+        let d = TRIM_FADE_OUT_SEC.min(len / 2.0);
+        parts.push(format!("afade=t=out:st={:.3}:d={d:.3}", (len - d).max(0.0)));
+    }
+    parts.join(",")
+}
+
+/// B4: độ dài SAU trim của file thứ `index` (không có trim → trọn file).
+pub fn trimmed_len(trims: &[AudioTrim], index: usize, duration: f64) -> f64 {
+    trims
+        .iter()
+        .find(|t| t.index == index)
+        .map_or(duration, |t| (t.end - t.start).max(0.0))
+}
+
+/// B4: args nối các file audio (có thể trim từng file) thành MỘT file AAC.
+/// Mỗi input: resample 44.1k stereo → trim (+fade) → concat filter (n >= 2)
+/// hoặc map thẳng (n = 1, chỉ trim). `durations` = độ dài GỐC từng file (để
+/// biết trim có sát mép không); thiếu → coi như không sát mép cuối.
+pub fn build_audio_merge_args(
+    inputs: &[PathBuf],
+    trims: &[AudioTrim],
+    durations: &[f64],
+    output: &Path,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
+    for p in inputs {
+        args.push("-i".into());
+        args.push(p.to_string_lossy().into_owned());
+    }
+    let mut filter = String::new();
+    for (i, _) in inputs.iter().enumerate() {
+        let trim = trims.iter().find(|t| t.index == i);
+        let chain = trim_filter_chain(trim, durations.get(i).copied().unwrap_or(f64::INFINITY));
+        let chain = if chain.is_empty() { chain } else { format!(",{chain}") };
+        filter.push_str(&format!("[{i}:a]aresample=44100,aformat=channel_layouts=stereo{chain}[a{i}];"));
+    }
+    let map_label = if inputs.len() > 1 {
+        for i in 0..inputs.len() {
+            filter.push_str(&format!("[a{i}]"));
+        }
+        filter.push_str(&format!("concat=n={}:v=0:a=1[aout]", inputs.len()));
+        "[aout]"
+    } else {
+        filter.pop(); // bỏ dấu `;` cuối khi không có concat
+        "[a0]"
+    };
+    args.push("-filter_complex".into());
+    args.push(filter);
+    args.push("-map".into());
+    args.push(map_label.into());
+    args.push("-c:a".into());
+    args.push("aac".into());
+    args.push("-b:a".into());
+    args.push("192k".into());
+    args.push("-y".into());
+    args.push(output.to_string_lossy().into_owned());
+    args
+}
+
+/// B4: kiểm tra `audio_trim` do client gửi; trả về danh sách đã chuẩn hoá
+/// (start/end kẹp về trong file). `durations` = độ dài ffprobe từng file theo
+/// thứ tự upload. Lỗi là câu tiếng Việt rõ ràng để trả 400.
+pub fn validate_audio_trim(trims: &[AudioTrim], durations: &[f64]) -> Result<Vec<AudioTrim>, String> {
+    let n = durations.len();
+    let mut seen: Vec<usize> = Vec::new();
+    let mut out = Vec::with_capacity(trims.len());
+    for t in trims {
+        let ord = t.index + 1;
+        if t.index >= n {
+            return Err(format!(
+                "audio_trim: không có file audio thứ {ord} (job chỉ có {n} file)."
+            ));
+        }
+        if seen.contains(&t.index) {
+            return Err(format!("audio_trim: file audio thứ {ord} bị khai báo trim 2 lần."));
+        }
+        seen.push(t.index);
+        if !t.start.is_finite() || !t.end.is_finite() {
+            return Err(format!(
+                "audio_trim file thứ {ord}: start/end phải là số giây hợp lệ (đang start={}, end={}).",
+                t.start, t.end
+            ));
+        }
+        let dur = durations[t.index];
+        if t.start < -TRIM_TOLERANCE || t.end > dur + TRIM_TOLERANCE {
+            return Err(format!(
+                "audio_trim file thứ {ord}: khoảng [{:.2}s – {:.2}s] nằm ngoài file (file dài {:.2}s).",
+                t.start, t.end, dur
+            ));
+        }
+        let (s, e) = (t.start.max(0.0), t.end.min(dur));
+        if e <= s {
+            return Err(format!(
+                "audio_trim file thứ {ord}: start ({:.2}s) phải nhỏ hơn end ({:.2}s).",
+                t.start, t.end
+            ));
+        }
+        if e - s < TRIM_MIN_SEC {
+            return Err(format!(
+                "audio_trim file thứ {ord}: đoạn trim phải dài tối thiểu {TRIM_MIN_SEC:.0} giây (đang {:.2}s).",
+                e - s
+            ));
+        }
+        out.push(AudioTrim { index: t.index, start: s, end: e });
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// C2: trộn nhạc nền + ducking + loudnorm — hàm THUẦN dựng lệnh
+// ---------------------------------------------------------------------------
+//
+// Thứ tự chuỗi âm thanh của job (bước [0] đã có từ B4):
+//   [0]  ghép + trim (build_audio_merge_args)             → audio_merged.m4a
+//   [0b] TRỘN (build_audio_mix_args, MỘT lần cho cả job)  → audio_mix.wav
+//        radio volume → nhạc nền (lặp/cắt, fade 1s/2s, ducking) → amix
+//        → loudnorm (1 lượt, hoặc 2 lượt "chính xác": đo rồi áp dụng)
+//   [4]  pass cuối (build_final_args / build_mp3_args): fade-out cuối + encode.
+// Radio luôn là input 0; nhạc nền (nếu có) là input 1, lặp vô hạn bằng
+// `-stream_loop -1`; `amix=duration=first` + `-t` cắt nó đúng bằng radio.
+// Mọi nguồn (mono/stereo, sample rate bất kỳ) được đưa về stereo 44,1k ngay
+// đầu mỗi nhánh nên kết quả trộn luôn stereo.
+
+/// C2: fade-in nhạc nền đầu file (giây).
+pub const BGM_FADE_IN_SEC: f64 = 1.0;
+/// C2: fade-out nhạc nền tại cuối radio (giây).
+pub const BGM_FADE_OUT_SEC: f64 = 2.0;
+/// C2: true peak mục tiêu của loudnorm (dBTP) — cố định theo yêu cầu.
+pub const LOUDNORM_TP: f64 = -1.5;
+/// C2: khoảng động mục tiêu của loudnorm (LU) — cố định theo yêu cầu.
+pub const LOUDNORM_LRA: f64 = 11.0;
+/// Sample rate chuẩn của bản trộn (trùng bước ghép B4).
+const MIX_SAMPLE_RATE: u32 = 44100;
+
+/// C2: tham số ducking (`sidechaincompress`) đã kiểm tra khoảng. Threshold
+/// tính bằng dB (âm so với full scale), các giá trị khác theo đúng đơn vị
+/// của ffmpeg.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ducking {
+    /// Ngưỡng kích hoạt (dB): radio to hơn ngưỡng thì nhạc nền bị hạ.
+    pub threshold_db: f64,
+    /// Tỷ lệ nén; 1 = không đổi.
+    pub ratio: f64,
+    /// Thời gian áp nén (ms).
+    pub attack_ms: f64,
+    /// Thời gian hồi phục (ms).
+    pub release_ms: f64,
+}
+
+/// C2: kết quả đo của lượt 1 loudnorm (`print_format=json`) — đầu vào của lượt 2.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LoudnormMeasured {
+    pub input_i: f64,
+    pub input_tp: f64,
+    pub input_lra: f64,
+    pub input_thresh: f64,
+    pub target_offset: f64,
+}
+
+/// C2: loudnorm. `measured = Some` → lượt 2 của chế độ "chính xác" (tuyến
+/// tính khi ffmpeg chấp nhận); `None` → 1 lượt (động) hoặc lượt 1 đo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Loudnorm {
+    /// Độ ồn tích hợp mục tiêu (LUFS).
+    pub target_i: f64,
+    pub measured: Option<LoudnormMeasured>,
+}
+
+/// C2: đặc tả MỘT lượt trộn — hàm thuần chỉ nhận struct này, không làm IO.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AudioMixSpec {
+    /// Âm lượng radio, % (0–200; 100 = giữ nguyên). Áp TRƯỚC khi trộn để
+    /// ngưỡng ducking và loudnorm thấy đúng mức radio thực tế.
+    pub radio_volume_pct: f64,
+    /// `Some(% 0–100)` → có nhạc nền; `None` → không.
+    pub bgm_volume_pct: Option<f64>,
+    /// Chỉ có ý nghĩa khi có nhạc nền.
+    pub ducking: Option<Ducking>,
+    /// `None` → không chuẩn hoá.
+    pub loudnorm: Option<Loudnorm>,
+    /// Độ dài radio (giây) = độ dài bản trộn.
+    pub duration: f64,
+    /// C3 bản xem thử: chỉ trộn một cửa sổ của radio; `None` → cả bài.
+    pub window: Option<MixWindow>,
+}
+
+/// C3: cửa sổ trộn cho bản xem thử — chỉ trộn đoạn `[start, start+len)` của
+/// radio. Nhạc nền dời đến pha `bgm_offset` (giây) để đúng đoạn nhạc của bài.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MixWindow {
+    /// Điểm bắt đầu trên radio gốc (giây).
+    pub start: f64,
+    /// Độ dài đoạn trộn (giây).
+    pub len: f64,
+    /// Vị trí nhạc nền bắt đầu (giây); `None` → từ đầu bài nhạc.
+    pub bgm_offset: Option<f64>,
+}
+
+impl AudioMixSpec {
+    /// C2: bước trộn có việc phải làm không (có nhạc nền hoặc bật loudnorm).
+    pub fn needed(&self) -> bool {
+        self.bgm_volume_pct.is_some() || self.loudnorm.is_some()
+    }
+}
+
+/// dB → biên độ tuyến tính: `sidechaincompress` nhận threshold dạng tuyến
+/// tính, còn UI cho người dùng nhập dB.
+pub fn db_to_linear(db: f64) -> f64 {
+    10f64.powf(db / 20.0)
+}
+
+/// Chuỗi filter áp lên radio: resample + stereo + volume (100% → bỏ lọc).
+pub fn radio_filter_chain(volume_pct: f64) -> String {
+    let mut parts = vec![
+        format!("aresample={MIX_SAMPLE_RATE}"),
+        "aformat=channel_layouts=stereo".to_string(),
+    ];
+    if (volume_pct - 100.0).abs() > f64::EPSILON {
+        parts.push(format!("volume={:.4}", volume_pct / 100.0));
+    }
+    parts.join(",")
+}
+
+/// Nhánh nhạc nền (input 1): resample + stereo + volume + fade-in 1s +
+/// fade-out 2s tại cuối radio. Nhạc lặp vô hạn nên fade-out đặt theo thời
+/// điểm tuyệt đối trên dòng thời gian; amix/`-t` cắt phần còn lại.
+pub fn bgm_filter_chain(volume_pct: f64, duration: f64) -> String {
+    format!("[1:a]{}[bgm]", bgm_filters(volume_pct, duration, true))
+}
+
+/// Phần filter của nhánh nhạc nền (không có nhãn vào/ra). `fade_in = false`
+/// cho cửa sổ bắt đầu giữa bài (C3): bài đã vào rồi thì không fade-in lại;
+/// fade-out vẫn tính theo mốc tuyệt đối của bài (`duration` = phần bài còn
+/// lại kể từ đầu cửa sổ).
+pub fn bgm_filters(volume_pct: f64, duration: f64, fade_in: bool) -> String {
+    let d = duration.max(0.0);
+    let fin = if fade_in { BGM_FADE_IN_SEC.min(d) } else { 0.0 };
+    let fout = BGM_FADE_OUT_SEC.min(d);
+    let mut parts = vec![
+        format!("aresample={MIX_SAMPLE_RATE}"),
+        "aformat=channel_layouts=stereo".to_string(),
+        format!("volume={:.4}", volume_pct / 100.0),
+    ];
+    if fin > 0.0 {
+        parts.push(format!("afade=t=in:st=0:d={fin:.3}"));
+    }
+    if fout > 0.0 {
+        parts.push(format!("afade=t=out:st={:.3}:d={fout:.3}", (d - fout).max(0.0)));
+    }
+    parts.join(",")
+}
+
+/// Nhánh nhạc nền của cửa sổ trộn (C3): cắt từ `bgm_offset` của bài (input
+/// nhạc nền lặp vô hạn, đã có timestamp liên tục) rồi dời về 0 để khớp mốc
+/// radio — dùng `atrim` trong filter thay vì `-ss` trên input để không phụ
+/// thuộc cách `-stream_loop` tua lại giữa các vòng lặp.
+pub fn bgm_window_chain(volume_pct: f64, offset: f64, remaining: f64, fade_in: bool) -> String {
+    format!(
+        "[1:a]atrim=start={:.3},asetpts=PTS-STARTPTS,{}[bgm]",
+        offset.max(0.0),
+        bgm_filters(volume_pct, remaining, fade_in)
+    )
+}
+
+/// Filter ducking: nhạc nền là luồng chính, radio (đã có volume) là sidechain.
+pub fn ducking_filter(d: &Ducking) -> String {
+    format!(
+        "sidechaincompress=threshold={:.4}:ratio={:.3}:attack={:.1}:release={:.1}",
+        db_to_linear(d.threshold_db),
+        d.ratio,
+        d.attack_ms,
+        d.release_ms
+    )
+}
+
+/// Filter loudnorm. `print_json` → kèm `print_format=json` (lượt 1 đo).
+pub fn loudnorm_filter(l: &Loudnorm, print_json: bool) -> String {
+    let mut s = format!("loudnorm=I={:.1}:TP={LOUDNORM_TP:.1}:LRA={LOUDNORM_LRA:.1}", l.target_i);
+    if let Some(m) = l.measured {
+        s.push_str(&format!(
+            ":measured_I={:.2}:measured_TP={:.2}:measured_LRA={:.2}:measured_thresh={:.2}:offset={:.2}:linear=true",
+            m.input_i, m.input_tp, m.input_lra, m.input_thresh, m.target_offset
+        ));
+    }
+    if print_json {
+        s.push_str(":print_format=json");
+    }
+    s
+}
+
+/// `filter_complex` hoàn chỉnh của một lượt trộn. `measure = true` → lượt 1
+/// của chế độ chính xác (loudnorm kèm `print_format=json`, kết quả in ở
+/// stderr mức INFO — xem [`build_audio_mix_measure_args`]).
+pub fn audio_mix_filter_complex(spec: &AudioMixSpec, measure: bool) -> String {
+    let has_bgm = spec.bgm_volume_pct.is_some();
+    // Nhãn ra của phần trộn: có loudnorm thì vào [mix], không thì thẳng [aout].
+    let mix_out = if spec.loudnorm.is_some() { "mix" } else { "aout" };
+    let mut stages: Vec<String> = Vec::new();
+    if !has_bgm {
+        stages.push(format!("[0:a]{}[{mix_out}]", radio_filter_chain(spec.radio_volume_pct)));
+    } else {
+        stages.push(format!("[0:a]{}[radio]", radio_filter_chain(spec.radio_volume_pct)));
+        let vol = spec.bgm_volume_pct.unwrap_or_default();
+        let bgm = match spec.window {
+            // Cửa sổ giữa bài: fade-in chỉ khi cửa sổ bắt đầu từ đầu bài; fade-
+            // out đặt theo phần bài còn lại (có mặt khi cửa sổ chạm cuối bài).
+            Some(w) => bgm_window_chain(vol, w.bgm_offset.unwrap_or(0.0), spec.duration - w.start, w.start <= 0.0),
+            None => bgm_filter_chain(vol, spec.duration),
+        };
+        stages.push(bgm);
+        let mix_inputs = match spec.ducking {
+            // Chia radio thành 2 nhánh: 1 vào amix, 1 làm sidechain (cùng đã
+            // qua volume nên ngưỡng so với đúng mức radio nghe được).
+            Some(d) => {
+                stages.push("[radio]asplit=2[rmix][rkey]".to_string());
+                stages.push(format!("[bgm][rkey]{}[music]", ducking_filter(&d)));
+                "[rmix][music]"
+            }
+            None => "[radio][bgm]",
+        };
+        // normalize=0: cộng thẳng hai nguồn, không tự chia đôi âm lượng.
+        stages.push(format!("{mix_inputs}amix=inputs=2:duration=first:normalize=0[{mix_out}]"));
+    }
+    if let Some(l) = spec.loudnorm {
+        // loudnorm xuất 192 kHz → đưa về 44,1k ngay sau nó.
+        stages.push(format!(
+            "[mix]{},aresample={MIX_SAMPLE_RATE}[aout]",
+            loudnorm_filter(&l, measure)
+        ));
+    }
+    stages.join(";")
+}
+
+/// Phần đầu lệnh chung cho mọi lượt trộn: radio là input 0; nhạc nền (nếu có)
+/// là input 1 với `-stream_loop -1` (lặp vô hạn, mọi container đều hỗ trợ).
+fn audio_mix_input_args(radio: &Path, bgm: Option<&Path>, window: Option<MixWindow>) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+    // C3 cửa sổ: đọc đúng đoạn của radio (tua nhanh, không giải mã cả bài).
+    if let Some(w) = window {
+        args.push("-ss".into());
+        args.push(format!("{:.3}", w.start.max(0.0)));
+        args.push("-t".into());
+        args.push(format!("{:.3}", w.len.max(0.0)));
+    }
+    args.push("-i".into());
+    args.push(radio.to_string_lossy().into_owned());
+    if let Some(b) = bgm {
+        args.push("-stream_loop".into());
+        args.push("-1".into());
+        args.push("-i".into());
+        args.push(b.to_string_lossy().into_owned());
+    }
+    args
+}
+
+/// Độ dài bản trộn: độ dài cửa sổ khi có (C3), không thì cả bài radio.
+pub fn mix_duration(spec: &AudioMixSpec) -> f64 {
+    spec.window.map(|w| w.len).unwrap_or(spec.duration)
+}
+
+fn mix_tail(duration: f64) -> Vec<String> {
+    vec!["-map".into(), "[aout]".into(), "-t".into(), format!("{:.6}", duration.max(0.0))]
+}
+
+/// C2: args lượt trộn thật sự (lượt 2 nếu `measured = Some`, hoặc 1 lượt).
+/// Output WAV 16-bit stereo — file trung gian không thêm thế hệ nén nào; pass
+/// cuối đọc WAV này như audio radio duy nhất.
+pub fn build_audio_mix_args(
+    radio: &Path,
+    bgm: Option<&Path>,
+    output: &Path,
+    spec: &AudioMixSpec,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
+    args.extend(audio_mix_input_args(radio, bgm, spec.window));
+    args.push("-filter_complex".into());
+    args.push(audio_mix_filter_complex(spec, false));
+    args.extend(mix_tail(mix_duration(spec)));
+    for a in ["-c:a", "pcm_s16le", "-ac", "2", "-y"] {
+        args.push(a.into());
+    }
+    args.push(output.to_string_lossy().into_owned());
+    args
+}
+
+/// C2: args lượt 1 đo loudnorm (chế độ chính xác): cùng chuỗi filter như lượt
+/// áp dụng nhưng kết thúc bằng `loudnorm…:print_format=json` và không xuất
+/// file (`-f null -`). `-loglevel info` vì ffmpeg in JSON đo ở mức INFO.
+pub fn build_audio_mix_measure_args(radio: &Path, bgm: Option<&Path>, spec: &AudioMixSpec) -> Vec<String> {
+    // Lượt đo chưa có số đo: bỏ `measured` nếu spec đã mang (đúng bằng cấu tạo).
+    let spec = AudioMixSpec { loudnorm: spec.loudnorm.map(|l| Loudnorm { measured: None, ..l }), ..*spec };
+    let mut args: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "info".into()];
+    args.extend(audio_mix_input_args(radio, bgm, spec.window));
+    args.push("-filter_complex".into());
+    args.push(audio_mix_filter_complex(&spec, true));
+    args.extend(mix_tail(mix_duration(&spec)));
+    for a in ["-f", "null", "-"] {
+        args.push(a.into());
+    }
+    args
+}
+
+/// C2: đọc JSON loudnorm in trong stderr của lượt đo. Các giá trị trong JSON
+/// là chuỗi; `"-inf"`/`"inf"` (file im lặng hoàn toàn) hoặc thiếu field →
+/// `None` để caller rơi về chế độ 1 lượt thay vì chết job.
+pub fn parse_loudnorm_measure(stderr: &str) -> Option<LoudnormMeasured> {
+    // loudnorm in JSON ở một khối bắt đầu bằng dòng chỉ có "{" (sau dòng tag
+    // [Parsed_loudnorm_N]); tìm theo dòng để không khớp "{" lạ trong metadata.
+    let start = stderr.find("\n{").map(|i| i + 1).or_else(|| stderr.find('{'))?;
+    let mut depth = 0i32;
+    let mut in_str = false;
+    let mut esc = false;
+    let bytes = stderr.as_bytes();
+    let mut end = None;
+    for (i, &c) in bytes.iter().enumerate().skip(start) {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if c == b'\\' {
+                esc = true;
+            } else if c == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match c {
+            b'"' => in_str = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let json_text = &stderr[start..=end?];
+    let v: serde_json::Value = serde_json::from_str(json_text).ok()?;
+    let num = |k: &str| v.get(k)?.as_str()?.parse::<f64>().ok().filter(|x| x.is_finite());
+    Some(LoudnormMeasured {
+        input_i: num("input_i")?,
+        input_tp: num("input_tp")?,
+        input_lra: num("input_lra")?,
+        input_thresh: num("input_thresh")?,
+        target_offset: num("target_offset")?,
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Chạy ffmpeg + parse progress (giữ nguyên từ giai đoạn 1)
 // ---------------------------------------------------------------------------
 
@@ -876,6 +1672,24 @@ pub async fn run_ffmpeg(
     cancel: tokio_util::sync::CancellationToken,
     on_progress: impl Fn(f64) + Send + Sync + 'static,
 ) -> anyhow::Result<FfmpegOutcome> {
+    run_ffmpeg_inner(args, cancel, on_progress, false).await.map(|(o, _)| o)
+}
+
+/// C2: như [`run_ffmpeg`] nhưng trả lại TOÀN BỘ stderr (không chỉ 20 dòng
+/// cuối) — dùng cho lượt đo loudnorm, kết quả đo in ở stderr ở mức INFO.
+pub async fn run_ffmpeg_capture_stderr(
+    args: &[String],
+    cancel: tokio_util::sync::CancellationToken,
+) -> anyhow::Result<(FfmpegOutcome, String)> {
+    run_ffmpeg_inner(args, cancel, |_| {}, true).await
+}
+
+async fn run_ffmpeg_inner(
+    args: &[String],
+    cancel: tokio_util::sync::CancellationToken,
+    on_progress: impl Fn(f64) + Send + Sync + 'static,
+    keep_all_stderr: bool,
+) -> anyhow::Result<(FfmpegOutcome, String)> {
     let mut cmd = Command::new(ffmpeg_bin().clone());
     crate::fontconfig::apply_env_tokio(&mut cmd);
     cmd.arg("-progress")
@@ -910,20 +1724,24 @@ pub async fn run_ffmpeg(
         }
     });
 
-    // Task giữ tối đa 20 dòng stderr cuối (bỏ dòng rỗng).
+    // Task giữ tối đa 20 dòng stderr cuối (bỏ dòng rỗng); `keep_all_stderr`
+    // (C2: lượt đo loudnorm) giữ lại mọi dòng để đọc JSON đo.
     let stderr_task = tokio::spawn(async move {
         let mut lines: Vec<String> = Vec::new();
+        let mut all = String::new();
         let mut reader = BufReader::new(stderr).lines();
         while let Ok(Some(line)) = reader.next_line().await {
+            all.push_str(&line);
+            all.push('\n');
             if line.trim().is_empty() {
                 continue;
             }
-            if lines.len() >= 20 {
+            if !keep_all_stderr && lines.len() >= 20 {
                 lines.remove(0);
             }
             lines.push(line);
         }
-        lines
+        (lines, all)
     });
 
     // Chờ ffmpeg xong hoặc bị cancel.
@@ -936,7 +1754,7 @@ pub async fn run_ffmpeg(
     };
 
     let _ = progress_task.await;
-    let stderr_tail = stderr_task.await.unwrap_or_default();
+    let (stderr_tail, stderr_all) = stderr_task.await.unwrap_or_default();
 
     let (success, cancelled) = match wait {
         Some(Ok(status)) => (status.success(), cancel.is_cancelled()),
@@ -946,11 +1764,14 @@ pub async fn run_ffmpeg(
         None => (false, cancel.is_cancelled()),
     };
 
-    Ok(FfmpegOutcome {
-        success,
-        cancelled,
-        stderr_tail,
-    })
+    Ok((
+        FfmpegOutcome {
+            success,
+            cancelled,
+            stderr_tail,
+        },
+        stderr_all,
+    ))
 }
 
 /// Parse 1 dòng `-progress` thành giây.
@@ -988,6 +1809,93 @@ fn parse_timecode(s: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ----- C5: kiểm ffmpeg lúc khởi động + hướng dẫn theo hệ điều hành -----
+
+    #[test]
+    fn goi_y_cai_ffmpeg_theo_he_dieu_hanh() {
+        let win = ffmpeg_install_hint(HostOs::Windows);
+        assert!(win.contains("winget install"), "{win}");
+        assert!(win.contains("choco install ffmpeg"), "{win}");
+        assert!(win.contains("gyan.dev"), "{win}");
+        let mac = ffmpeg_install_hint(HostOs::Macos);
+        assert!(mac.contains("brew install ffmpeg"), "{mac}");
+        assert!(!mac.contains("apt"), "{mac}");
+        let linux = ffmpeg_install_hint(HostOs::Linux);
+        assert!(linux.contains("apt install ffmpeg"), "{linux}");
+        assert!(linux.contains("dnf install ffmpeg"), "{linux}");
+        assert!(linux.contains("pacman -S ffmpeg"), "{linux}");
+        // Không đụng nhau: mỗi hệ có gói riêng.
+        assert!(!win.contains("brew") && !linux.contains("winget"));
+    }
+
+    #[test]
+    fn host_os_hien_tai_khop_cfg() {
+        let os = HostOs::current();
+        if cfg!(windows) {
+            assert_eq!(os, HostOs::Windows);
+        } else if cfg!(target_os = "macos") {
+            assert_eq!(os, HostOs::Macos);
+        } else {
+            assert_eq!(os, HostOs::Linux);
+        }
+    }
+
+    #[test]
+    fn thong_bao_thieu_ffmpeg_co_duong_dan_huong_dan_va_goi_y() {
+        let msg = missing_ffmpeg_message(
+            "ffmpeg",
+            Path::new("/usr/local/bin/ffmpeg"),
+            HostOs::Linux,
+            Some("Tự tải ffmpeg thất bại: không có mạng"),
+        );
+        assert!(msg.contains("THIẾU CÔNG CỤ: ffmpeg"), "{msg}");
+        assert!(msg.contains("/usr/local/bin/ffmpeg"), "{msg}");
+        assert!(msg.contains("apt install ffmpeg"), "{msg}");
+        assert!(msg.contains("RVM_FFMPEG_PATH"), "{msg}");
+        assert!(msg.contains("--check"), "{msg}");
+        assert!(msg.contains("không có mạng"), "phải nêu lý do tự tải lỗi: {msg}");
+        // Không có lỗi tự tải → không in dòng "Đã thử tự tải".
+        let msg2 = missing_ffmpeg_message("ffprobe", Path::new("ffprobe"), HostOs::Windows, None);
+        assert!(msg2.contains("THIẾU CÔNG CỤ: ffprobe"), "{msg2}");
+        assert!(!msg2.contains("Đã thử tự tải"), "{msg2}");
+        assert!(msg2.contains("winget install"), "{msg2}");
+    }
+
+    #[test]
+    fn thu_muc_tim_bin_chay_truoc_roi_canh_exe_khong_trung() {
+        let cwd = Path::new("/home/u/app");
+        let exe = Path::new("/opt/rvm");
+        let dirs = bin_search_dirs(cwd, Some(exe));
+        assert_eq!(dirs, vec![PathBuf::from("/home/u/app/bin"), PathBuf::from("/opt/rvm/bin")]);
+        // Cùng thư mục → chỉ 1 lần.
+        assert_eq!(bin_search_dirs(cwd, Some(cwd)), vec![PathBuf::from("/home/u/app/bin")]);
+        // Không biết thư mục exe → vẫn có cwd/bin.
+        assert_eq!(bin_search_dirs(cwd, None), vec![PathBuf::from("/home/u/app/bin")]);
+    }
+
+    #[test]
+    fn which_in_path_tra_ten_tran_va_kiem_duong_dan_day_du() {
+        // Máy build/test phải có ffmpeg (CI cài sẵn); không có thì bỏ qua phần PATH.
+        // Máy build/test có ffmpeg trong PATH (CI cài sẵn); không có thì bỏ qua.
+        let bare = Path::new("ffmpeg");
+        if let Some(p) = which_in_path(bare) {
+            assert!(p.is_absolute() && p.is_file(), "{}", p.display());
+            assert_ne!(p, PathBuf::from("ffmpeg"), "phải là đường dẫn đầy đủ");
+            // Đường dẫn đầy đủ → trả nguyên; không tồn tại → None.
+            assert_eq!(which_in_path(&p), Some(p));
+        }
+        assert_eq!(which_in_path(Path::new("/khong-ton-tai/ffmpeg-xyz")), None);
+        assert_eq!(which_in_path(Path::new("khong-ton-tai-rvm-xyz")), None);
+    }
+
+    #[test]
+    fn tool_version_doc_dong_dau_cua_ffmpeg_that() {
+        let Some(ffmpeg) = which_in_path(Path::new("ffmpeg")) else { return };
+        let v = tool_version(&ffmpeg).expect("ffmpeg -version phải chạy được");
+        assert!(v.starts_with("ffmpeg version"), "{v}");
+        assert!(tool_version(Path::new("/khong-ton-tai/ffmpeg-xyz")).is_none());
+    }
 
     // Hồi quy: preset `max_duration_sec = 0` (fb_feed_4x5, threads_4x5 trong
     // presets_config.json = không giới hạn) từng bị render thành clip 0 giây.
@@ -1198,8 +2106,7 @@ mod tests {
     #[test]
     fn compose_with_pre_scale_only() {
         use crate::textover::{compose_filter_complex, OverlaySpec};
-        let mut spec = OverlaySpec::default();
-        spec.pre_scale = Some("crop=1080:1080".into());
+        let spec = OverlaySpec { pre_scale: Some("crop=1080:1080".into()), ..Default::default() };
         let s = compose_filter_complex(&spec);
         assert_eq!(s, "[0:v]crop=1080:1080[vout]");
     }
@@ -1207,8 +2114,7 @@ mod tests {
     #[test]
     fn final_args_reencodes_with_pre_scale_even_without_chain() {
         use crate::textover::OverlaySpec;
-        let mut overlay = OverlaySpec::default();
-        overlay.pre_scale = Some("crop=1080:1080".into());
+        let overlay = OverlaySpec { pre_scale: Some("crop=1080:1080".into()), ..Default::default() };
         let args = build_final_args(
             Path::new("/tmp/chain.mp4"),
             Path::new("/tmp/a.mp3"),
@@ -1395,6 +2301,141 @@ mod tests {
         // Overlay buộc re-encode kể cả fast_mode.
         assert!(s.contains("-c:v libx264"));
         assert!(!s.contains("-c:v copy"));
+    }
+
+    /// C3: PassTweaks mặc định → lệnh pass cuối của bản xuất không đổi, khối
+    /// encoder libx264 giữ đúng như trước C3.
+    #[test]
+    fn tweaks_mac_dinh_khong_doi_lenh_ban_xuat() {
+        let seg = Some(AudioSegment::new(10.0, 30.0, false, false));
+        let ov = overlay_chain_only();
+        let a = build_final_args_with_segment(
+            Path::new("/tmp/chain.mp4"),
+            Path::new("/tmp/a.mp3"),
+            Path::new("/tmp/out.mp4"),
+            120.0,
+            None,
+            &aopts(100.0, 0.0, false),
+            &ov,
+            None,
+            seg,
+        );
+        let b = build_final_args_tweaked(
+            Path::new("/tmp/chain.mp4"),
+            Path::new("/tmp/a.mp3"),
+            Path::new("/tmp/out.mp4"),
+            120.0,
+            None,
+            &aopts(100.0, 0.0, false),
+            &ov,
+            None,
+            seg,
+            PassTweaks::default(),
+        );
+        assert_eq!(a, b);
+        let s = a.join(" ");
+        assert!(s.contains("-c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p"), "{s}");
+    }
+
+    /// C3 bản xem thử: ultrafast + co khung hình SAU overlay (nhánh ra
+    /// `[vprev]`), copy bị tắt kể cả fast_mode + không có overlay.
+    #[test]
+    fn tweaks_ban_xem_thu_ultrafast_va_co_khung() {
+        let seg = Some(AudioSegment::new(10.0, 20.0, false, false));
+        let opts = AudioOptions { quality: "fast".into(), ..aopts(100.0, 0.0, true) };
+        let tweaks = PassTweaks { x264_preset: Some("ultrafast"), out_size: Some((540, 960)) };
+        let args = build_final_args_tweaked(
+            Path::new("/tmp/chain.mp4"),
+            Path::new("/tmp/a.mp3"),
+            Path::new("/tmp/out.mp4"),
+            120.0,
+            None,
+            &opts,
+            &overlay_chain_only(),
+            None,
+            seg,
+            tweaks,
+        );
+        let s = args.join(" ");
+        let fc = args.iter().position(|a| a == "-filter_complex").expect("thiếu filter_complex");
+        assert_eq!(
+            args[fc + 1],
+            "[0:v]drawtext=textfile='/job/t.txt':fontsize=28[vout];[vout]scale=540:960[vprev]"
+        );
+        assert!(args.windows(2).any(|w| w[0] == "-map" && w[1] == "[vprev]"));
+        assert!(!args.windows(2).any(|w| w[0] == "-map" && w[1] == "[vout]"));
+        assert!(s.contains("-c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p"), "{s}");
+        assert!(!s.contains("-c:v copy"), "{s}");
+        assert!(s.ends_with("-t 10.000000 -movflags +faststart -y /tmp/out.mp4"), "{s}");
+
+        // Không overlay + fast_mode: co khung hình vẫn buộc re-encode.
+        let args = build_final_args_tweaked(
+            Path::new("/tmp/chain.mp4"),
+            Path::new("/tmp/a.mp3"),
+            Path::new("/tmp/out.mp4"),
+            120.0,
+            None,
+            &opts,
+            &crate::textover::OverlaySpec::default(),
+            None,
+            seg,
+            tweaks,
+        );
+        let s = args.join(" ");
+        assert!(s.contains("-filter_complex [0:v:0]null[vout];[vout]scale=540:960[vprev] -map [vprev] -map 1:a:0"), "{s}");
+        assert!(!s.contains("-c:v copy"), "{s}");
+    }
+
+    /// C3: encoder GPU của job đi thẳng vào lệnh pass cuối với tham số riêng
+    /// (`-pix_fmt` theo encoder: qsv chỉ nhận nv12).
+    #[test]
+    fn final_args_dung_encoder_cua_job() {
+        let nv = AudioOptions { encoder: "h264_nvenc".into(), quality: "high".into(), ..Default::default() };
+        let s = final_args_for(&nv).join(" ");
+        assert!(s.contains("-c:v h264_nvenc -preset p7 -rc vbr -cq 18 -b:v 0 -pix_fmt yuv420p"), "{s}");
+        assert!(!s.contains("libx264") && !s.contains("-crf"), "{s}");
+        let qsv = AudioOptions { encoder: "h264_qsv".into(), quality: "fast".into(), ..Default::default() };
+        let s = final_args_for(&qsv).join(" ");
+        assert!(s.contains("-c:v h264_qsv -preset veryfast -global_quality 30 -pix_fmt nv12"), "{s}");
+        // fast_mode + không filter → vẫn copy, encoder không tác động.
+        assert!(final_args_for(&aopts(100.0, 0.0, true)).join(" ").contains("-c:v copy"));
+    }
+
+    #[test]
+    fn limit_va_preset_cho_ban_xem_thu() {
+        let a = limit_args_duration(vec!["-i".into(), "in.mp4".into(), "-y".into(), "out.mp4".into()], 11.0);
+        assert_eq!(a, vec!["-i", "in.mp4", "-y", "-t", "11.000", "out.mp4"]);
+        let norm = build_normalize_args(Path::new("/in.mp4"), Path::new("/out.mp4"), Some(540), Some(960), 30, FitMode::Cover, 0);
+        let limited = limit_args_duration(with_x264_preset(norm, "ultrafast"), 11.0);
+        let s = limited.join(" ");
+        assert!(s.contains("-c:v libx264 -preset ultrafast -crf 23"), "{s}");
+        assert!(s.ends_with("-t 11.000 /out.mp4"), "{s}");
+        // Không phải libx264 → giữ nguyên.
+        let nv = build_final_args_tweaked(
+            Path::new("/tmp/chain.mp4"),
+            Path::new("/tmp/a.mp3"),
+            Path::new("/tmp/out.mp4"),
+            120.0,
+            None,
+            &AudioOptions { encoder: "h264_nvenc".into(), ..Default::default() },
+            &crate::textover::OverlaySpec::default(),
+            None,
+            None,
+            PassTweaks::default(),
+        );
+        assert_eq!(with_x264_preset(nv.clone(), "ultrafast"), nv);
+    }
+
+    #[test]
+    fn with_final_scale_gan_sau_nhan_vout() {
+        // Nhãn [vout] phải còn nguyên để ffmpeg nối chuỗi cũ với bước scale.
+        assert_eq!(
+            with_final_scale("[0:v]drawbox=x=1:y=1:w=10:h=10[vout]", 540, 960),
+            "[0:v]drawbox=x=1:y=1:w=10:h=10[vout];[vout]scale=540:960[vprev]"
+        );
+        assert_eq!(with_final_scale("[0:v]null[vout]  ", 432, 540), "[0:v]null[vout];[vout]scale=432:540[vprev]");
+        // Chuỗi chưa có nhãn kết thúc → gắn nhãn vào filter cuối rồi mới scale.
+        assert_eq!(with_final_scale("[0:v]null", 304, 540), "[0:v]null[vout];[vout]scale=304:540[vprev]");
     }
 
     #[test]
@@ -1832,5 +2873,556 @@ mod rotation_tests {
         // Object chứa chuỗi thoát \" — vẫn khớp đúng.
         let s3 = r#"x {"a": "quote\" inside", "b": [1,2]}"#;
         assert_eq!(extract_json_object_for_test(s3), Some(r#"{"a": "quote\" inside", "b": [1,2]}"#));
+    }
+
+    // ==== B4: loop mượt — đơn vị lặp có crossfade ==========================
+
+    #[test]
+    fn loop_crossfade_applies_when_chain_long_enough() {
+        assert_eq!(loop_crossfade_sec(4.0, 0.5), Some(0.5));
+        assert_eq!(loop_crossfade_sec(12.0, 2.0), Some(2.0), "D >= 2f + 0.5 → giữ f");
+        assert_eq!(loop_crossfade_sec(4.5, 2.0), Some(2.0), "đúng biên 2f + 0.5");
+    }
+
+    #[test]
+    fn loop_crossfade_off_when_requested_zero_or_chain_too_short() {
+        assert_eq!(loop_crossfade_sec(4.0, 0.0), None, "0 = tắt");
+        assert_eq!(loop_crossfade_sec(4.0, -1.0), None);
+        assert_eq!(loop_crossfade_sec(0.8, 0.5), None, "D < 1s → tắt");
+        assert_eq!(loop_crossfade_sec(1.0, 0.0), None);
+        assert_eq!(loop_crossfade_sec(f64::NAN, 0.5), None);
+        assert_eq!(loop_crossfade_sec(4.0, f64::INFINITY), None, "giá trị vô hạn → tắt, không panic");
+    }
+
+    #[test]
+    fn loop_crossfade_auto_reduces_for_short_chain() {
+        // D = 1.0 → f tối đa = (1.0 - 0.5) / 2 = 0.25
+        assert_eq!(loop_crossfade_sec(1.0, 0.5), Some(0.25));
+        // D = 2.0 → f tối đa = 0.75 (< 2.0 yêu cầu)
+        assert!((loop_crossfade_sec(2.0, 2.0).unwrap() - 0.75).abs() < 1e-9);
+        // D = 1.1 → f = 0.3
+        assert!((loop_crossfade_sec(1.1, 1.0).unwrap() - 0.3).abs() < 1e-9);
+        // Giảm còn dưới 0.1s → coi như tắt (D vừa đủ 1s nhưng f yêu cầu 0.05)
+        assert_eq!(loop_crossfade_sec(1.0, 0.05), None);
+    }
+
+    #[test]
+    fn needs_loop_only_when_output_longer_than_chain() {
+        assert!(needs_loop(4.0, 15.0));
+        assert!(!needs_loop(10.0, 5.0), "chuỗi dài hơn audio: không lặp");
+        assert!(!needs_loop(5.0, 5.0));
+        assert!(needs_loop(5.0, 5.01));
+    }
+
+    #[test]
+    fn loop_unit_filter_trim_and_offset() {
+        let f = loop_unit_filter(4.0, 0.5, 30);
+        assert!(f.starts_with("[0:v]split=2[la][lb];"), "{f}");
+        // f = 0.5s @30fps = 15 khung → cắt giữa khung 14 và 15 (0.483333); fade lùi 1 khung.
+        assert!(f.contains("[la]trim=start=0.483333:end=4.000,setpts=PTS-STARTPTS,fps=30[la2];"), "{f}");
+        assert!(f.contains("[lb]trim=start=0:end=0.483333,setpts=PTS-STARTPTS,fps=30[lb2];"), "{f}");
+        // offset = D - 2f = 4 - 1 = 3.0; duration = f - 1/fps = 0.5 - 0.033333
+        assert!(f.contains("[la2][lb2]xfade=transition=fade:duration=0.466667:offset=3.000[vout]"), "{f}");
+        assert_eq!(f.matches("[vout]").count(), 1);
+    }
+
+    #[test]
+    fn loop_unit_filter_offset_varies_with_d_and_f() {
+        assert!(loop_unit_filter(10.0, 1.0, 25).contains("offset=8.000"), "10 - 2*1");
+        // 0.5s @25fps = 12.5 khung → làm tròn xuống 12 khung = 0.48s → offset = 10 - 0.96
+        assert!(loop_unit_filter(10.0, 0.5, 25).contains("offset=9.040"), "f làm tròn xuống 12/25 s");
+        assert!(loop_unit_filter(1.0, 0.25, 30).contains("offset=0.533"), "1 - 2*(7/30)");
+        assert!(loop_unit_filter(2.0, 0.75, 30).contains("offset=0.533"), "2 - 2*(22/30)");
+        assert!(loop_unit_filter(0.0, 0.0, 30).contains("offset=0.000"), "không âm");
+    }
+
+    #[test]
+    fn loop_unit_filter_snaps_f_to_whole_frames() {
+        // f = 0.35s (tự giảm cho chuỗi 1.2s) @30fps = 10.5 khung → 10 khung: U dài đúng 1.2 - 10/30
+        // = 26 khung nguyên → stream_loop không nhân/bỏ khung ở mỗi vòng.
+        let f = loop_unit_filter(1.2, 0.35, 30);
+        assert!(f.contains("trim=start=0.316667:end=1.200"), "{f}");
+        assert!(f.contains("trim=start=0:end=0.316667"), "{f}");
+        assert!(f.contains("duration=0.300000:offset=0.533"), "{f}");
+        // f quá nhỏ → tối thiểu 2 khung (fade 1 khung) để xfade vẫn chạy.
+        let tiny = loop_unit_filter(1.2, 0.05, 30);
+        assert!(tiny.contains("trim=start=0.050000:end=1.200"), "{tiny}");
+        assert!(tiny.contains("duration=0.033333:offset=1.067"), "{tiny}");
+        // fps = 0 (probe lỗi) → coi như 1 fps, không chia cho 0.
+        assert!(loop_unit_filter(4.0, 0.5, 0).contains("fps=0"), "fps giữ nguyên trong lệnh");
+    }
+
+    #[test]
+    fn loop_unit_args_single_input_and_maps_vout() {
+        let args = build_loop_unit_args(Path::new("/w/chain.mp4"), Path::new("/w/loop.mp4"), 4.0, 0.5, 30);
+        assert_eq!(args.iter().filter(|a| *a == "-i").count(), 1, "đúng 1 input là chuỗi");
+        let i = args.iter().position(|a| a == "-i").unwrap();
+        assert_eq!(args[i + 1], "/w/chain.mp4");
+        let fc = args.iter().position(|a| a == "-filter_complex").unwrap();
+        assert_eq!(args[fc + 1], loop_unit_filter(4.0, 0.5, 30));
+        assert!(args.contains(&"-map".to_string()) && args.contains(&"[vout]".to_string()));
+        assert!(args.contains(&"-an".to_string()), "đơn vị lặp không có audio");
+        assert_eq!(args.last().unwrap(), "/w/loop.mp4");
+        assert!(!args.iter().any(|a| a == "-stream_loop"), "lặp nằm ở pass cuối");
+    }
+
+    // ==== B4: trim audio =====================================================
+
+    fn trim(index: usize, start: f64, end: f64) -> AudioTrim {
+        AudioTrim { index, start, end }
+    }
+
+    #[test]
+    fn trim_filter_chain_without_trim_is_empty() {
+        assert_eq!(trim_filter_chain(None, 25.0), "");
+    }
+
+    #[test]
+    fn trim_filter_chain_full_range_has_no_fade() {
+        // Trim đúng toàn file (0 → duration): không fade vì sát cả hai mép.
+        assert_eq!(trim_filter_chain(Some(&trim(0, 0.0, 25.0)), 25.0), "atrim=start=0.000:end=25.000,asetpts=PTS-STARTPTS");
+        // Sát mép trong 0.1s cũng coi là ở mép.
+        assert_eq!(
+            trim_filter_chain(Some(&trim(0, 0.05, 24.95)), 25.0),
+            "atrim=start=0.050:end=24.950,asetpts=PTS-STARTPTS"
+        );
+    }
+
+    #[test]
+    fn trim_filter_chain_inner_trim_fades_both_ends() {
+        assert_eq!(
+            trim_filter_chain(Some(&trim(0, 5.0, 17.0)), 25.0),
+            "atrim=start=5.000:end=17.000,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.150,afade=t=out:st=11.700:d=0.300"
+        );
+    }
+
+    #[test]
+    fn trim_filter_chain_skips_fade_at_file_edges() {
+        // Cắt ở đầu file (start = 0) → không fade-in, nhưng có fade-out.
+        assert_eq!(
+            trim_filter_chain(Some(&trim(0, 0.0, 12.0)), 25.0),
+            "atrim=start=0.000:end=12.000,asetpts=PTS-STARTPTS,afade=t=out:st=11.700:d=0.300"
+        );
+        // Cắt ở cuối file (end = duration) → có fade-in, không fade-out.
+        assert_eq!(
+            trim_filter_chain(Some(&trim(0, 13.0, 25.0)), 25.0),
+            "atrim=start=13.000:end=25.000,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.150"
+        );
+    }
+
+    #[test]
+    fn trimmed_len_uses_trim_only_for_matching_index() {
+        let trims = vec![trim(1, 5.0, 17.0), trim(0, 2.0, 3.0)];
+        assert_eq!(trimmed_len(&trims, 0, 25.0), 1.0);
+        assert_eq!(trimmed_len(&trims, 1, 25.0), 12.0);
+        assert_eq!(trimmed_len(&trims, 2, 30.0), 30.0, "không trim → trọn file");
+        assert_eq!(trimmed_len(&[], 0, 25.0), 25.0);
+    }
+
+    #[test]
+    fn audio_merge_single_file_with_trim_maps_a0_without_concat() {
+        let args = build_audio_merge_args(
+            &[PathBuf::from("/w/a.wav")],
+            &[trim(0, 5.0, 17.0)],
+            &[25.0],
+            Path::new("/w/audio_merged.m4a"),
+        );
+        assert_eq!(args.iter().filter(|a| *a == "-i").count(), 1);
+        let fc = args.iter().position(|a| a == "-filter_complex").unwrap();
+        assert_eq!(
+            args[fc + 1],
+            "[0:a]aresample=44100,aformat=channel_layouts=stereo,atrim=start=5.000:end=17.000,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.150,afade=t=out:st=11.700:d=0.300[a0]"
+        );
+        let m = args.iter().position(|a| a == "-map").unwrap();
+        assert_eq!(args[m + 1], "[a0]");
+        assert!(args.join(" ").contains("-c:a aac -b:a 192k"));
+        assert_eq!(args.last().unwrap(), "/w/audio_merged.m4a");
+    }
+
+    #[test]
+    fn audio_merge_two_files_different_trims_each_in_own_chain() {
+        let args = build_audio_merge_args(
+            &[PathBuf::from("/w/a.wav"), PathBuf::from("/w/b.mp3")],
+            &[trim(1, 2.0, 10.0), trim(0, 0.8, 15.0)],
+            &[24.8, 40.0],
+            Path::new("/w/audio_merged.m4a"),
+        );
+        assert_eq!(args.iter().filter(|a| *a == "-i").count(), 2);
+        let fc = args.iter().position(|a| a == "-filter_complex").unwrap();
+        let f = &args[fc + 1];
+        // File 0: trim 0.8–15 của file dài 24.8 → fade cả hai đầu (fade-out từ 14.2 - 0.3 = 13.9).
+        assert!(f.contains("[0:a]aresample=44100,aformat=channel_layouts=stereo,atrim=start=0.800:end=15.000,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.150,afade=t=out:st=13.900:d=0.300[a0];"), "{f}");
+        // File 1: trim 2–10 của file dài 40 → fade cả hai đầu.
+        assert!(f.contains("[1:a]aresample=44100,aformat=channel_layouts=stereo,atrim=start=2.000:end=10.000,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.150,afade=t=out:st=7.700:d=0.300[a1];"), "{f}");
+        assert!(f.ends_with("[a0][a1]concat=n=2:v=0:a=1[aout]"), "{f}");
+        let m = args.iter().position(|a| a == "-map").unwrap();
+        assert_eq!(args[m + 1], "[aout]");
+        // Độ dài sau trim của từng file.
+        assert!((trimmed_len(&[trim(1, 2.0, 10.0), trim(0, 0.8, 15.0)], 0, 24.8) - 14.2).abs() < 1e-9);
+        assert!((trimmed_len(&[trim(1, 2.0, 10.0), trim(0, 0.8, 15.0)], 1, 40.0) - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn audio_merge_two_files_without_trim_keeps_legacy_concat() {
+        let args = build_audio_merge_args(
+            &[PathBuf::from("/w/a.wav"), PathBuf::from("/w/b.mp3")],
+            &[],
+            &[10.0, 20.0],
+            Path::new("/w/out.m4a"),
+        );
+        let fc = args.iter().position(|a| a == "-filter_complex").unwrap();
+        assert_eq!(
+            args[fc + 1],
+            "[0:a]aresample=44100,aformat=channel_layouts=stereo[a0];[1:a]aresample=44100,aformat=channel_layouts=stereo[a1];[a0][a1]concat=n=2:v=0:a=1[aout]"
+        );
+    }
+
+    #[test]
+    fn validate_audio_trim_accepts_and_clamps_to_file() {
+        let ok = validate_audio_trim(&[trim(0, 5.0, 17.0), trim(1, 0.0, 3.5)], &[25.0, 40.0]).unwrap();
+        assert_eq!(ok, vec![trim(0, 5.0, 17.0), trim(1, 0.0, 3.5)]);
+        // end vượt quá file 0.03s (dung sai) → kẹp về đúng duration.
+        let clamped = validate_audio_trim(&[trim(0, 5.0, 25.03)], &[25.0]).unwrap();
+        assert_eq!(clamped, vec![trim(0, 5.0, 25.0)]);
+        // Đoạn đúng 1 giây là hợp lệ.
+        assert!(validate_audio_trim(&[trim(0, 0.0, 1.0)], &[25.0]).is_ok());
+    }
+
+    #[test]
+    fn validate_audio_trim_rejects_clear_errors() {
+        assert!(validate_audio_trim(&[trim(2, 0.0, 5.0)], &[25.0, 30.0])
+            .unwrap_err()
+            .contains("không có file audio thứ 3"));
+        assert!(validate_audio_trim(&[trim(0, 0.0, 5.0), trim(0, 6.0, 9.0)], &[25.0])
+            .unwrap_err()
+            .contains("trim 2 lần"));
+        assert!(validate_audio_trim(&[trim(0, 12.0, 12.0)], &[25.0]).unwrap_err().contains("phải nhỏ hơn end"));
+        assert!(validate_audio_trim(&[trim(0, 12.0, 11.0)], &[25.0]).unwrap_err().contains("phải nhỏ hơn end"));
+        assert!(validate_audio_trim(&[trim(0, 5.0, 5.5)], &[25.0]).unwrap_err().contains("tối thiểu 1 giây"));
+        assert!(validate_audio_trim(&[trim(0, -1.0, 5.0)], &[25.0]).unwrap_err().contains("nằm ngoài file"));
+        assert!(validate_audio_trim(&[trim(0, 5.0, 30.0)], &[25.0]).unwrap_err().contains("nằm ngoài file"));
+        assert!(validate_audio_trim(&[trim(0, f64::NAN, 5.0)], &[25.0]).unwrap_err().contains("số giây hợp lệ"));
+    }
+}
+
+#[cfg(test)]
+mod mix_tests {
+    use super::*;
+
+    fn duck() -> Ducking {
+        Ducking { threshold_db: -26.0, ratio: 6.0, attack_ms: 20.0, release_ms: 400.0 }
+    }
+
+    fn measured() -> LoudnormMeasured {
+        LoudnormMeasured { input_i: -20.1, input_tp: -2.3, input_lra: 7.0, input_thresh: -30.2, target_offset: 0.3 }
+    }
+
+    #[test]
+    fn mix_needed_only_with_bgm_or_loudnorm() {
+        let base = AudioMixSpec { radio_volume_pct: 100.0, bgm_volume_pct: None, ducking: None, loudnorm: None, duration: 20.0, window: None };
+        assert!(!base.needed(), "không bgm, không loudnorm → không cần bước trộn");
+        assert!(AudioMixSpec { bgm_volume_pct: Some(15.0), ..base }.needed());
+        assert!(AudioMixSpec { loudnorm: Some(Loudnorm { target_i: -14.0, measured: None }), ..base }.needed());
+        // Ducking mà không có nhạc nền → không tạo bước trộn (không có gì để hạ).
+        assert!(!AudioMixSpec { ducking: Some(duck()), ..base }.needed());
+    }
+
+    #[test]
+    fn radio_chain_resamples_to_stereo_and_applies_volume() {
+        assert_eq!(radio_filter_chain(100.0), "aresample=44100,aformat=channel_layouts=stereo");
+        assert_eq!(radio_filter_chain(50.0), "aresample=44100,aformat=channel_layouts=stereo,volume=0.5000");
+        assert_eq!(radio_filter_chain(0.0), "aresample=44100,aformat=channel_layouts=stereo,volume=0.0000");
+        assert_eq!(radio_filter_chain(175.0), "aresample=44100,aformat=channel_layouts=stereo,volume=1.7500");
+    }
+
+    #[test]
+    fn bgm_chain_fades_at_absolute_times_and_clamps_to_short_radio() {
+        assert_eq!(
+            bgm_filter_chain(15.0, 20.0),
+            "[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.1500,afade=t=in:st=0:d=1.000,afade=t=out:st=18.000:d=2.000[bgm]"
+        );
+        // Radio 1.5s: fade-in 1s, fade-out 1.5s (không quá file) từ 0s.
+        assert_eq!(
+            bgm_filter_chain(15.0, 1.5),
+            "[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.1500,afade=t=in:st=0:d=1.000,afade=t=out:st=0.000:d=1.500[bgm]"
+        );
+        // Radio 0.5s: cả hai fade co bằng 0.5s.
+        assert!(bgm_filter_chain(15.0, 0.5).contains("afade=t=in:st=0:d=0.500,afade=t=out:st=0.000:d=0.500[bgm]"));
+        // 0% → volume=0 (im lặng hoàn toàn, vẫn giữ nhánh để graph ổn định).
+        assert!(bgm_filter_chain(0.0, 20.0).contains("volume=0.0000,"));
+    }
+
+    #[test]
+    fn ducking_filter_uses_linear_threshold_and_units() {
+        // -26 dB → 10^(-26/20) = 0.05012 → "0.0501".
+        assert!((db_to_linear(-26.0) - 0.050119).abs() < 1e-5);
+        assert_eq!(db_to_linear(0.0), 1.0);
+        assert_eq!(
+            ducking_filter(&duck()),
+            "sidechaincompress=threshold=0.0501:ratio=6.000:attack=20.0:release=400.0"
+        );
+        assert_eq!(
+            ducking_filter(&Ducking { threshold_db: -18.0, ratio: 4.0, attack_ms: 5.0, release_ms: 250.0 }),
+            "sidechaincompress=threshold=0.1259:ratio=4.000:attack=5.0:release=250.0"
+        );
+    }
+
+    #[test]
+    fn loudnorm_filter_single_two_pass_and_measure_variants() {
+        let single = Loudnorm { target_i: -14.0, measured: None };
+        assert_eq!(loudnorm_filter(&single, false), "loudnorm=I=-14.0:TP=-1.5:LRA=11.0");
+        // I chỉnh được (vd. -16 cho podcast), TP/LRA cố định.
+        assert_eq!(loudnorm_filter(&Loudnorm { target_i: -16.0, measured: None }, false), "loudnorm=I=-16.0:TP=-1.5:LRA=11.0");
+        // Lượt đo: kèm print_format=json, KHÔNG có measured/linear.
+        assert_eq!(loudnorm_filter(&single, true), "loudnorm=I=-14.0:TP=-1.5:LRA=11.0:print_format=json");
+        // Lượt 2: đủ 5 giá trị đo + offset + linear=true.
+        let two = loudnorm_filter(&Loudnorm { target_i: -14.0, measured: Some(measured()) }, false);
+        assert_eq!(
+            two,
+            "loudnorm=I=-14.0:TP=-1.5:LRA=11.0:measured_I=-20.10:measured_TP=-2.30:measured_LRA=7.00:measured_thresh=-30.20:offset=0.30:linear=true"
+        );
+    }
+
+    /// Vị trí của một chuỗi con trong filter graph (để kiểm thứ tự các bước).
+    fn pos(hay: &str, needle: &str) -> usize {
+        hay.find(needle).unwrap_or_else(|| panic!("thiếu \"{needle}\" trong:\n{hay}"))
+    }
+
+    /// Test tổ hợp: có/không bgm × ducking × loudnorm (không/1 lượt/2 lượt) ×
+    /// trim × mono/stereo. Mỗi tổ hợp dựng ĐỦ chuỗi lệnh của pipeline
+    /// (ghép+trim → đo → trộn → pass cuối video + MP3) rồi kiểm thứ tự và
+    /// tính chất bắt buộc. Mono/stereo không đổi lệnh (aformat chuẩn hoá ở
+    /// đầu mỗi nhánh) — test xác nhận điều đó tường minh.
+    #[test]
+    fn mix_combinations_build_consistent_pipeline() {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Ln {
+            None,
+            Single,
+            TwoPass,
+        }
+        let mut combos = 0usize;
+        // Duyệt đầy đủ 2×2×3×2×2 = 48 tổ hợp.
+        for has_bgm in [false, true] {
+            for has_duck in [false, true] {
+                for ln in [Ln::None, Ln::Single, Ln::TwoPass] {
+                    for has_trim in [false, true] {
+                        for mono in [false, true] {
+                            combos += 1;
+                            let src = Path::new(if mono { "/in/mono.wav" } else { "/in/stereo.m4a" });
+                            let bgm = Path::new("/in/bgm.mp3");
+                            let merged = Path::new("/job/audio_merged.m4a");
+                            let radio: &Path = if has_trim {
+                                // Bước [0]: 1 file có trim → vẫn qua merge (atrim).
+                                let m = build_audio_merge_args(&[src.to_path_buf()], &[AudioTrim { index: 0, start: 2.0, end: 18.0 }], &[20.0], merged);
+                                let ms = m.join(" ");
+                                let f = pos(&ms, "-filter_complex");
+                                assert!(ms[f..].contains("atrim=start=2.000:end=18.000"), "{ms}");
+                                merged
+                            } else {
+                                src
+                            };
+                            let mix = Path::new("/job/audio_mix.wav");
+                            let ducking = (has_bgm && has_duck).then(duck);
+                            let loud = match ln {
+                                Ln::None => None,
+                                Ln::Single => Some(Loudnorm { target_i: -14.0, measured: None }),
+                                Ln::TwoPass => Some(Loudnorm { target_i: -14.0, measured: Some(measured()) }),
+                            };
+                            let spec = AudioMixSpec {
+                                radio_volume_pct: 80.0,
+                                bgm_volume_pct: has_bgm.then_some(15.0),
+                                ducking,
+                                loudnorm: loud,
+                                duration: 16.0,
+                                window: None,
+                            };
+                            if !spec.needed() {
+                                // Không nhạc nền, không loudnorm → pipeline GIỮ đường cũ:
+                                // pass cuối đọc thẳng radio (đã ghép/trim) và áp volume ở đó.
+                                assert!(!has_bgm && ln == Ln::None);
+                                let audio_opts = AudioOptions { volume: 80.0, fade_out: 0.0, fast_mode: false, quality: "fast".into(), encoder: Default::default() };
+                                let overlay = crate::textover::OverlaySpec::default();
+                                let fin = build_final_args(Path::new("/job/chain.mp4"), radio, Path::new("/job/out.mp4"), 16.0, None, &audio_opts, &overlay, None);
+                                assert!(fin.join(" ").contains("-af volume=0.8000"), "{fin:?}");
+                                continue;
+                            }
+
+                            // --- lượt đo (chỉ chế độ chính xác) ---
+                            if ln == Ln::TwoPass {
+                                let meas = build_audio_mix_measure_args(radio, has_bgm.then_some(bgm), &spec);
+                                let j = meas.join(" ");
+                                assert!(j.starts_with("-hide_banner -loglevel info "), "đo phải dùng loglevel info để in JSON: {j}");
+                                assert!(j.contains("print_format=json"), "{j}");
+                                assert!(!j.contains("linear=true"), "lượt đo chưa có số đo: {j}");
+                                assert!(j.ends_with("-map [aout] -t 16.000000 -f null -"), "{j}");
+                                assert_eq!(meas.iter().filter(|a| *a == "-i").count(), if has_bgm { 2 } else { 1 }, "{j}");
+                            }
+
+                            // --- lượt áp dụng ---
+                            let args = build_audio_mix_args(radio, has_bgm.then_some(bgm), mix, &spec);
+                            let j = args.join(" ");
+                            let f = args.iter().position(|a| a == "-filter_complex").expect("có -filter_complex");
+                            let graph = args[f + 1].clone();
+                            // Đầu vào: radio là input 0; bgm là input 1 với -stream_loop -1 TRƯỚC -i.
+                            assert!(j.starts_with(&format!("-hide_banner -loglevel error -i {} ", radio.display())), "{j}");
+                            assert_eq!(j.contains(&format!("-stream_loop -1 -i {} ", bgm.display())), has_bgm, "{j}");
+                            assert_eq!(args.iter().filter(|a| *a == "-i").count(), if has_bgm { 2 } else { 1 }, "{j}");
+                            // Nhánh radio: luôn stereo 44,1k + volume 80% (đứng TRƯỚC asplit/amix).
+                            let radio_prefix = "[0:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.8000[";
+                            assert!(graph.starts_with(radio_prefix), "{graph}");
+                            // Nhánh nhạc nền chỉ khi có bgm; fade theo thời điểm tuyệt đối.
+                            let bgm_branch = "[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=0.1500,afade=t=in:st=0:d=1.000,afade=t=out:st=14.000:d=2.000[bgm]";
+                            assert_eq!(graph.contains(bgm_branch), has_bgm, "{graph}");
+                            assert_eq!(graph.contains("asplit=2[rmix][rkey]"), has_bgm && has_duck, "{graph}");
+                            assert_eq!(graph.contains("sidechaincompress=threshold=0.0501:ratio=6.000:attack=20.0:release=400.0"), has_bgm && has_duck, "{graph}");
+                            assert_eq!(graph.contains("amix=inputs=2:duration=first:normalize=0"), has_bgm, "{graph}");
+                            assert_eq!(graph.contains("loudnorm=I=-14.0:TP=-1.5:LRA=11.0"), ln != Ln::None, "{graph}");
+                            assert_eq!(graph.contains("linear=true"), ln == Ln::TwoPass, "{graph}");
+                            assert!(!graph.contains("print_format"), "lượt áp dụng không in JSON: {graph}");
+                            // Thứ tự các bước: radio → (nhạc nền → ducking → amix) → loudnorm → aresample.
+                            let p_radio = pos(&graph, "[0:a]");
+                            if has_bgm {
+                                let p_bgm = pos(&graph, "[1:a]");
+                                assert!(p_radio < p_bgm, "{graph}");
+                                if has_duck {
+                                    let p_sc = pos(&graph, "sidechaincompress");
+                                    assert!(p_bgm < p_sc, "{graph}");
+                                    assert!(graph.contains("[bgm][rkey]sidechaincompress"), "sidechain = radio: {graph}");
+                                    assert!(graph.contains("[rmix][music]amix"), "{graph}");
+                                } else {
+                                    assert!(graph.contains("[radio][bgm]amix"), "{graph}");
+                                }
+                                let p_amix = pos(&graph, "amix=");
+                                assert!(p_bgm < p_amix, "{graph}");
+                                if ln != Ln::None {
+                                    assert!(p_amix < pos(&graph, "loudnorm"), "{graph}");
+                                }
+                            } else {
+                                assert!(!graph.contains("[1:a]") && !graph.contains("amix"), "{graph}");
+                                // Không bgm: loudnorm (nếu có) đọc thẳng radio.
+                                if ln != Ln::None {
+                                    assert!(graph.contains("volume=0.8000[mix];[mix]loudnorm"), "{graph}");
+                                }
+                            }
+                            // Kết thúc graph luôn [aout], stereo: loudnorm đi kèm aresample 44,1k.
+                            assert!(graph.ends_with("[aout]"), "{graph}");
+                            assert_eq!(graph.contains(",aresample=44100[aout]"), ln != Ln::None, "{graph}");
+                            // Output: map [aout], WAV 16-bit, stereo, cắt đúng độ dài radio, ghi ra mix.
+                            assert!(j.ends_with(&format!("-map [aout] -t 16.000000 -c:a pcm_s16le -ac 2 -y {}", mix.display())), "{j}");
+
+                            // --- pass cuối đọc bản trộn với volume 100 (đã áp ở bước trộn) ---
+                            let audio_opts = AudioOptions { volume: 100.0, fade_out: 0.0, fast_mode: false, quality: "fast".into(), encoder: Default::default() };
+                            let overlay = crate::textover::OverlaySpec::default();
+                            let fin = build_final_args(Path::new("/job/chain.mp4"), mix, Path::new("/job/out.mp4"), 16.0, None, &audio_opts, &overlay, None);
+                            let fj = fin.join(" ");
+                            assert!(fj.contains(&format!("-i {} -map 0:v:0 -map 1:a:0", mix.display())), "{fj}");
+                            assert!(fj.contains("-map 1:a:0") && fj.contains("-c:a aac"), "{fj}");
+                            assert!(!fj.contains("volume="), "volume radio chỉ áp MỘT lần (ở bước trộn): {fj}");
+                            assert!(fj.contains("-ac 2 -t 16.000000"), "{fj}");
+                            let mp3 = build_mp3_args(mix, Path::new("/job/out.mp3"), 16.0, None, &audio_opts);
+                            let mj = mp3.join(" ");
+                            assert!(mj.contains("-map 0:a:0 -c:a libmp3lame -b:a 320k -ar 44100 -ac 2 -t 16.000000"), "{mj}");
+                            assert!(!mj.contains("volume="), "{mj}");
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(combos, 48);
+    }
+
+    #[test]
+    fn mix_without_bgm_without_loudnorm_is_still_well_formed() {
+        // Trường hợp biên (pipeline không gọi) vẫn ra graph hợp lệ: radio thẳng [aout].
+        let spec = AudioMixSpec { radio_volume_pct: 100.0, bgm_volume_pct: None, ducking: None, loudnorm: None, duration: 5.0, window: None };
+        assert_eq!(audio_mix_filter_complex(&spec, false), "[0:a]aresample=44100,aformat=channel_layouts=stereo[aout]");
+        // Ducking khai báo nhưng không có bgm → bỏ qua, không tạo sidechain.
+        let spec2 = AudioMixSpec { ducking: Some(duck()), ..spec };
+        let g = audio_mix_filter_complex(&spec2, false);
+        assert!(!g.contains("sidechaincompress") && !g.contains("asplit"), "{g}");
+    }
+
+    /// C3 cửa sổ trộn: radio đọc đúng đoạn, nhạc nền dời pha bằng atrim,
+    /// không fade-in giữa bài, `-t` = độ dài cửa sổ.
+    #[test]
+    fn mix_window_doc_doan_va_doi_pha_nhac_nen() {
+        let radio = Path::new("/job/radio.wav");
+        let bgm = Path::new("/job/bgm.mp3");
+        let base = AudioMixSpec {
+            radio_volume_pct: 100.0,
+            bgm_volume_pct: Some(20.0),
+            ducking: None,
+            loudnorm: None,
+            duration: 600.0,
+            window: None,
+        };
+        let spec = AudioMixSpec { window: Some(MixWindow { start: 125.0, len: 10.0, bgm_offset: Some(65.0) }), ..base };
+        let args = build_audio_mix_args(radio, Some(bgm), Path::new("/job/mix.wav"), &spec);
+        let s = args.join(" ");
+        assert!(
+            s.starts_with("-hide_banner -loglevel error -ss 125.000 -t 10.000 -i /job/radio.wav -stream_loop -1 -i /job/bgm.mp3"),
+            "{s}"
+        );
+        let fc = args.iter().position(|a| a == "-filter_complex").expect("thiếu filter_complex");
+        // Giữa bài: không fade-in; fade-out vẫn đặt theo mốc cuối bài (còn 475s →
+        // st = 473) nên nằm ngoài `-t 10` và không chạm vào bản xem thử.
+        assert_eq!(
+            args[fc + 1],
+            "[0:a]aresample=44100,aformat=channel_layouts=stereo[radio];\
+             [1:a]atrim=start=65.000,asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=stereo,volume=0.2000,afade=t=out:st=473.000:d=2.000[bgm];\
+             [radio][bgm]amix=inputs=2:duration=first:normalize=0[aout]"
+        );
+        assert!(s.contains(" -t 10.000000 -c:a pcm_s16le"), "{s}");
+        // Cửa sổ từ đầu bài → có fade-in 1s, nhạc nền từ đầu; fade-out 2s ở st = 600−2.
+        let spec = AudioMixSpec { window: Some(MixWindow { start: 0.0, len: 10.0, bgm_offset: None }), ..base };
+        let s = build_audio_mix_args(radio, Some(bgm), Path::new("/job/mix.wav"), &spec).join(" ");
+        assert!(
+            s.contains(
+                "[1:a]atrim=start=0.000,asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=stereo,volume=0.2000,afade=t=in:st=0:d=1.000,afade=t=out:st=598.000:d=2.000[bgm]"
+            ),
+            "{s}"
+        );
+        // Cửa sổ chạm cuối bài (còn đúng 10s) → fade-out 2s đúng chỗ (giây 8 của cửa sổ).
+        let spec = AudioMixSpec {
+            duration: 135.0,
+            window: Some(MixWindow { start: 125.0, len: 10.0, bgm_offset: None }),
+            ..base
+        };
+        let s = build_audio_mix_args(radio, Some(bgm), Path::new("/job/mix.wav"), &spec).join(" ");
+        assert!(s.contains("afade=t=out:st=8.000:d=2.000"), "{s}");
+        assert!(!s.contains("afade=t=in"), "{s}");
+        // Lượt đo loudnorm cũng dùng đúng cửa sổ đó.
+        let spec = AudioMixSpec { loudnorm: Some(Loudnorm { target_i: -16.0, measured: None }), ..spec };
+        let s = build_audio_mix_measure_args(radio, Some(bgm), &spec).join(" ");
+        assert!(s.starts_with("-hide_banner -loglevel info -ss 125.000 -t 10.000 -i /job/radio.wav"), "{s}");
+        assert!(s.ends_with("-t 10.000000 -f null -"), "{s}");
+        assert_eq!(mix_duration(&spec), 10.0);
+        // Không cửa sổ → giữ nguyên hành vi cũ (cả bài, fade-in, -t = độ dài bài).
+        let s = build_audio_mix_args(radio, Some(bgm), Path::new("/job/mix.wav"), &base).join(" ");
+        assert!(s.starts_with("-hide_banner -loglevel error -i /job/radio.wav -stream_loop -1 -i /job/bgm.mp3 -filter_complex "), "{s}");
+        assert!(s.contains("afade=t=in:st=0:d=1.000"), "{s}");
+        assert!(s.ends_with("-t 600.000000 -c:a pcm_s16le -ac 2 -y /job/mix.wav"), "{s}");
+        assert_eq!(mix_duration(&base), 600.0);
+    }
+
+    #[test]
+    fn parse_loudnorm_measure_reads_json_block_from_realistic_stderr() {
+        let stderr = "[Parsed_loudnorm_0 @ 0x5621a2a1e9c0] \n\
+{\n\t\"input_i\" : \"-16.06\",\n\t\"input_tp\" : \"-1.50\",\n\t\"input_lra\" : \"7.20\",\n\t\
+\"input_thresh\" : \"-26.60\",\n\t\"output_i\" : \"-14.00\",\n\t\"output_tp\" : \"-1.50\",\n\t\
+\"output_lra\" : \"7.20\",\n\t\"output_thresh\" : \"-26.60\",\n\t\"normalization_type\" : \"dynamic\",\n\t\
+\"target_offset\" : \"0.46\"\n}\nsize=N/A time=00:00:20.00 bitrate=N/A\n";
+        let m = parse_loudnorm_measure(stderr).unwrap();
+        assert_eq!(m, LoudnormMeasured { input_i: -16.06, input_tp: -1.5, input_lra: 7.2, input_thresh: -26.6, target_offset: 0.46 });
+        // File im lặng hoàn toàn → input_i = "-inf" → None (caller rơi về 1 lượt).
+        let silent = "[Parsed_loudnorm_0 @ 0x1] \n{\n\t\"input_i\" : \"-inf\",\n\t\"input_tp\" : \"-inf\",\n\t\
+\"input_lra\" : \"0.00\",\n\t\"input_thresh\" : \"-70.00\",\n\t\"target_offset\" : \"0.00\"\n}\n";
+        assert!(parse_loudnorm_measure(silent).is_none());
+        assert!(parse_loudnorm_measure("không có gì ở đây").is_none());
+        assert!(parse_loudnorm_measure("[x] {\"input_i\": \"-1.0\"}").is_none(), "thiếu field → None");
+        // "{" lạ trong metadata trước khối JSON không làm lệch điểm bắt đầu.
+        let noisy = format!("Input #0, mp3, from 'a{{b.mp3'\n{stderr}");
+        assert_eq!(parse_loudnorm_measure(&noisy).unwrap().input_i, -16.06);
     }
 }

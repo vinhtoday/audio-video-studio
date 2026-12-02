@@ -157,7 +157,7 @@ impl FontMetrics {
     /// vượt 1.5× mức giãn; không có ký tự nào phù hợp → `(None, 0)` (không
     /// giãn — an toàn hơn là vẽ ô vuông).
     pub fn spacer(&self, spacing_px: f64, font_px: f64) -> (Option<char>, usize) {
-        if !(spacing_px > 0.0) || !(font_px > 0.0) {
+        if spacing_px <= 0.0 || spacing_px.is_nan() || font_px <= 0.0 || font_px.is_nan() {
             return (None, 0);
         }
         let candidates: [(Option<f64>, char); 3] = [

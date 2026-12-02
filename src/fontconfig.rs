@@ -308,7 +308,7 @@ pub fn system_font_file(family: &str) -> Option<PathBuf> {
         let score = u8::from(face.weight == fontdb::Weight::NORMAL)
             + u8::from(face.style == fontdb::Style::Normal)
             + u8::from(face.stretch == fontdb::Stretch::Normal);
-        if best.is_none_or(|(s, f)| score > s || (score == s && face.index < f.index)) {
+        if best.map_or(true, |(s, f)| score > s || (score == s && face.index < f.index)) {
             best = Some((score, face));
         }
     }
