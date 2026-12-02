@@ -1896,13 +1896,14 @@ async fn library_delete(
     // Thư mục job rỗng → xoá luôn cho gọn.
     if let Some(dir) = path.parent() {
         // Windows: file vừa xoá có thể còn "delete pending" (handle của
-        // Defender/indexer giữ vài chục mili-giây) nên mục lục chưa trống
-        // NGAY. Chỉ thử lại khi mọi mục còn lại đúng là file vừa xoá; còn
-        // có mục khác → thư mục thật còn file → dừng ngay (không chậm
-        // request). Đọc xong (kết thúc lệnh gán) mới remove_dir để handle
-        // ReadDir được thả trước khi xoá.
+        // Defender/indexer giữ) nên mục lục chưa trống NGAY — đã quan sát
+        // trên CI Windows còn hiện lâu hơn 0,4 s. Chỉ thử lại khi mọi mục
+        // còn lại đúng là file vừa xoá (pending, tối đa ~10 s); còn có mục
+        // khác → thư mục thật còn file → dừng ngay (không chậm request).
+        // Đọc xong (kết thúc lệnh gán) mới remove_dir để handle ReadDir
+        // được thả trước khi xoá.
         let file_vua_xoa = path.file_name().map(std::ffi::OsString::from);
-        for _ in 0..10 {
+        for _ in 0..100 {
             let con_lai: Vec<std::ffi::OsString> = match tokio::fs::read_dir(dir).await {
                 Ok(mut rd) => {
                     let mut v = Vec::new();
@@ -1920,7 +1921,7 @@ async fn library_delete(
             } else if con_lai.iter().any(|n| file_vua_xoa.as_ref() != Some(n)) {
                 break; // còn file khác thật → thư mục không rỗng
             }
-            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
     }
     Ok(Json(json!({ "deleted": true })))

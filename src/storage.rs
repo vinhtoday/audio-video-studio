@@ -319,11 +319,15 @@ fn execute_plan_sync(plan: &CleanupPlan) -> CleanupResult {
         }
     }
     // Thư mục job rỗng → xoá luôn cho gọn (đồng bộ với library_delete).
-    // Làm SAU khi xoá hết file: trên Windows file vừa xoá có thể còn
-    // "delete pending" (Defender/indexer giữ handle vài chục mili-giây) nên
-    // mục lục chưa trống NGAY — đọc lại mỗi 40 ms, tối đa 10 lượt (~0,4 s).
-    // Mỗi lượt đọc ở lệnh riêng để handle ReadDir được thả trước remove_dir
-    // (Windows không xoá được thư mục còn handle đọc mở).
+    // Làm SAU khi xoá hết file. Windows: file vừa xoá có thể còn trạng thái
+    // "delete pending" — remove_file trả Ok nhưng tên vẫn hiện trong mục lục
+    // CHO TỚI KHI handle mở (thường là Defender quét file vừa ghi) được thả;
+    // đã quan sát trên CI Windows còn hiện lâu hơn 0,4 s. Nếu các mục còn
+    // lại đều là file kế hoạch VỪA XOÁ (pending) → chờ thêm (tối đa ~10 s)
+    // rồi mới remove_dir; còn có file khác thật sự → dừng ngay để không làm
+    // chậm thao tác dọn. Mỗi lượt đọc mục lục ở lệnh riêng để handle ReadDir
+    // được thả trước remove_dir (Windows không xoá được thư mục còn handle
+    // đọc mở).
     let mut parents: Vec<std::path::PathBuf> = plan
         .to_delete
         .iter()
@@ -332,18 +336,22 @@ fn execute_plan_sync(plan: &CleanupPlan) -> CleanupResult {
     parents.sort();
     parents.dedup();
     for dir in parents {
-        for _ in 0..10 {
-            let trong = std::fs::read_dir(&dir)
-                .map(|mut rd| rd.next().is_none())
-                .unwrap_or(false);
-            if trong {
+        for _ in 0..100 {
+            let con_lai: Vec<std::ffi::OsString> = match std::fs::read_dir(&dir) {
+                Ok(rd) => rd.flatten().map(|e| e.file_name()).collect(),
+                Err(_) => Vec::new(),
+            };
+            if con_lai.is_empty() {
                 if std::fs::remove_dir(&dir).is_ok() || !dir.exists() {
                     break;
                 }
-            } else if !dir.exists() {
-                break; // đã bị xoá từ trước
+            } else if con_lai
+                .iter()
+                .any(|n| !plan.to_delete.iter().any(|f| f.path == dir.join(n)))
+            {
+                break; // còn file không thuộc kế hoạch → thư mục thật không rỗng
             }
-            std::thread::sleep(std::time::Duration::from_millis(40));
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
     }
     res
