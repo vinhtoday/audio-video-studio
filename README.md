@@ -319,6 +319,7 @@ Mọi pull request đều qua CI trên 3 hệ điều hành (Ubuntu, Windows, ma
 3. **E2E trước khi PR** khi đụng pipeline render / API / đóng gói: build `cargo build --release` rồi chạy tối thiểu `python3 scripts/e2e_c3.py`, `scripts/e2e_c4.py`, `scripts/e2e_c5_relocate.py` (CI cũng chạy đúng bộ này trên ubuntu; macOS chạy thêm `e2e_c5_relocate.py`). Xem hướng dẫn từng script trong [`scripts/README.md`](scripts/README.md).
 4. **Không commit** media test (`e2e_media/`, `e2e_run/`), dữ liệu runtime (`library/`, `workspace/`, `settings.json`), file build (`target/`, `dist/`) hay **bất kỳ token/mật khẩu nào** — dùng biến môi trường.
 5. Phát hành chỉ bằng tag `v<phiên bản>` sau khi CI xanh; không force-push `main` (giữ lịch sử tuyến tính).
+6. **Quyền file**: mọi file nguồn (`.rs`, `.html`, `.md`, `.toml`, `.json`, `.yml`, `.png`…) để mode `100644`; chỉ script `.sh` là `100755`. Trên Windows/WSL, git hay báo đổi quyền oan (mọi file thành 100755) — đặt `git config core.fileMode false` để git bỏ qua thay đổi quyền; cần sửa quyền trong index thì dùng `git update-index --chmod=-x <file>` (hoặc `--chmod=+x` cho script `.sh`). Kiểm bằng `git ls-files -s | awk '$1=="100755"'` (chỉ còn script `.sh`).
 
 ## 🔒 Bảo mật
 
