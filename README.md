@@ -425,6 +425,8 @@ Test: `cargo test --release` (ánh xạ chất lượng, chọn encoder tự đ�
   theo thẻ mới `{stt}` (thứ tự 1, 2, … tự gắn khi xuất nhiều bộ) hoặc **bảng đặt tên** CSV/TSV
   `options.merge_names` — mỗi dòng `tên file nguồn<TAB hoặc ,>tên sản phẩm`; khớp cả khi bảng thiếu
   đuôi file; không khớp → dùng tên file nguồn đã làm sạch; bảng sai dòng / trùng tên → HTTP 400.
+  Có bảng thì mỗi bộ dùng đúng **tên riêng** của nó — server không tự thêm `_{stt}`; hai tên sau khi
+  làm sạch mà ra cùng một tên file thì tên đi sau nhận ` (2)`, ` (3)`… (cùng quy tắc chống trùng với kho).
 - Bấm "Xuất video" khi chọn chế độ ghép: hộp thoại cảnh báo tổng số file sẽ tạo, dung lượng ước
   tính và có vượt giới hạn kho hay không; quá giới hạn hẳn → server trả 400 ngay.
 

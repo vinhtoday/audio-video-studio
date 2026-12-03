@@ -14,7 +14,9 @@
 //!
 //! Đặt tên mỗi bộ output: "Tên sản phẩm" chung + số thứ tự `{stt}`, hoặc
 //! bảng "tên file nguồn → tên sản phẩm" (CSV/TSV, 1 dòng 1 mục); không khớp
-//! thì dùng tên file nguồn đã làm sạch.
+//! thì dùng tên file nguồn đã làm sạch. Có bảng → mỗi bộ dùng đúng TÊN RIÊNG
+//! của nó, không thêm `_{stt}`; hai tên sau khi làm sạch mà trùng nhau thì
+//! tên đi sau nhận ` (2)`, ` (3)`… (xem [`plan_variants`]).
 
 use std::path::{Path, PathBuf};
 
@@ -181,8 +183,28 @@ pub struct MergeVariant {
     pub ten: String,
     /// Số thứ tự 1-based khi có nhiều biến thể (thẻ `{stt}`).
     pub stt: usize,
+    /// `true` khi biến thể mang TÊN RIÊNG đã duy nhất trong job (bảng đặt tên):
+    /// tên ghi trong bảng, hoặc tên nguồn đã làm sạch khi không khớp dòng nào.
+    /// Khi đó KHÔNG thêm `_{stt}` vào tên file — xem [`MergeVariant::naming_stt`].
+    pub ten_rieng: bool,
     /// Tên hiển thị (label) cho hàng đợi: nguồn quyết định biến thể này.
     pub label: String,
+}
+
+impl MergeVariant {
+    /// Số thứ tự (`{stt}`) cần gắn cho job của biến thể này; `None` = không gắn.
+    ///
+    /// Không gắn khi biến thể có TÊN RIÊNG (bảng đặt tên — tên đã duy nhất trong
+    /// job) và mẫu đặt tên có thẻ `{ten}` nhưng không có `{stt}`: thêm `_{stt}`
+    /// lúc đó sẽ làm sai tên người dùng vừa khai trong bảng ("Hè 2026_1"). Mẫu
+    /// không có `{ten}` (tên riêng không hiện ra file → cần số để không trùng)
+    /// hoặc có `{stt}` (người dùng muốn số thứ tự) → vẫn gắn như cũ.
+    pub fn naming_stt(&self, nhieu_bien_the: bool, pattern: Option<&str>) -> Option<usize> {
+        let p = pattern.map(str::trim).unwrap_or_default();
+        let co_ten = crate::naming::is_default_pattern(pattern) || p.contains("{ten}");
+        let giu = !self.ten_rieng || !co_ten || p.contains("{stt}");
+        (nhieu_bien_the && giu).then_some(self.stt)
+    }
 }
 
 /// Dựng danh sách biến thể từ input đã upload. Trả về `(variants, notes)`;
@@ -240,6 +262,7 @@ pub fn plan_variants(
                 videos: videos.to_vec(),
                 ten: common_name.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("").to_string(),
                 stt: 1,
+                ten_rieng: false,
                 label: "Xuất video".into(),
             });
         }
@@ -258,6 +281,7 @@ pub fn plan_variants(
                     videos: vec![v.clone()],
                     ten: variant_name(rows.as_deref(), common_name, &name_j, strip),
                     stt: j + 1,
+                    ten_rieng: false,
                     label: name_j,
                 });
             }
@@ -293,9 +317,39 @@ pub fn plan_variants(
                     videos: video.into_iter().collect(),
                     ten: variant_name(rows.as_deref(), common_name, &name_i, strip),
                     stt: i + 1,
+                    ten_rieng: false,
                     label: name_i,
                 });
             }
+        }
+    }
+    // Bảng đặt tên → mỗi biến thể mang TÊN RIÊNG (tên trong bảng, hoặc tên
+    // nguồn đã làm sạch khi không khớp dòng nào) nên không cần số thứ tự
+    // {stt}. Hai tên sau khi làm sạch mà ra cùng một thân tên file (khác nhau
+    // chỉ ở ký tự bị xoá, hoặc tên nguồn trùng tên trong bảng) → tên đi sau
+    // nhận " (2)", " (3)"… như quy tắc chống trùng của kho. Tên không làm sạch
+    // được (rỗng) → giữ tên mặc định + số thứ tự như cũ.
+    if rows.is_some() {
+        let than_ten = |s: &str| crate::naming::resolve_stem(s, strip).unwrap_or_default();
+        let mut da_dung: Vec<String> = Vec::new();
+        for v in &mut out {
+            if crate::naming::resolve_stem(&v.ten, strip).is_none() {
+                continue;
+            }
+            let goc = v.ten.clone();
+            let mut n = 1;
+            while n < 1000 && da_dung.iter().any(|d| *d == than_ten(&v.ten)) {
+                n += 1;
+                v.ten = format!("{goc} ({n})");
+            }
+            if n > 1 {
+                notes.push(format!(
+                    "Tên \"{}\" sau khi làm sạch trùng với tên của một file khác trong lần xuất này → file này đặt thành \"{}\".",
+                    goc, v.ten
+                ));
+            }
+            da_dung.push(than_ten(&v.ten));
+            v.ten_rieng = true;
         }
     }
     // Lưu ý: hai biến thể CÓ THỂ cùng "Tên sản phẩm" (không bảng + tên chung)
@@ -475,6 +529,80 @@ mod tests {
                 .unwrap();
         assert_eq!(vs[0].ten, "tap-1-mua-he");
         assert_eq!(vs[1].ten, "tap-2-mua-dong");
+    }
+
+    /// Tên file (chưa đuôi) của job sinh ra từ biến thể — đúng các bước
+    /// create_job làm: gắn output_name / mẫu / naming_stt rồi gọi name_plan().
+    fn ten_file(v: &MergeVariant, pattern: Option<&str>, strip: bool) -> Option<String> {
+        let mut o: crate::jobs::JobOptions = serde_json::from_str(r#"{"presets":[{"id":"x_16x9"}]}"#).expect("options");
+        o.output_name = (!v.ten.is_empty()).then(|| v.ten.clone());
+        o.output_pattern = pattern.map(str::to_string);
+        o.output_name_strip = strip;
+        o.naming_date = Some("2026-12-03".into());
+        o.naming_stt = v.naming_stt(true, pattern);
+        o.name_plan().render("x_16x9", false, None)
+    }
+
+    #[test]
+    fn bang_dat_ten_ten_rieng_khong_them_stt_trung_ten_moi_them_so() {
+        let audios = vec![p("/in/a5.wav"), p("/in/a7.wav"), p("/in/a9.wav")];
+        let videos = vec![p("/in/v1.mp4")];
+        let plan = |table: &str, strip: bool| {
+            plan_variants(MergeMode::VideoPerAudio, &audios, &names(&audios), &videos, &names(&videos), &[], None, Some(table), strip)
+                .unwrap()
+        };
+        fn tens(vs: &[MergeVariant]) -> Vec<&str> {
+            vs.iter().map(|v| v.ten.as_str()).collect()
+        }
+        fn files(vs: &[MergeVariant], strip: bool) -> Vec<String> {
+            vs.iter().map(|v| ten_file(v, None, strip).unwrap()).collect()
+        }
+
+        // 2 dòng có tên riêng + 1 file không có dòng → 2 file đúng tên trong
+        // bảng + 1 file theo tên nguồn đã làm sạch; KHÔNG thêm "_1"/"_2"/"_3".
+        let (vs, notes) = plan("a5.wav, Hè năm\na7.wav\tĐông 2026\n", false);
+        assert_eq!(tens(&vs), vec!["Hè năm", "Đông 2026", "a9"]);
+        assert_eq!(files(&vs, false), vec!["Hè năm", "Đông 2026", "a9"]);
+        assert!(vs.iter().all(|v| v.ten_rieng), "mọi biến thể có tên riêng");
+        assert!(!notes.iter().any(|n| n.contains("trùng")), "không trùng tên thì không có ghi chú trùng tên: {notes:?}");
+
+        // Trùng tên: tên nguồn của file không có dòng trùng tên trong bảng →
+        // tên đi sau nhận " (2)" (quy tắc chống trùng của kho).
+        let (vs, notes) = plan("a5.wav, a9\na7.wav, Đông 2026\n", false);
+        assert_eq!(tens(&vs), vec!["a9", "Đông 2026", "a9 (2)"]);
+        assert_eq!(files(&vs, false), vec!["a9", "Đông 2026", "a9 (2)"]);
+        assert!(notes.iter().any(|n| n.contains("a9 (2)")), "{notes:?}");
+        // Khác nhau chỉ ở ký tự bị XOÁ khi làm sạch ("Hè: năm" → "Hè năm"; ký tự
+        // cấm bị xoá chứ không đổi thành khoảng trắng, nên "Hè/năm" → "Hè năm").
+        let (vs, notes) = plan("a5.wav, Hè: năm\na7.wav, Hè năm\n", false);
+        assert_eq!(tens(&vs), vec!["Hè: năm", "Hè năm (2)", "a9"]);
+        assert!(notes.iter().any(|n| n.contains("Hè năm (2)")), "{notes:?}");
+        let (vs, notes) = plan("a5.wav, Hè/năm\na7.wav, Hè năm\n", false);
+        assert_eq!(tens(&vs), vec!["Hè/năm", "Hè năm", "a9"], "không trùng thì không đổi tên");
+        assert!(!notes.iter().any(|n| n.contains("trùng")), "{notes:?}");
+        // Bật "bỏ dấu": "Hè", "Hé", "Hẻ" cùng ra "He" → (2), (3).
+        let (vs, _) = plan("a5.wav, Hè\na7.wav, Hé\na9.wav, Hẻ", true);
+        assert_eq!(tens(&vs), vec!["Hè", "Hé (2)", "Hẻ (3)"]);
+        assert_eq!(files(&vs, true), vec!["He", "He-(2)", "He-(3)"]);
+
+        // Mẫu có thẻ {stt} (người dùng muốn số) hoặc không có {ten} (tên riêng
+        // không hiện ra file) → vẫn gắn số thứ tự như trước.
+        let (vs, _) = plan("a5.wav, Hè năm\na7.wav, Đông 2026\n", false);
+        assert_eq!(ten_file(&vs[0], Some("{stt}_{ten}"), false).as_deref(), Some("1_Hè năm"));
+        assert_eq!(ten_file(&vs[1], Some("{ten}_{ngay}"), false).as_deref(), Some("Đông 2026_2026-12-03"));
+        assert_eq!(ten_file(&vs[1], Some("{ngay}"), false).as_deref(), Some("2026-12-03_2"));
+        // Chỉ 1 biến thể → không có số thứ tự (như trước).
+        assert_eq!(vs[0].naming_stt(false, None), None);
+        // Tên trong bảng không làm sạch được → tên mặc định + số thứ tự như cũ.
+        let (vs, _) = plan("a5.wav, ???\na7.wav, Đông 2026\n", false);
+        assert!(!vs[0].ten_rieng && vs[1].ten_rieng);
+        assert_eq!(vs[0].naming_stt(true, None), Some(1));
+        assert!(ten_file(&vs[0], None, false).is_none(), "rỗng → tên mặc định của preset");
+
+        // Không có bảng → giữ nguyên hành vi cũ: tên chung + số thứ tự.
+        let (vs, _) = plan_variants(MergeMode::VideoPerAudio, &audios, &names(&audios), &videos, &names(&videos), &[], Some("Hè sale"), None, false).unwrap();
+        assert!(vs.iter().all(|v| !v.ten_rieng));
+        assert_eq!(files(&vs, false), vec!["Hè sale_1", "Hè sale_2", "Hè sale_3"]);
     }
 
     #[test]

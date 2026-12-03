@@ -836,8 +836,9 @@ async fn create_job(
         opts.audio_trim = v.audio_trims.clone();
         opts.output_name = if v.ten.is_empty() { None } else { Some(v.ten.clone()) };
         // C4: số thứ tự của bộ file (thẻ {stt}) — run_job tính lại name_plan
-        // từ options nên phải gắn ở đây, không chỉ trên job.name_plan.
-        opts.naming_stt = if variants.len() > 1 { Some(v.stt) } else { None };
+        // từ options nên phải gắn ở đây, không chỉ trên job.name_plan. Biến thể
+        // có tên riêng theo bảng đặt tên → không thêm "_<stt>" vào tên.
+        opts.naming_stt = v.naming_stt(variants.len() > 1, opts.output_pattern.as_deref());
         // Dir của biến thể: job ĐẦU dùng đúng dir vừa upload; job khác
         // hard-link toàn bộ input sang dir riêng (huỷ/xoá job này không làm
         // hỏng job kia — hard link cùng inode, không tốn thêm đĩa).

@@ -4,7 +4,9 @@
 Server riêng (cổng 3214, data dir riêng):
  GĐ 1 (RVM_MAX_JOBS mặc định 1): 3 audio (5s/7s/9s) × 1 video, chế độ
    video_per_audio + bảng đặt tên → 3 job → 3 file, mỗi file dài đúng bằng
-   audio của nó (±0.5s); tên theo bảng / tên nguồn đã làm sạch; số thứ tự _N.
+   audio của nó (±0.5s); 2 dòng bảng dùng đúng tên riêng + 1 file không có
+   dòng dùng tên nguồn đã làm sạch, KHÔNG thêm số thứ tự _N; hai tên sau khi
+   làm sạch mà trùng nhau thì tên đi sau thêm " (2)".
    Bảng sai dòng / trùng tên → 400. Sequential vẫn ra 1 file dài bằng tổng.
  GĐ 2 (RVM_MAX_JOBS=2): 4 job cùng lúc → /api/queue chỉ thấy tối đa 2 job
    running (lấy mẫu liên tục); job chờ có queue_pos; cả 4 job xong.
@@ -199,10 +201,22 @@ def main():
                       f"file của audio {want:.0f}s dài đúng {want:.0f}s (±0.5s)", f"duration={dur:.3f}")
         vs = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
         ok &= R.check(vs.get("codec_type") == "video", "file là video (16:9)", str(vs.get("width")))
+    # 2 dòng có tên riêng + 1 file không có dòng → 2 file đúng tên trong bảng +
+    # 1 file theo tên nguồn đã làm sạch; KHÔNG thêm "_1"/"_2"/"_3".
     names = [j["children"][0]["filename"] for j in jobs]
-    ok &= R.check("Hè năm_1.mp4" in names and "Đông 2026_2.mp4" in names and "a9_3.mp4" in names,
-                  "tên theo bảng (khớp) + tên nguồn đã làm sạch (không khớp) + số thứ tự",
+    ok &= R.check(sorted(names) == sorted(["Hè năm.mp4", "Đông 2026.mp4", "a9.mp4"]),
+                  "2 dòng CSV + 1 file không có dòng → 2 tên riêng + 1 tên nguồn đã làm sạch, không thêm _<stt>",
                   str(names))
+    # Trùng tên sau khi làm sạch (file không có dòng tên "b9" trùng tên trong
+    # bảng) → tên đi sau nhận " (2)" như quy tắc chống trùng của kho. Tên dùng
+    # ở đây chưa xuất hiện ở trên để không dính quy tắc chống trùng với kho.
+    b9 = mk_audio(f"{OUT}/b9.wav", 4)
+    st, r = post_job(dict(opts, merge_names="a5.wav, b9\na7.wav, Tên riêng 2\n"), [VIDEO], [a5, a7, b9])
+    if R.check(st == 200 and len(r.get("job_ids", [])) == 3, "bảng có tên trùng với tên nguồn → vẫn nhận 3 job", f"HTTP {st} {r}"):
+        jobs_trung = [wait_job(j) for j in r["job_ids"]]
+        names = [j["children"][0]["filename"] for j in jobs_trung if j.get("children")]
+        ok &= R.check(all(j.get("status") == "done" for j in jobs_trung) and sorted(names) == sorted(["b9.mp4", "Tên riêng 2.mp4", "b9 (2).mp4"]),
+                      "tên trùng nhau → tên đi sau thêm \" (2)\" (không có _<stt>)", str(names))
     st, r = post_job(dict(opts, merge_names="a5.wav, Hè\na5.wav, Đông"), [VIDEO], [a5, a7])
     ok &= R.check(st == 400, "bảng trùng tên file nguồn → 400", f"HTTP {st} {r}")
     st, r = post_job(dict(opts, merge_names="a5.wav Hè"), [VIDEO], [a5, a7])
