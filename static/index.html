@@ -3130,8 +3130,12 @@
   // Template = TOÀN BỘ tuỳ chọn không phải file (presets, khung, chữ, phụ đề,
   // watermark, visualizer, tiến độ, âm lượng/fade, nhạc nền, chất lượng, mẫu
   // đặt tên) + logo/font upload. Lưu ở server: templates/<slug>/template.json.
+  // Slug phải khớp quy tắc của server (templates::sanitize_slug). Chữ D gạch
+  // Đ/đ (U+0110/U+0111) KHÔNG tách được bằng NFD nên phải đổi tay ngay sau khi
+  // bỏ dấu — nếu không nó thành "-" và "Kênh Radio Đêm" ra "kenh-radio-em".
   function sanitizeSlugCtpl(name) {
-    const s = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    const s = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/Đ/g, "D").replace(/đ/g, "d").toLowerCase()
       .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-+$/g, "");
     return s || "template";
   }

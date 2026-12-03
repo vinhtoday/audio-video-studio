@@ -282,6 +282,26 @@ def main():
             page.click("#btn-ctpl-delete")
             wait_toast("Đã xoá template")
             R.check(all(x["slug"] != "kenh-c2-nhap" for x in templates()) and page.evaluate("() => document.getElementById('ctpl-select').value") == "", "F: Xoá → mất khỏi danh sách, dropdown về rỗng")
+            # ------------------------------------------------ H. slug template Đ/đ + slug cũ
+            ANSWER["prompt"] = "Kênh Radio Đêm"
+            page.click("#btn-ctpl-save")
+            wait_toast("Đã lưu template mới")
+            R.check(any(x["slug"] == "kenh-radio-dem" and x["name"] == "Kênh Radio Đêm" for x in templates()),
+                   "H: template \"Kênh Radio Đêm\" → slug kenh-radio-dem (Đ → D, không thành \"-\")", str([x["slug"] for x in templates()]))
+            # Template lưu TRƯỚC khi sửa Đ/đ nằm ở thư mục "kenh-radio-em": vẫn đọc
+            # được, server không tự đổi tên thư mục.
+            cu = f"{DATA}/templates/kenh-radio-em"
+            os.makedirs(cu, exist_ok=True)
+            shutil.copy(f"{DATA}/templates/kenh-radio-dem/template.json", f"{cu}/template.json")
+            st, body_cu, _ = api("GET", "/api/templates/kenh-radio-em")
+            d_cu = json.loads(body_cu) if st == 200 else {}
+            st_list, body_list, _ = api("GET", "/api/templates")
+            d_list = json.loads(body_list)
+            R.check(st == 200 and d_cu.get("name") == "Kênh Radio Đêm" and os.path.isdir(cu)
+                   and sorted(x["slug"] for x in d_list["templates"] if x["name"] == "Kênh Radio Đêm") == ["kenh-radio-dem", "kenh-radio-em"],
+                   "H: slug cũ kenh-radio-em vẫn đọc được + liệt kê, không đổi tên thư mục", f"HTTP {st}, slug={d_cu.get('slug')}")
+            api("DELETE", "/api/templates/kenh-radio-dem")
+            api("DELETE", "/api/templates/kenh-radio-em")
             # ------------------------------------------------ điện thoại
             page.set_viewport_size({"width": 375, "height": 800})
             page.wait_for_timeout(300)

@@ -14,9 +14,10 @@
 //! báo khi liệt kê, hoặc báo 400/404 ở route từng template — không bao giờ
 //! làm chết ứng dụng.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::jobs::JobOptions;
 use crate::naming::{self, OutputNamePlan};
@@ -43,8 +44,14 @@ pub fn templates_dir() -> PathBuf {
 /// Slug an toàn từ tên người dùng: bỏ dấu, chữ thường, `[a-z0-9-]`, gộp `-`,
 /// tối đa 64 ký tự; rỗng → `"template"`. Kết quả KHÔNG thể chứa `/`, `\`,
 /// `..` nên nối vào `templates_dir()` luôn an toàn.
+///
+/// `Đ`/`đ`: chữ D gạch là chữ cái riêng (U+0110/U+0111), KHÔNG tách được bằng
+/// NFD như các nguyên âm có dấu — nên phải đổi tay `Đ→D`, `đ→d` (bảng ở
+/// [`naming::remove_diacritics`]), nếu không "Kênh Radio Đêm" ra
+/// `kenh-radio-em`. Đầu vào đưa về NFC trước: dạng NFD (tách dấu) của cùng
+/// tên cũng phải ra cùng slug.
 pub fn sanitize_slug(input: &str) -> String {
-    let mut s: String = naming::remove_diacritics(input)
+    let mut s: String = naming::remove_diacritics(&input.nfc().collect::<String>())
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
         .collect();
@@ -267,9 +274,15 @@ impl TemplateFile {
 /// Liệt kê mọi template hợp lệ trong `templates/`; file/thư mục lạ hoặc
 /// dữ liệu sai bị bỏ qua và báo trong `warnings`.
 pub fn list_all(registry: &Registry) -> (Vec<TemplateSummary>, Vec<String>) {
+    list_all_in(&templates_dir(), registry)
+}
+
+/// Như [`list_all`] nhưng đọc từ thư mục cho trước — phần đọc thuần, tách ra
+/// để unit test không phụ thuộc thư mục dữ liệu của máy.
+pub fn list_all_in(templates: &Path, registry: &Registry) -> (Vec<TemplateSummary>, Vec<String>) {
     let mut items: Vec<TemplateSummary> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
-    let Ok(rd) = std::fs::read_dir(templates_dir()) else {
+    let Ok(rd) = std::fs::read_dir(templates) else {
         return (items, warnings);
     };
     for entry in rd.flatten() {
@@ -331,6 +344,56 @@ mod tests {
         assert_eq!(sanitize_slug("a/b"), "a-b");
         assert_eq!(sanitize_slug("a\\b"), "a-b");
         assert_eq!(sanitize_slug("..%2F..%2Fx"), "2f-2fx");
+    }
+
+    #[test]
+    fn slug_doi_d_gach_thanh_d() {
+        // Đ/đ không tách được bằng NFD → phải ra D/d, không thành "-"
+        // ("kenh-radio-em") và không bị nuốt mất chữ đầu ("ai-phat-thanh").
+        assert_eq!(sanitize_slug("Kênh Radio Đêm"), "kenh-radio-dem");
+        assert_eq!(sanitize_slug("Đài Phát Thanh"), "dai-phat-thanh");
+        // Cùng tên ở dạng NFD (tách dấu) ra đúng một slug.
+        let nfd: String = "Kênh Radio Đêm".nfd().collect();
+        assert_eq!(sanitize_slug(&nfd), "kenh-radio-dem");
+        let nfd: String = "Đài Phát Thanh".nfd().collect();
+        assert_eq!(sanitize_slug(&nfd), "dai-phat-thanh");
+        assert_eq!(sanitize_slug("đ"), "d");
+        assert_eq!(sanitize_slug("Đ"), "d");
+    }
+
+    #[test]
+    fn slug_cu_van_doc_duoc_khong_doi_ten_thu_muc() {
+        // Template lưu TRƯỚC khi sửa Đ/đ nằm ở thư mục "kenh-radio-em" (chữ Đ
+        // đã thành "-"). Slug cũ vẫn hợp lệ → vẫn liệt kê/đọc được; app KHÔNG
+        // tự đổi tên thư mục. Lưu lại tên đó giờ ra slug khác → hai template
+        // song song, không ghi đè.
+        let r = registry();
+        let root = std::env::temp_dir().join(format!("rvm_slug_cu_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let old = root.join("kenh-radio-em");
+        std::fs::create_dir_all(&old).expect("tạo thư mục tạm");
+        let text = format!(
+            r#"{{"version":1,"name":"Kênh Radio Đêm","options":{},"created_at":"2026-12-01T00:00:00+07:00","updated_at":"2026-12-01T00:00:00+07:00"}}"#,
+            opts_json("")
+        );
+        std::fs::write(old.join(TEMPLATE_JSON), &text).expect("ghi template.json");
+        let (items, warnings) = list_all_in(&root, &r);
+        let con_lai: Vec<String> = std::fs::read_dir(&root)
+            .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].slug, "kenh-radio-em");
+        assert_eq!(items[0].name, "Kênh Radio Đêm");
+        // Sau khi liệt kê, thư mục giữ nguyên tên cũ và vẫn còn template.json.
+        assert_eq!(con_lai, vec!["kenh-radio-em".to_string()]);
+        // Slug cũ vẫn qua được kiểm tra của route GET/PUT/DELETE.
+        assert!(validate_slug("kenh-radio-em").is_ok());
+        assert!(validate_slug("ai-phat-thanh").is_ok());
+        assert_eq!(template_dir("kenh-radio-em").ok(), Some(templates_dir().join("kenh-radio-em")));
+        assert_eq!(sanitize_slug("kenh-radio-em"), "kenh-radio-em", "slug cũ giữ nguyên khi gửi lại lên server");
+        assert_ne!(sanitize_slug("Kênh Radio Đêm"), "kenh-radio-em");
     }
 
     #[test]
