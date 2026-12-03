@@ -9,6 +9,9 @@ Server riêng (cổng 3213, data dir riêng), mở giao diện thật:
  D. Xem trước tên theo mẫu ({ten}_{ngay}, bỏ dấu, tên rỗng, thẻ lạ → ⚠).
  E. Xuất THẬT với video + audio + nhạc nền + loudnorm I=-16 (từ template) → file đúng tên mẫu, stereo, ≈ -16 LUFS.
  F. Xuất JSON → Nhập JSON (template mới, áp dụng ngay) → Cập nhật → Xoá. Điện thoại 375px không tràn ngang.
+ G. Pill "N job đang chạy" trên header dùng chung dữ liệu với thẻ hàng đợi: bấm Xuất → trong 1 giây
+    hiện ≥ 1; job xong hoặc bấm Huỷ → về 0 trong 1 giây.
+ H. Slug template: "Kênh Radio Đêm" → kenh-radio-dem (Đ → D); slug cũ kenh-radio-em vẫn đọc được.
 
 Chạy: python3 scripts/e2e_c2_ui.py
 """
@@ -132,6 +135,29 @@ def lufs(path):
     return float(m[-1]) if m else float("nan")
 
 
+# Trạng thái pill "N job đang chạy" trên header + thẻ hàng đợi, đọc trong CÙNG
+# một lần evaluate để hai số luôn cùng một lần cập nhật.
+PILL = """() => { const p = document.getElementById("pill-queue-text").textContent;
+  const m = /(\\d+) job đang chạy/.exec(p);
+  const h = /đang chạy (\\d+), đang chờ (\\d+)/.exec(document.getElementById("queue-hint").textContent);
+  return { pill: p, on: document.getElementById("pill-queue").classList.contains("on"),
+           n: m ? Number(m[1]) : null, running: h ? Number(h[1]) : null, queued: h ? Number(h[2]) : null,
+           rows: document.querySelectorAll("#queue-list .q-row.running, #queue-list .q-row.queued").length }; }"""
+PILL_GE_1 = "/^[1-9]\\d* job đang chạy/.test(document.getElementById('pill-queue-text').textContent)"
+PILL_BANG_0 = "document.getElementById('pill-queue-text').textContent === '0 job đang chạy'"
+
+
+def cho_pill(page, pred_js, t_click, giay=1.0):
+    """Chờ tối đa `giay` giây KỂ TỪ LÚC BẤM (`t_click`) để pill thỏa `pred_js`.
+    Trả (đạt?, số giây từ lúc bấm đến lúc pill thỏa, dữ liệu pill)."""
+    con_lai = max(50, int(giay * 1000) - int((time.time() - t_click) * 1000))
+    try:
+        page.wait_for_function(f"() => {pred_js}", timeout=con_lai)
+        return True, time.time() - t_click, page.evaluate(PILL)
+    except Exception:
+        return False, time.time() - t_click, page.evaluate(PILL)
+
+
 def main():
     R = Report("C2 UI")
     proc = start_server()
@@ -166,7 +192,8 @@ def main():
                 ctpl: !!document.getElementById("ctpl-select"), bgmFile: !!document.getElementById("file-bgm"), thr: document.getElementById("opt-duck-threshold").value,
                 ratio: document.getElementById("opt-duck-ratio").value, atk: document.getElementById("opt-duck-attack").value, rel: document.getElementById("opt-duck-release").value,
                 precise: document.getElementById("opt-loudnorm-precise").checked, volLabel: document.querySelector('label[for="opt-volume"]').textContent.trim().split(" — ")[0]})""")
-            R.check(d["ctpl"] and d["bgmFile"] and d["toks"] == 4 and d["pat"] == "", "A: thanh Template kênh + ô nhạc nền + 4 thẻ mẫu (mẫu rỗng)", str(d))
+            # 5 thẻ: {ten} {preset} {ngay} {phan} {stt} ({stt} của C4 — trước đây 4).
+            R.check(d["ctpl"] and d["bgmFile"] and d["toks"] == 5 and d["pat"] == "", "A: thanh Template kênh + ô nhạc nền + 5 thẻ mẫu (mẫu rỗng)", str(d))
             R.check(d["bgm"] == "15" and d["volLabel"] == "Âm lượng radio", "A: âm lượng radio (nhãn mới) + nhạc nền mặc định 15%", str((d["bgm"], d["volLabel"])))
             R.check(not d["duck"] and d["duckHidden"] and d["thr"] == "-26" and d["ratio"] == "6" and d["atk"] == "20" and d["rel"] == "400", "A: ducking tắt, Nâng cao ẩn, tham số mặc định", str(d))
             R.check(not d["ln"] and d["lnHidden"] and d["i"] == "-14" and not d["precise"], "A: loudnorm tắt, I=-14, chính xác tắt", str(d))
@@ -231,9 +258,18 @@ def main():
             page.set_input_files("#file-bgm", f"{MEDIA}/a2.wav")
             R.check("a2.wav" in page.evaluate("() => document.getElementById('bgm-badge').textContent") and page.evaluate("() => !document.getElementById('btn-bgm-remove').hidden"), "E: badge nhạc nền hiện tên file + nút Gỡ")
             page.wait_for_function("() => !document.getElementById('btn-export').disabled", timeout=90000)
+            d = page.evaluate(PILL)
+            R.check(d["pill"] == "0 job đang chạy" and not d["on"], "E: trước khi xuất, pill header = \"0 job đang chạy\" (tắt)", str(d))
             with page.expect_response(lambda r: r.url.endswith("/api/jobs") and r.request.method == "POST", timeout=120000) as pi:
+                t_click = time.time()
                 page.click("#btn-export")
             jid = pi.value.json()["job_id"]
+            # Bấm Xuất → trong 1 giây (kể từ lúc bấm) pill header phải hiện ≥ 1.
+            dat, mat, d = cho_pill(page, PILL_GE_1, t_click)
+            R.check(dat and mat <= 1.0 and d["n"] >= 1 and d["on"],
+                   "E: bấm Xuất → trong 1 giây pill header hiện ≥ 1 job đang chạy (bật)", f"{mat:.2f}s — {d}")
+            R.check(d["n"] == d["running"] + d["queued"] and d["n"] == d["rows"],
+                   "E: pill khớp thẻ hàng đợi (cùng số với dòng gợi ý + số hàng đang chạy/chờ)", str(d))
             t0 = time.time()
             while time.time() - t0 < 500:
                 d = json.loads(api("GET", f"/api/jobs/{jid}")[1])
@@ -241,6 +277,10 @@ def main():
                     break
                 time.sleep(1)
             R.check(d["status"] == "done" and (not d.get("error") or "ASR không nhận diện" in d["error"]) and not any("không đo được" in n for n in d.get("notes", [])), "E: job done, không lỗi", str((d.get("status"), d.get("error"), d.get("notes"))))
+            # Job xong → pill header về 0 theo nhịp cập nhật của thẻ hàng đợi (≤ vài giây).
+            page.wait_for_function(f"() => {PILL_BANG_0}", timeout=10000)
+            d_pill = page.evaluate(PILL)
+            R.check(not d_pill["on"] and d_pill["rows"] == 0, "E: job xong → pill header về \"0 job đang chạy\" (tắt)", str(d_pill))
             ch = next(c for c in d["children"] if c["status"] == "done")
             key = ch.get("key") or ch["preset_id"]
             st, body, h = api("GET", f"/api/jobs/{jid}/download/{urllib.parse.quote(key)}")
@@ -255,6 +295,22 @@ def main():
             R.check(st == 200 and fname == f"Kem-chong-nang_{TODAY}.mp4", "E: file ra đúng tên theo mẫu {ten}_{ngay} + bỏ dấu", fname)
             R.check(len(auds) == 1 and auds[0]["channels"] == 2, "E: 1 stream audio stereo", str([(a["codec_name"], a["channels"]) for a in auds]))
             R.check(abs(l + 16) <= 1.5, "E: loudnorm I=-16 từ template (2 lượt) → ebur128 ≈ -16 LUFS (±1.5)", f"{l:.2f} LUFS")
+
+            # ------------------------------------------------ G. pill header khi bấm Huỷ
+            page.wait_for_function("() => !document.getElementById('btn-export').disabled", timeout=90000)
+            with page.expect_response(lambda r: r.url.endswith("/api/jobs") and r.request.method == "POST", timeout=120000) as pi:
+                t_click = time.time()
+                page.click("#btn-export")
+            jid2 = pi.value.json()["job_id"]
+            dat, mat, d = cho_pill(page, PILL_GE_1, t_click)
+            R.check(dat and mat <= 1.0 and d["n"] >= 1, "G: xuất lần nữa → trong 1 giây pill header hiện ≥ 1", f"{mat:.2f}s — {d['pill']}")
+            t_huy = time.time()
+            page.click("#btn-cancel")
+            dat, mat, d = cho_pill(page, PILL_BANG_0, t_huy)
+            trang_thai = json.loads(api("GET", f"/api/jobs/{jid2}")[1]).get("status")
+            R.check(dat and mat <= 1.0 and not d["on"] and trang_thai == "cancelled",
+                   "G: bấm Huỷ → trong 1 giây pill header về \"0 job đang chạy\" (tắt), job đã huỷ",
+                   f"{mat:.2f}s — {d['pill']}, job={trang_thai}")
 
             # ------------------------------------------------ F. xuất/nhập JSON, cập nhật, xoá
             with page.expect_download(timeout=20000) as dl:

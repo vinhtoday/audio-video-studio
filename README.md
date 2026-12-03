@@ -264,7 +264,7 @@ Ví dụ `options`:
 ## 🧪 Kiểm thử
 
 ```bash
-cargo test --release   # 351 unit test (0 warning)
+cargo test --release   # 355 unit test (0 warning)
 cargo clippy --all-targets -- -D warnings   # CI: mọi cảnh báo = lỗi
 ```
 

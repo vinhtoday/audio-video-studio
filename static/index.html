@@ -919,7 +919,7 @@
       <div class="sub">Đa nền tảng · FFmpeg · nhiều audio · tự lặp chuỗi</div>
     </div>
     <div class="top-right">
-      <span class="pill" id="pill-queue"><span class="dot"></span>0 job đang chạy</span>
+      <span class="pill" id="pill-queue" title="Số job đang chạy/chờ trong hàng đợi"><span class="dot"></span><span id="pill-queue-text">0 job đang chạy</span></span>
       <span class="pill on" id="pill-server"><span class="dot"></span>Server sẵn sàng</span>
     </div>
   </div>
@@ -3739,7 +3739,7 @@
     const id = state.jobId;
     state.jobId = null;
     state.jobIds = [];
-    if (id) fetch(`/api/jobs/${id}`, { method: "DELETE" }).catch(() => {});
+    if (id) fetch(`/api/jobs/${id}`, { method: "DELETE" }).then(() => pollQueue(), () => {});
   }
 
   $("btn-preview").addEventListener("click", async () => {
@@ -4081,6 +4081,14 @@
     $("queue-hint").textContent =
       `Tối đa ${d.max_jobs} job chạy cùng lúc — đang chạy ${running}, đang chờ ${queued}.`;
     $("queue-cancel-all").style.display = running + queued > 0 ? "inline-flex" : "none";
+    // Pill "N job đang chạy" trên header: CÙNG nguồn dữ liệu và CÙNG lần cập
+    // nhật với thẻ hàng đợi — tính từ chính phản hồi GET /api/queue này (không
+    // tự đếm riêng). N = job đang chạy + đang chờ; có job chờ thì ghi thêm.
+    const pillText = $("pill-queue-text");
+    if (pillText) {
+      pillText.textContent = `${running + queued} job đang chạy` + (queued ? ` · ${queued} chờ` : "");
+      $("pill-queue").classList.toggle("on", running + queued > 0);
+    }
     list.innerHTML = "";
     if (!jobs.length) {
       list.innerHTML = '<div class="queue-empty">Chưa có job nào — job mới sẽ xếp hàng ở đây.</div>';
@@ -4168,6 +4176,8 @@
       await Promise.all(state.jobIds.map((id) => fetch(`/api/jobs/${id}/cancel`, { method: "POST" })));
     } catch {
       // Bỏ qua: poll sẽ tự phát hiện trạng thái.
+    } finally {
+      pollQueue(); // pill header + thẻ hàng đợi cập nhật ngay khi bấm Huỷ
     }
   });
 

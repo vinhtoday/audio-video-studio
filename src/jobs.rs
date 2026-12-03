@@ -1337,7 +1337,16 @@ pub async fn run_job(
         }
     }
 
-    store.update(&job_id, |j| j.status = JobStatus::Running).await;
+    // Chỉ chuyển Queued → Running (như acquire_job_slot/recompute_parent).
+    // KHÔNG ghi đè "cancelled": huỷ trong lúc chuẩn bị/ASR mà ở đây ghi lại
+    // Running thì token đã huỷ khiến pipeline dừng ở bước sau nhưng job cha
+    // không bao giờ được tính lại → kẹt ở "đang chạy", pill/hàng đợi vẫn báo 1.
+    store.update(&job_id, |j| {
+        if j.status == JobStatus::Queued {
+            j.status = JobStatus::Running;
+        }
+    })
+    .await;
     // C3: encoder thật sự dùng cho mọi pass cuối của job (đã chọn ở create_job).
     tracing::info!(job = %job_id, encoder = %options.audio().video_encoder().name(), "Encoder video của job");
 
