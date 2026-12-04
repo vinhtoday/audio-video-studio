@@ -3,7 +3,7 @@
 **Ghép audio radio vào video và xuất đồng loạt cho mọi nền tảng — TikTok, Reels, YouTube Shorts, Facebook, Instagram, Threads, X — chỉ bằng 1 cú bấm.**
 
 [![CI](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-0.6.0-6366f1)](RELEASE-0.6.0.md)
+[![Release](https://img.shields.io/badge/release-0.6.0-6366f1)](https://github.com/vinhtoday/audio-video-studio/releases)
 [![Downloads](https://img.shields.io/badge/tải-Windows%20%7C%20macOS%20%7C%20Linux-0ea5e9)](https://github.com/vinhtoday/audio-video-studio/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-334155)](LICENSE)
 
@@ -59,7 +59,7 @@ Mỗi bản phát hành có binary đã build cho 4 nền tảng ở trang **Rel
 | macOS Intel | `…-macos-x64.tar.gz` | như trên |
 | Linux x64 (Ubuntu 24.04+, Debian 13, Fedora 40+; glibc ≥ 2.39) | `…-linux-x64.tar.gz` | như trên |
 
-Mỗi gói gồm 1 thư mục cùng tên chứa: file thực thi, `presets_config.json` (mẫu — xoá cũng được), `README.md`, `LICENSE`, `RELEASE-<phiên bản>.md`. Frontend **nhúng sẵn trong binary**: chép riêng file thực thi sang thư mục khác vẫn đủ chức năng (kiểm bằng E2E `scripts/e2e_c5_relocate.py`). Mỗi release kèm `SHA256SUMS.txt` để đối chiếu file tải.
+Mỗi gói gồm 1 thư mục cùng tên chứa: file thực thi, `presets_config.json` (mẫu — xoá cũng được), `README.md`, `LICENSE`. Frontend **nhúng sẵn trong binary**: chép riêng file thực thi sang thư mục khác vẫn đủ chức năng (kiểm bằng E2E `scripts/e2e_c5_relocate.py`). Mỗi release kèm `SHA256SUMS.txt` để đối chiếu file tải.
 
 **Lần chạy đầu** app cần **FFmpeg + FFprobe** (mục dưới). Máy chưa có và đang có mạng → app tự tải bản ffmpeg chính thức về đặt cạnh file chạy (≈ 50–100 MB, từ gyan.dev / GitHub), không cần cài gì thêm. Không tải được (mạng chặn, thư mục chỉ đọc) → app in hướng dẫn cài đúng theo hệ điều hành, ghi thêm vào `error.log` cạnh file chạy rồi thoát.
 
@@ -276,25 +276,39 @@ C5: `scripts/e2e_c5_relocate.py` (45 — đóng gói bằng `scripts/package_rel
 
 B4: `scripts/e2e_b4_loop_trim.py` (64 — E2E backend: clip 4s lặp cho audio 15s, đo sai khác điểm ảnh giữa 2 khung tại điểm nối, crossfade phải thấp rõ so với cắt cứng; trim 5→17s của audio 25s ra 12.04s; 2 file trim khác nhau; chia phần sau trim; 6 case 400) và `scripts/e2e_b4_ui.py` (63 — Playwright: kéo tay chuột/cảm ứng → tổng cập nhật, bàn phím, ô `mm:ss.s`, xuất thật audio 25s trim còn 12s → file ra 12.0s, cắt im lặng, file 220MB, 375px).
 
-## 🔧 Nâng cấp bản 0.3 (24/11) — Thư viện mẫu chữ
+### Bộ script kiểm thử E2E (`scripts/`)
 
-- **🎨 12 mẫu chữ chuyên nghiệp — bấm là áp dụng**: Cổ điển · Tin nóng · Neon · Karaoke · Podcast · Chat radio · Thể thao · Retro 3D · Trích dẫn · Tối giản · Cảnh báo · Đêm muộn. Gallery trực quan ngay đầu tab Chữ overlay, xem trước cập nhật tức thì.
-- **Nền chữ (box)**: màu tuỳ chọn + độ đục 10–100% + đệm 4–48px — chính là kiểu banner tin nóng.
-- **Bóng đổ**: độ lệch 1–12px, màu tuỳ chọn.
-- **Độ rộng ký tự (letter-spacing)**: giãn chữ kiểu TIN NÓNG / ticker, 0–16px.
-- **VIẾT HOA** toàn bộ nội dung 1 checkbox.
-- **Lớp accent 2 màu (3D/neon)**: lớp chữ màu thứ 2 lệch dưới lớp chính — hiệu ứng Neon cyan, Retro hồng.
-- **Xem trước CSS đồng bộ 100%**: viền, nền, bóng, spacing, HOA, accent đều hiện đúng trong khung preview trước khi render.
-- Responsive: gallery tự 2 cột trên mobile 375px, không tràn ngang.
-- Kiểm chứng: **101 unit test** (7 test mới cho style) + E2E render thật verify pixel (accent cyan + box đỏ đều hiện trong frame output).
+Mọi script chạy từ **thư mục gốc repo** (nơi có `Cargo.toml`), sau khi đã build:
 
-## 🔧 Nâng cấp bản 0.2 (24/11)
+```bash
+cargo build --release
+python3 scripts/e2e_c3.py        # ví dụ
+```
 
-- **Cắt đúng giới hạn thời lượng nền tảng**: `max_duration_sec` của preset (TikTok 3:00, Instagram 1:30, X 2:20, Kênh riêng 1:00) giờ được áp dụng ở pass cuối — bản xuất dài đúng chuẩn, fade-out tính lại để kết thúc tại điểm cắt. Trước đây video xuất dài bằng audio, dễ bị nền tảng từ chối.
-- **UI cảnh báo trước khi render**: chọn preset có giới hạn mà audio dài hơn → hiện ngay "bản xuất sẽ được cắt còn 3:00 (đúng chuẩn nền tảng)".
-- **API nhận cả 2 dạng options**: dạng flat (`volume`, `fade_out`, `fast_mode` ở gốc — UI hiện tại) và dạng lồng (`"audio": {...}` — tiện client ngoài). Trước đây dạng lồng bị bỏ qua im lặng.
-- **Validate âm lượng & fade sớm**: `volume` ngoài 0–200% hay `fade_out` ngoài 0–5s trả HTTP 400 ngay, không còn mặc định ngầm.
-- **Whitelist hiệu ứng chuyển cảnh**: 18 transition xfade an toàn mọi bản ffmpeg 5/6/7; tên lạ bị chặn 400 kèm danh sách gợi ý thay vì để ffmpeg lỗi mơ hồ giữa chừng.
+CI chạy bộ C3+C4+C5 trên ubuntu và C5 trên macOS sau mỗi push/PR — media test tự sinh bằng ffmpeg, không cần máy phát triển.
+
+| Script | Kiểm gì | Cần |
+| --- | --- | --- |
+| `e2e_a1_audio_only.py` · `e2e_a2_output_name.py` · `e2e_a3_storage.py` | tách MP3, tên sản phẩm, giới hạn kho | server đang chạy ở `RVM_E2E_BASE` (mặc định :3201) |
+| `e2e_b2_split.py` · `e2e_b4_loop_trim.py` · `e2e_c2.py` · `e2e_c3.py` · `e2e_c4.py` | chia phần, loop mượt + trim, template/BGM, xem thử + encoder, chế độ ghép + hàng đợi | tự khởi server riêng (cổng 3204/3205/3213/3214), cần binary `target/release/radio-video-merger` |
+| `e2e_c5_relocate.py` | đóng gói + chép exe sang thư mục khác, `--check`, thiếu ffmpeg, zip. Phần "thiếu ffmpeg": 6a luôn chạy (RVM_FFMPEG_PATH trỏ file hỏng); 6b chỉ áp dụng trên máy không tự tải được ffmpeg (máy có mạng → app tự tải, 6b bỏ qua) | `zip`/`unzip`, `ffmpeg` trong PATH |
+| `e2e_templates.py` · `e2e_autosub.py` · `e2e_sweep.py` · `e2e_verify_fixes.py` · `e2e_multiaudio.py` | template, phụ đề tự động (cần mạng + khoá z.ai), quét preset, sửa lỗi cụ thể, nhiều audio | server đang chạy (`RVM_BASE`, mặc định :3000) |
+| `e2e_b4_ui.py` · `e2e_c2_ui.py` | giao diện thật (Playwright Chromium). `e2e_c2_ui.py` kiểm cả pill "N job đang chạy" trên header (bấm Xuất → hiện ≥ 1 trong 1 giây, bấm Huỷ → về 0 trong 1 giây, khớp thẻ hàng đợi) và slug template có Đ/đ | `pip install playwright && playwright install chromium` |
+| `package_release.sh` | đóng gói 1 bản phát hành (dùng bởi release.yml) | bash, `zip`/`tar` |
+| `verify_release_assets.py` | kiểm 4 gói phát hành: đủ 4 file + bit +x (dùng bởi job verify của release.yml) | python3 |
+| `make_media.py` | sinh media test cho bộ cũ | ffmpeg |
+| `check_index_js.py` | cú pháp JS của `static/index.html` + kiểm đơn vị hàm JS thuần (hiện: `sanitizeSlugCtpl` — "Kênh Radio Đêm" → `kenh-radio-dem`) | `node` |
+
+Biến môi trường cho E2E:
+
+- `RVM_BASE` / `RVM_E2E_BASE` — địa chỉ server mặc định cho script không tự khởi server.
+- `RVM_E2E_MEDIA` — thư mục media test (mặc định `<repo>/e2e_media`, tự sinh khi thiếu bằng ffmpeg; không commit). Máy thiếu Pillow hoặc font hệ thống thì `logo.png`/`cover.jpg`/`font.ttf` được bỏ qua với cảnh báo — chỉ bộ C2/C4-UI cần các file này.
+- `RVM_E2E_MEDIA_LEGACY` — thư mục media cho bộ cũ (mặc định `<repo>/e2e_media/legacy`, sinh bằng `make_media.py`).
+- `RVM_E2E_*_PORT` — cổng của server riêng từng bộ (3204, 3205, 3213, 3214…).
+
+Bộ cũ giai đoạn 0.4 (giữ làm lịch sử): `e2e_test.sh`, `e2e_phase2.sh`, `e2e_phase3.sh`, `e2e_ui_v2.sh`, `e2e_b2_ui.sh`, `e2e_ui.py`,
+`e2e_v04.py`, `e2e_viz_wave.py`, `e2e_deep_*.py` dùng `agent-browser`/`ensure_server.sh` và một số
+đường dẫn còn tính theo máy phát triển — có thể cần chỉnh trước khi chạy.
 
 ## 🔄 Phát hành bản mới (GitHub Actions)
 
@@ -302,11 +316,11 @@ B4: `scripts/e2e_b4_loop_trim.py` (64 — E2E backend: clip 4s lặp cho audio 1
 
 **Phát hành** (`.github/workflows/release.yml`) — quy trình:
 
-1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), viết `RELEASE-<version>.md`, cập nhật badge + mục Lịch sử phiên bản trong README.
+1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), cập nhật badge + ghi chú bản mới vào mục **Lịch sử phiên bản** trong README (repo chỉ có 1 file tài liệu duy nhất).
 2. Commit rồi đẩy tag trùng version: `git tag v0.6.0 && git push origin v0.6.0`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
-3. Workflow build `--release --locked` cho `linux-x64` (ubuntu-24.04), `windows-x64` (windows-2025), `macos-arm64` (macos-15), `macos-x64` (macos-15-intel); mỗi binary qua `--version` + `--check`. `scripts/package_release.sh` đóng gói zip/tar.gz (file chạy + `presets_config.json` + `README.md` + `LICENSE` + `RELEASE-<version>.md`); gói Linux được giải nén sang thư mục khác và chạy thử (`--check`, `GET /` so khớp `static/index.html`).
-4. GitHub Release `v<version>` tạo với 4 gói + `SHA256SUMS.txt`; nội dung = `RELEASE-<version>.md` + danh sách commit tự sinh.
-5. **Kiểm chứng chéo** (job `verify`): tải đúng 4 gói từ Release vừa tạo (không phải artifact nội bộ), đối chiếu SHA256 từng gói, kiểm mỗi gói đủ 5 file (`scripts/verify_release_assets.py`), rồi giải nén và chạy `--check` trên runner đúng nền tảng của từng gói — 4 nền tảng độc lập, fail sớm nếu gói hỏng.
+3. Workflow build `--release --locked` cho `linux-x64` (ubuntu-24.04), `windows-x64` (windows-2025), `macos-arm64` (macos-15), `macos-x64` (macos-15-intel); mỗi binary qua `--version` + `--check`. `scripts/package_release.sh` đóng gói zip/tar.gz (file chạy + `presets_config.json` + `README.md` + `LICENSE`); gói Linux được giải nén sang thư mục khác và chạy thử (`--check`, `GET /` so khớp `static/index.html`).
+4. GitHub Release `v<version>` tạo với 4 gói + `SHA256SUMS.txt`; nội dung = lời dẫn tới mục *Lịch sử phiên bản* trong README + danh sách commit tự sinh.
+5. **Kiểm chứng chéo** (job `verify`): tải đúng 4 gói từ Release vừa tạo (không phải artifact nội bộ), đối chiếu SHA256 từng gói, kiểm mỗi gói đủ 4 file (`scripts/verify_release_assets.py`), rồi giải nén và chạy `--check` trên runner đúng nền tảng của từng gói — 4 nền tảng độc lập, fail sớm nếu gói hỏng.
 
 Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.6.0 linux-x64 tar.gz dist`.
 
@@ -316,14 +330,26 @@ Mọi pull request đều qua CI trên 3 hệ điều hành (Ubuntu, Windows, ma
 
 1. **0 cảnh báo**: `cargo clippy --all-targets -- -D warnings` phải sạch (CI FAIL khi có bất kỳ cảnh báo nào).
 2. **Test pass**: `cargo test --release --locked` — đủ mọi test, không bỏ test.
-3. **E2E trước khi PR** khi đụng pipeline render / API / đóng gói: build `cargo build --release` rồi chạy tối thiểu `python3 scripts/e2e_c3.py`, `scripts/e2e_c4.py`, `scripts/e2e_c5_relocate.py` (CI cũng chạy đúng bộ này trên ubuntu; macOS chạy thêm `e2e_c5_relocate.py`). Xem hướng dẫn từng script trong [`scripts/README.md`](scripts/README.md).
+3. **E2E trước khi PR** khi đụng pipeline render / API / đóng gói: build `cargo build --release` rồi chạy tối thiểu `python3 scripts/e2e_c3.py`, `scripts/e2e_c4.py`, `scripts/e2e_c5_relocate.py` (CI cũng chạy đúng bộ này trên ubuntu; macOS chạy thêm `e2e_c5_relocate.py`). Hướng dẫn từng script ở mục *Kiểm thử* bên trên (bảng bộ E2E + biến môi trường).
 4. **Không commit** media test (`e2e_media/`, `e2e_run/`), dữ liệu runtime (`library/`, `workspace/`, `settings.json`), file build (`target/`, `dist/`) hay **bất kỳ token/mật khẩu nào** — dùng biến môi trường.
 5. Phát hành chỉ bằng tag `v<phiên bản>` sau khi CI xanh; không force-push `main` (giữ lịch sử tuyến tính).
 6. **Quyền file**: mọi file nguồn (`.rs`, `.html`, `.md`, `.toml`, `.json`, `.yml`, `.png`…) để mode `100644`; chỉ script `.sh` là `100755`. Trên Windows/WSL, git hay báo đổi quyền oan (mọi file thành 100755) — đặt `git config core.fileMode false` để git bỏ qua thay đổi quyền; cần sửa quyền trong index thì dùng `git update-index --chmod=-x <file>` (hoặc `--chmod=+x` cho script `.sh`). Kiểm bằng `git ls-files -s | awk '$1=="100755"'` (chỉ còn script `.sh`).
 
 ## 🔒 Bảo mật
 
-Báo lỗi bảo mật: mở **GitHub Security Advisories** (tab Security → Report a vulnerability) thay vì issue công khai. App chạy local và xử lý media trên chính máy người dùng; ngoại lệ duy nhất gửi dữ liệu ra ngoài là tính năng phụ đề tự động (xem [Phụ đề tự động chạy thế nào](#-phụ-đề-tự-động-chạy-thế-nào)) — tắt nó nếu không muốn dùng. Không dán token/mật khẩu vào issue, code hay lịch sử commit; token GitHub chỉ cần quyền tối thiểu (Contents/Workflows: Read and write) và nên revoke ngay khi hết việc.
+### Báo lỗi bảo mật
+
+Vui lòng **không mở issue công khai** cho lỗ hổng bảo mật. Dùng **GitHub Security Advisories** của repo này (tab **Security → Report a vulnerability**) để báo cáo riêng tư — phản hồi trong vòng vài ngày.
+
+### Phạm vi — dữ liệu đi đâu
+
+App chạy local và xử lý media trên chính máy người dùng. Ngoại lệ duy nhất gửi dữ liệu ra ngoài là tính năng **phụ đề tự động (ASR)** — gửi đoạn audio tới dịch vụ nhận dạng giọng nói online của z.ai (xem [Phụ đề tự động chạy thế nào](#-phụ-đề-tự-động-chạy-thế-nào)) — tắt tính năng này nếu không muốn dùng.
+
+### Quy tắc với thông tin xác thực (credentials)
+
+- Không commit token, mật khẩu, khoá API vào code, issue hoặc lịch sử commit.
+- Token GitHub cho việc đóng góp chỉ cần quyền tối thiểu (Contents / Workflows: *Read and write*), đặt hạn dùng ngắn và **revoke ngay khi hết việc**.
+- Nếu token đã lộ (dán vào chat, commit nhầm…): revoke ngay trong GitHub → Settings → Developer settings, rồi xoá lịch sử chứa nó.
 
 ## ⚙️ Cấu hình preset
 
@@ -365,12 +391,258 @@ MIT — xem [LICENSE](LICENSE).
 
 ## Lịch sử phiên bản
 
-- **Bản 0.6.0 (02/12)** — Bản đầu tiên có **binary chạy sẵn** (Windows x64, macOS arm64/x64, Linux x64) qua GitHub Actions Release · `--check` / `--version` · kiểm ffmpeg lúc khởi động in hướng dẫn cài theo hệ điều hành + `error.log` · gói C2 (template kênh, BGM/ducking/loudnorm, mẫu tên), C3 (xem thử 10 giây, encoder GPU), C4 (chế độ ghép + hàng đợi) vào bản chính thức · 351 unit test, 0 warning, clippy `-D warnings` trong CI. Chi tiết: [`RELEASE-0.6.0.md`](RELEASE-0.6.0.md).
-- **Bản 0.5.0** — A1 Tách âm thanh MP3 · A2 Tên sản phẩm · A3 Giới hạn lưu trữ kho video. Chi tiết: [`RELEASE-0.5.0.md`](RELEASE-0.5.0.md).
+- **Bản 0.6.0 (02/12)** — Bản đầu tiên có **binary chạy sẵn** (Windows x64, macOS arm64/x64, Linux x64) qua GitHub Actions Release · `--check` / `--version` · kiểm ffmpeg lúc khởi động in hướng dẫn cài theo hệ điều hành + `error.log` · gói C2 (template kênh, BGM/ducking/loudnorm, mẫu tên), C3 (xem thử 10 giây, encoder GPU), C4 (chế độ ghép + hàng đợi) vào bản chính thức · 351 unit test, 0 warning, clippy `-D warnings` trong CI. Chi tiết: khối **Bản 0.6.0 — chi tiết** bên dưới.
+- **Bản 0.5.0** — A1 Tách âm thanh MP3 · A2 Tên sản phẩm · A3 Giới hạn lưu trữ kho video. Chi tiết: khối **Bản 0.5.0 — chi tiết** bên dưới.
 - **Bản 0.5.0 + B4 (01/12)** — **Loop mượt**: crossfade tại điểm nối khi lặp (`loop_crossfade_sec`, đơn vị lặp `xfade(C[f:D], C[0:f])`, tự giảm/tắt khi chuỗi ngắn) · **Trim audio**: 2 tay kéo trên dạng sóng + ô `mm:ss.s`, nghe thử, cắt im lặng đầu/cuối (`POST /api/audio-silence`), `atrim` trước khi nối, mọi độ dài tính sau trim · 263 unit test, E2E `scripts/e2e_b4_loop_trim.py` (64) + Playwright `scripts/e2e_b4_ui.py` (63).
 - **Bản 0.5.0 + B3 (28/11)** — Giao diện v2 (CSS/JS làm mới) · rà lại `src/`: gộp 3 chỗ tính độ dài output và 2 runner `silencedetect` trùng nhau thành một, `cargo clippy` sạch lỗi · kiểm giao diện tự động `scripts/e2e_b2_ui.sh` (105) + `scripts/e2e_ui_v2.sh` (25).
 - **Bản 0.5.0 + B1/B2 (28/11)** — B1 hoàn thiện (xem trước WYSIWYG, tiến độ không lùi, ghi nhớ cấu hình `rvm-settings`, `RVM_DATA_DIR`, xuất stereo) · **B2 Tự chia phần** khi audio vượt `max_duration_sec` (thuật toán ở `src/split.rs`, E2E `scripts/e2e_b2_split.py`, kiểm UI `scripts/e2e_b2_ui.sh`).
-- **Bản 0.4** — rà soát mã nguồn + visualizer sóng âm, thanh tiến độ, chất lượng encode. Chi tiết: [`RELEASE-0.4.md`](RELEASE-0.4.md).
+- **Bản 0.4** — rà soát mã nguồn + visualizer sóng âm, thanh tiến độ, chất lượng encode. Chi tiết: khối **Bản 0.4 — chi tiết** bên dưới.
+- **Bản 0.3 (24/11)** — Thư viện **12 mẫu chữ chuyên nghiệp** (Cổ điển · Tin nóng · Neon · Karaoke · Podcast · Chat radio · Thể thao · Retro 3D · Trích dẫn · Tối giản · Cảnh báo · Đêm muộn) + nền chữ, bóng đổ, letter-spacing, VIẾT HOA, lớp accent 2 màu; xem trước CSS đồng bộ 100%.
+- **Bản 0.2 (24/11)** — Cắt đúng `max_duration_sec` của preset (fade-out tính lại để kết thúc tại điểm cắt), UI cảnh báo trước khi render, API nhận cả dạng flat + lồng, validate âm lượng/fade sớm, whitelist 18 transition xfade.
+
+Ghi chú đầy đủ từng bản (gộp từ các file `RELEASE-*.md` cũ):
+
+<details>
+<summary><strong>Bản 0.6.0 — chi tiết</strong></summary>
+
+## Bản 0.6.0 — Tải về chạy ngay + Template kênh · Xem thử · Chế độ ghép & Hàng đợi
+
+Bản đầu tiên có **binary chạy sẵn** cho Windows x64, macOS (Apple Silicon và Intel) và Linux x64 —
+không cần cài Rust. Kèm theo là 3 nhóm tính năng lớn đã hoàn thiện trên nhánh 0.5.0 (C2, C3, C4),
+mỗi nhóm có unit test + E2E thật.
+
+#### 📦 Tải bản chạy sẵn (C5)
+
+- Trang **Releases** có 4 gói: `radio-video-studio-0.6.0-{windows-x64.zip, macos-arm64.tar.gz,
+  macos-x64.tar.gz, linux-x64.tar.gz}` + `SHA256SUMS.txt`. Mỗi gói gồm file thực thi, `presets_config.json`
+  (mẫu), `README.md`, `LICENSE`, file này. Frontend nhúng trong binary — chép riêng file thực thi đi
+  nơi khác vẫn chạy đủ chức năng.
+- Build tự động bằng GitHub Actions khi đẩy tag `v*` (`.github/workflows/release.yml`); CI
+  (`.github/workflows/ci.yml`) chạy build + test + `clippy -D warnings` trên 3 hệ điều hành cho mọi PR.
+- **ffmpeg**: nếu máy chưa có và có mạng, app tự tải bản chính thức về cạnh file chạy; không được thì
+  in hướng dẫn cài **đúng theo hệ điều hành** (winget/choco/gyan.dev, brew, apt/dnf/pacman), ghi
+  `error.log` cạnh file chạy rồi thoát.
+- Cờ mới: `--check` (phiên bản app, đường dẫn + phiên bản ffmpeg/ffprobe, encoder dùng được, preset,
+  thư mục dữ liệu, giới hạn kho, `RVM_MAX_JOBS`, cổng — thoát ngay) và `--version` / `-V`.
+- Chạy từ thư mục khác: `presets_config.json` và `bin/` ffmpeg được tìm ở thư mục chạy rồi cạnh file exe.
+
+#### C2 — Template kênh · Nhạc nền · Chuẩn hoá âm lượng · Mẫu đặt tên
+
+- **Template kênh**: lưu/tải/xuất/nhập toàn bộ tuỳ chọn (kể cả logo, font) — `GET/PUT/DELETE /api/templates/{slug}`.
+- **Nhạc nền (BGM)** với ducking sidechain, fade-in/out, trộn stereo; **loudnorm** 1 hoặc 2 lượt (mặc định −14 LUFS).
+- **Mẫu đặt tên** `{ten} {preset} {ngay} {phan}` (+ `{stt}` ở C4), `GET /api/name-tokens`.
+
+#### C3 — Bản xem thử 10 giây · Encoder phần cứng
+
+- **Xem thử 10 giây** đúng chuỗi filter bản xuất (khung, chữ, phụ đề, watermark, visualizer, BGM), khung cạnh
+  dài 540, libx264 ultrafast, không vào kho, tự xoá sau 10 phút — `POST /api/preview`.
+- **Encoder GPU**: dò lúc khởi động (`ffmpeg -encoders` + thử encode 1 khung), UI chọn Tự động / CPU /
+  từng GPU, GPU lỗi giữa chừng tự thử lại bằng libx264 (`GET /api/encoders`).
+
+#### C4 — Chế độ ghép · Hàng đợi
+
+- **Cách xử lý nhiều file**: Nối tiếp (cũ) · 1 audio × N video · N audio × 1/N video (ghép cặp theo thứ tự);
+  mỗi biến thể là 1 job, đặt tên bằng thẻ `{stt}` hoặc bảng CSV/TSV "tên nguồn → tên sản phẩm"; cảnh báo
+  tổng số file + dung lượng ước tính trước khi xuất.
+- **Hàng đợi** `RVM_MAX_JOBS` (1–4, mặc định 1), trạng thái `queued` + vị trí, `GET /api/queue`,
+  huỷ từng job / huỷ tất cả / **Thử lại** job lỗi (`POST /api/jobs/{id}/retry`), kiểm đĩa + giới hạn kho
+  trước khi xếp hàng.
+
+#### Kiểm thử
+
+| Bộ | Kết quả |
+| --- | --- |
+| `cargo test --release` | **351/351 pass**, 0 warning |
+| `cargo clippy --all-targets -- -D warnings` | sạch (đặt thành điều kiện CI) |
+| `actionlint` 1.7.12 + shellcheck 0.11.0 trên `ci.yml`, `release.yml` | 0 lỗi |
+| E2E `scripts/e2e_c5_relocate.py` (đóng gói, chép exe sang thư mục khác, `--check`, thiếu ffmpeg, zip) | **45/45 pass** |
+| Hồi quy C3 (`e2e_c3.py`) / C4 (`e2e_c4.py`) | 24/24 · 33/33 |
+
+#### Chưa kiểm chứng được trên máy phát triển
+
+- **Ghi chú lúc viết**: GitHub Actions chưa chạy thật (tag `v0.6.0` được đẩy sau đó) — workflow chỉ kiểm bằng
+  `actionlint` + shellcheck; các bước build được mô phỏng thủ công trên Linux (đóng gói + chạy thử bằng đúng
+  script `scripts/package_release.sh`).
+- Chưa chạy binary **Windows / macOS thật** (chỉ build Linux x64 tại chỗ); macOS x64 dùng runner `macos-15-intel`.
+- GPU thật chưa chạy thử (máy không có GPU) — bảng tham số encoder đối chiếu mã nguồn FFmpeg, E2E dùng encoder giả.
+- Binary chưa ký số (SmartScreen/Gatekeeper sẽ cảnh báo lần đầu).
+
+#### Hạn chế đã biết
+
+- Bản Linux cần glibc ≥ 2.39 (build trên Ubuntu 24.04); distro cũ hơn phải build từ source.
+- MP3 cố định 320 kbps / 44,1 kHz; watermark/chữ overlay không áp dụng cho MP3.
+- ASR phụ đề tự động vẫn là dịch vụ online duy nhất (z.ai) — ngoài ra mọi thứ chạy trên máy.
+
+</details>
+<details>
+<summary><strong>Bản 0.5.0 — chi tiết (A1 · A2 · A3)</strong></summary>
+
+## Bản 0.5.0 — A1 · A2 · A3
+
+Ba tính năng lớn theo yêu cầu, mỗi tính năng có **unit test + E2E thật** (chạy
+server, tạo job qua HTTP, kiểm file output bằng ffprobe).
+
+> Ghi chú minh bạch: commit `2c46e75` (đầu bản 0.5.0) nhắc "A1 tách audio"
+> trong thông điệp nhưng mã nguồn lúc đó chưa kèm phần A1. Bản này là nơi A1
+> được hiện thực hoá đầy đủ và kiểm chứng — kèm 16 kiểm thức E2E riêng.
+
+#### A1 — Tách âm thanh (MP3)
+
+Preset **"Tách âm thanh (MP3)"** cuối danh sách preset: xuất MP3 từ audio đã
+ghép, không kèm video.
+
+- Encode `libmp3lame` **320 kbps, 44,1 kHz, stereo**.
+- Áp dụng đúng **âm lượng + fade-out** như bản video (cùng bộ lọc `-af`).
+- Chọn **riêng preset này thì không cần upload video** — xuất podcast/audiobook
+  từ nhiều file audio nối tiếp không cần video nền.
+- Kết hợp với preset video: zip chứa cả `.mp3` + `.mp4`; tên file
+  `<Tên sản phẩm>_audio_only.mp3` theo quy tắc đặt tên chung.
+- Tải về với `Content-Type: audio/mpeg` đúng chuẩn, tên tiếng Việt giữ nguyên
+  dấu qua `filename*` RFC 6266.
+- Xem trước tên file (preview) hiện đúng đuôi `.mp3`.
+
+**E2E:** 16/16 pass (`scripts/e2e_a1_audio_only.py`) — job chỉ-audio, mime,
+bitrate, 44.1kHz stereo, không stream video, độ dài khớp nguồn, zip phối hợp,
+preview tên, chặn job thiếu audio.
+
+#### A2 — Tên sản phẩm
+
+File xuất ra mang đúng tên người dùng nhập (đã có từ commit đầu bản 0.5.0):
+
+- 1 preset → `<tên>.mp4`; nhiều preset → `<tên>_<preset>.mp4` + zip `<tên>.zip`.
+- Làm sạch an toàn: NFC, ≤100 ký tự, xoá ký tự cấm Windows/macOS/Linux, né tên
+  đặt biệt `CON`/`PRN`/`NUL`…
+- Tuỳ chọn **bỏ dấu tiếng Việt**: `Kem chống nắng` → `Kem-chong-nang`.
+- Trùng tên trong kho → tự thành ` (2)`, ` (3)` — không bao giờ ghi đè.
+- Header tải về `filename` (ASCII fallback) + `filename*` (UTF-8 RFC 6266).
+
+#### A3 — Giới hạn lưu trữ kho video
+
+Kho output không phình to vô hạn:
+
+- Mặc định **5 GB / 200 file**; sửa trong UI (thanh dung lượng) hoặc
+  `settings.json`; env `RVM_LIBRARY_MAX_GB` / `RVM_LIBRARY_MAX_FILES` ghi đè.
+- Vượt ngưỡng → **tự xoá file cũ nhất** (sau mỗi job + lúc khởi động), không
+  đụng file job đang chạy; file đơn lớn hơn giới hạn được giữ lại + cảnh báo.
+- **Kiểm tra đĩa trước render**: cần trống `tổng input × 3` — thiếu thì từ chối
+  job với số GB còn thiếu (statvfs trên Linux/macOS, API Windows).
+- Thanh dung lượng trong UI: cảnh báo màu ≥ 80%, nút **Dọn ngay** xoá về 70%
+  có xác nhận.
+- API `GET/PUT /api/settings` (validate 1–500 GB / 10–5000 file).
+
+#### Kiểm thử
+
+| Bộ | Kết quả |
+| --- | --- |
+| `cargo test --release` | **191/191 pass**, 0 warning (thêm 3 unit test A1: resolve preset, args MP3, max duration) |
+| E2E A1 (`e2e_a1_audio_only.py`) | **16/16 pass** |
+| E2E A2 (`e2e_a2_output_name.py`) | pass (từ commit đầu bản) |
+| E2E A3 (`e2e_a3_storage.py`) | pass (từ commit đầu bản) |
+
+#### Thay đổi kỹ thuật
+
+- `presets.rs`: preset `audio_only` + `is_audio_only()`; `RenderTarget` fps=0.
+- `ffmpeg.rs`: `build_mp3_args()` — `-vn -map 0:a:0 -c:a libmp3lame -b:a 320k`.
+- `jobs.rs`: `render_audio_only()` (1 ffmpeg, tiến độ theo out_time); pipeline
+  tách 3 nhóm fixed/originals/audio-only; `has_original` loại A1 khỏi kiểm tra
+  kích thước clip.
+- `routes.rs`: cho job chỉ-audio không cần video; `mime_for()` theo đuôi file
+  cho mọi route tải/xem; preview tên dùng `preset_filename_ext`.
+- `naming.rs`: `preset_filename_ext()` (đuôi tuỳ chọn; A1 → `.mp3`).
+- `static/index.html`: chip preset "Tách âm thanh (MP3) — MP3 · 320 kbps";
+  `canExport()` bỏ yêu cầu video khi chỉ chọn A1; gợi ý "cần thêm" cập nhật.
+- `docs/`: 3 screenshot mới (dark/light/mobile) nén JPEG (~100 KB/ảnh, giảm
+  ~6 MB so với bản 0.4).
+
+#### Hạn chế đã biết
+
+- MP3 cố định 320 kbps / 44,1 kHz (chưa có tuỳ chọn bitrate).
+- Watermark/chữ overlay không áp dụng cho MP3 (không có khung hình).
+- ASR phụ đề tự động vẫn là dịch vụ online duy nhất (không đổi từ 0.4).
+
+</details>
+<details>
+<summary><strong>Bản 0.4 — chi tiết (rà soát mã nguồn + visualizer)</strong></summary>
+
+## Bản 0.4 — Rà soát mã nguồn + Visualizer
+
+Bản này tập trung **kiểm tra lại toàn bộ src**, sửa bug thật (mỗi bug có test
+hồi quy), và thêm nhóm tính năng "sóng âm + thanh tiến độ + chất lượng encode".
+
+#### Bug đã sửa (có test hồi quy)
+
+| # | Bug | Sửa |
+|---|-----|-----|
+| 1 | **Fade-out sai mốc** khi `volume ≠ 100` hoặc khi video bị cắt theo `max_duration_sec` (afade tính trên thời lượng audio gốc) | Tính lại `out_duration = min(max_duration, audio_duration)` rồi mới đặt `afade=t=out:st=…` |
+| 2 | **Upload font bị trỏ nhầm sang file text** (chữ đè dùng font hệ thống dù người dùng đã upload font) | `FontChoice::resolve(&uploads)` chọn đúng file font theo thứ tự ưu tiên |
+| 3 | **Cỡ phụ đề không theo px thật** (PlayRes ≠ kích thước khung → chữ to/nhẹ sai tỉ lệ) | ASS sinh với `PlayResX/Y = kích thước khung`, `font_size` là px thật; mặc định 52 px @1080 |
+| 4 | **Letter-spacing bị "ô vuông" (tofu)** với font thiếu U+200A | Chèn ký tự giãn theo metric thật của font (hair → thin → space; bỏ nếu không có glyph) |
+| 5 | **Letter-spacing không giãn khoảng trắng giữa các từ** | `space_out` chèn gap sau mọi ký tự thường, bỏ sau khoảng trắng/XUỐNG DÒNG/ZWJ/variation selector (giữ nguyên emoji ghép) |
+| 6 | **Đồ thị lọc chỉ có logo** dựa vào auto-connect của ffmpeg | Gán nhãn tường minh `[v0]`, `[viz]`, `[pbar]`… |
+| 7 | **Thoát ngay lúc khởi động** nếu ffmpeg chưa có (sidecar auto-download chưa kịp chạy) | `ffmpeg::ensure_bins()` — resolve + `-version` + hint cài đặt |
+| 8 | **UI gửi `fast_mode`/`quality`** mà backend không đọc | Thêm alias serde `fast_mode`, `quality` trên `JobOptions` |
+| 9 | **Phụ đề/watermark đè lên visualizer** ở preset có vùng an toàn | Reserve visualizer = `viz + inset` an toàn của preset |
+| 10 | **Link GitHub giữ chỗ** (`https://github.com/`) | Trỏ về repo thật `vinhtoday/audio-video-studio` |
+| 11 | Comment lỗi ký tự (garbled) trong ffmpeg.rs | Viết lại tiếng Việt chuẩn UTF-8 |
+
+#### Tính năng mới
+
+- **Visualizer sóng âm** (wave/bars/spectrum) chạy theo audio thật, màu + độ
+  cao + độ mờ tuỳ chỉnh, đặt trên/dưới/giữa. Sóng vẽ ở 1/5 độ phân giải rồi
+  phóng bicubic — dải sáng dày kiểu neon thay vì nét 1 px vô hình.
+- **Thanh tiến độ** chạy theo thời lượng audio (E2E: 864 px @0.6 s → 7776 px @5.4 s).
+- **Chất lượng encode**: Nhanh (`veryfast`/CRF 26/128k) — Cân bằng (CRF 23/192k)
+  — Cao (`slow`/CRF 18/256k).
+- **Kịch bản cảnh chữ** (`[00:05-00:20] Nội dung`): backend + unit test sẵn,
+  chưa có nút trên UI.
+- Khung `FrameCtx` chuẩn hoá mọi tính toán toạ độ theo tỉ lệ 1080.
+
+#### Kiểm chứng
+
+- `cargo test --release`: **156/156 pass** (trong đó 40+ test hồi quy cho các bug trên).
+- E2E render thật qua HTTP (preset TikTok 1080×1920, video 6 s + audio sine):
+  **15/15 PASS** — text overlay, phụ đề đúng vị trí, thanh tiến độ, fade-out
+  RMS 0.084 → 0.0090, visualizer sóng ≈ 2.940–4.076 px màu neon trong vùng đo
+  (trước bản sửa: 0 px).
+
+#### Chưa làm (hậu bị cho bản 0.5)
+
+- Chuẩn hoá âm lượng loudnorm 2-pass; ảnh bìa + Ken Burns (đã có hàm
+  `cover_fit_filters`, chưa nối vào pipeline); chia phần tại đoạn im lặng.
+- CORS đang permissive → nên kiểm tra Origin; giới hạn job song song;
+  SIGTERM; `spawn_blocking` cho các gọi fs đồng bộ; zip > 4 GB guard.
+- UI: nút kịch bản cảnh chữ, kéo-thả, tiến độ upload, khôi phục job sau reload,
+  xem trước vùng an toàn; bars/spectrum chưa render thử thật.
+
+</details>
+<details>
+<summary><strong>Bản 0.3 — chi tiết (thư viện mẫu chữ)</strong></summary>
+
+## Bản 0.3 (24/11) — Thư viện mẫu chữ
+
+- **🎨 12 mẫu chữ chuyên nghiệp — bấm là áp dụng**: Cổ điển · Tin nóng · Neon · Karaoke · Podcast · Chat radio · Thể thao · Retro 3D · Trích dẫn · Tối giản · Cảnh báo · Đêm muộn. Gallery trực quan ngay đầu tab Chữ overlay, xem trước cập nhật tức thì.
+- **Nền chữ (box)**: màu tuỳ chọn + độ đục 10–100% + đệm 4–48px — chính là kiểu banner tin nóng.
+- **Bóng đổ**: độ lệch 1–12px, màu tuỳ chọn.
+- **Độ rộng ký tự (letter-spacing)**: giãn chữ kiểu TIN NÓNG / ticker, 0–16px.
+- **VIẾT HOA** toàn bộ nội dung 1 checkbox.
+- **Lớp accent 2 màu (3D/neon)**: lớp chữ màu thứ 2 lệch dưới lớp chính — hiệu ứng Neon cyan, Retro hồng.
+- **Xem trước CSS đồng bộ 100%**: viền, nền, bóng, spacing, HOA, accent đều hiện đúng trong khung preview trước khi render.
+- Responsive: gallery tự 2 cột trên mobile 375px, không tràn ngang.
+- Kiểm chứng: **101 unit test** (7 test mới cho style) + E2E render thật verify pixel (accent cyan + box đỏ đều hiện trong frame output).
+
+</details>
+<details>
+<summary><strong>Bản 0.2 — chi tiết</strong></summary>
+
+## Bản 0.2 (24/11) — Cắt đúng giới hạn nền tảng
+
+- **Cắt đúng giới hạn thời lượng nền tảng**: `max_duration_sec` của preset (TikTok 3:00, Instagram 1:30, X 2:20, Kênh riêng 1:00) giờ được áp dụng ở pass cuối — bản xuất dài đúng chuẩn, fade-out tính lại để kết thúc tại điểm cắt. Trước đây video xuất dài bằng audio, dễ bị nền tảng từ chối.
+- **UI cảnh báo trước khi render**: chọn preset có giới hạn mà audio dài hơn → hiện ngay "bản xuất sẽ được cắt còn 3:00 (đúng chuẩn nền tảng)".
+- **API nhận cả 2 dạng options**: dạng flat (`volume`, `fade_out`, `fast_mode` ở gốc — UI hiện tại) và dạng lồng (`"audio": {...}` — tiện client ngoài). Trước đây dạng lồng bị bỏ qua im lặng.
+- **Validate âm lượng & fade sớm**: `volume` ngoài 0–200% hay `fade_out` ngoài 0–5s trả HTTP 400 ngay, không còn mặc định ngầm.
+- **Whitelist hiệu ứng chuyển cảnh**: 18 transition xfade an toàn mọi bản ffmpeg 5/6/7; tên lạ bị chặn 400 kèm danh sách gợi ý thay vì để ffmpeg lỗi mơ hồ giữa chừng.
+
+</details>
 
 ## C2 — Template kênh · Nhạc nền + ducking · Chuẩn hoá âm lượng · Mẫu đặt tên
 
@@ -448,6 +720,6 @@ Test: `cargo test --release` (ghép cặp, đặt tên, bảng sai dòng, trùng
 - **Chạy từ thư mục khác**: `presets_config.json` tìm ở CWD rồi cạnh exe (`presets::find_config_file`); `bin/` ffmpeg tìm ở CWD rồi cạnh exe (`ffmpeg::bin_search_dirs`); thư mục dữ liệu mặc định cạnh exe (M8). Bước tự tải ffmpeg của sidecar đặt binary cạnh file exe (không phụ thuộc CWD).
 - **Kiểm ffmpeg lúc khởi động** (`ffmpeg::ensure_bins`): thiếu → hướng dẫn cài đúng theo hệ điều hành (`ffmpeg_install_hint`: Windows winget/choco/gyan.dev, macOS brew, Linux apt/dnf/pacman) + lý do bước tự tải thất bại + gợi ý `RVM_FFMPEG_PATH`; ghi `error.log` cạnh file chạy (người nhấp đúp Windows không kịp đọc stderr); thoát 1.
 - **`--check`**: phiên bản app, OS/arch, đường dẫn file chạy, ffmpeg/ffprobe (đường dẫn đầy đủ + dòng đầu `-version`), encoder dùng được + encoder "Tự động", số preset + file cấu hình, thư mục dữ liệu, giới hạn kho, `RVM_MAX_JOBS`, cổng/host — thoát 0, không tạo thư mục, không bind, không mở trình duyệt; log ở mức warn để stdout chỉ có kết quả. `--version` / `-V`.
-- **Version** 0.6.0 (`Cargo.toml` + Cargo.lock), `RELEASE-0.6.0.md`, README: tải bản chạy sẵn, cài ffmpeg theo hệ điều hành, bảng biến môi trường, khắc phục sự cố, quy trình phát hành.
+- **Version** 0.6.0 (`Cargo.toml` + Cargo.lock), README: tải bản chạy sẵn, cài ffmpeg theo hệ điều hành, bảng biến môi trường, khắc phục sự cố, quy trình phát hành.
 
 Test: `cargo test --release` (351 pass, 0 warning; 13 unit test C5: hướng dẫn theo OS, thông báo thiếu ffmpeg, thư mục `bin/`, `which_in_path`, tìm file cấu hình, cờ CLI, `VideoEncoder::display`) · `cargo clippy --all-targets -- -D warnings` sạch · `actionlint` + shellcheck trên 2 workflow · `python3 scripts/e2e_c5_relocate.py` (45/45) · hồi quy C3 (24/24) và C4 (33/33).

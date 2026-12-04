@@ -93,9 +93,10 @@ def main():
     rep.check(exe_member.mode & 0o111 == 0o111, "file thực thi có bit +x trong tar.gz", oct(exe_member.mode))
     for f in ["presets_config.json", "README.md", "LICENSE"]:
         rep.check(f"{pkg_name}/{f}" in members, f"tar.gz chứa {f}")
-    notes = f"{pkg_name}/RELEASE-{VERSION}.md"
-    rep.check((notes in members) == (ROOT / f"RELEASE-{VERSION}.md").is_file(),
-              f"tar.gz chứa RELEASE-{VERSION}.md đúng khi file tồn tại")
+    files_in_pkg = {n.split("/", 1)[1] for n in members if "/" in n}
+    rep.check(files_in_pkg == {"radio-video-merger", "presets_config.json", "README.md", "LICENSE"},
+              "gói chứa đúng 4 file (thực thi + presets_config.json + README.md + LICENSE)",
+              ", ".join(sorted(files_in_pkg)))
 
     exe_dir = far / pkg_name
     exe = exe_dir / "radio-video-merger"

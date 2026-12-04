@@ -3,12 +3,12 @@ name: Release
 # Push tag `v<version>` (vd `v0.6.0`, phải trùng `version` trong Cargo.toml):
 #   1. build --release cho 4 nền tảng (Windows x64, macOS arm64 + x64, Linux x64)
 #   2. đóng gói mỗi nền tảng thành 1 gói zip/tar.gz: file thực thi +
-#      presets_config.json (mẫu) + README.md + LICENSE + RELEASE-<version>.md
+#      presets_config.json (mẫu) + README.md + LICENSE
 #   3. tạo GitHub Release, đính kèm 4 gói + SHA256SUMS.txt; nội dung release
-#      lấy từ RELEASE-<version>.md (nếu có) + danh sách commit tự sinh.
+#      sinh tự động (generate_release_notes) + lời dẫn tới README.
 #   4. KIỂM CHỨNG CHÉO: job `verify` tải đúng 4 gói từ GitHub Release vừa
 #      tạo (không phải artifact nội bộ), đối chiếu SHA256, kiểm mỗi gói đủ
-#      5 file, giải nén và chạy `--check` trên runner đúng nền tảng của gói.
+#      4 file, giải nén và chạy `--check` trên runner đúng nền tảng của gói.
 # `workflow_dispatch` (chạy tay): chỉ build + đóng gói, xuất gói ra Artifacts
 # để kiểm tra mà không tạo release.
 on:
@@ -193,16 +193,12 @@ jobs:
           name: release-packages
           path: dist
 
-      - name: Ghi chú release từ RELEASE-<version>.md
+      - name: Ghi chú release (lời dẫn tới README)
         shell: bash
         run: |
           set -euo pipefail
           V="${{ needs.prepare.outputs.version }}"
-          if [ -f "RELEASE-$V.md" ]; then
-            cp "RELEASE-$V.md" notes.md
-          else
-            printf '# Radio Video Studio %s\n\nXem CHANGELOG trong repository.\n' "$V" > notes.md
-          fi
+          printf '# Radio Video Studio %s\n\nGhi chú chi tiết từng phiên bản: mục *Lịch sử phiên bản* trong README.md.\n' "$V" > notes.md
           head -5 notes.md
 
       - name: Tạo release + đính kèm gói
@@ -216,7 +212,7 @@ jobs:
           make_latest: true
 
   # Kiểm chứng chéo: tải ĐÚNG 4 gói từ GitHub Release vừa tạo (không phải
-  # artifact nội bộ), đối chiếu SHA256, kiểm mỗi gói đủ 5 file, rồi giải nén
+  # artifact nội bộ), đối chiếu SHA256, kiểm mỗi gói đủ 4 file, rồi giải nén
   # gói của nền tảng mình và chạy --check trên chính runner đó.
   verify:
     name: Kiểm chứng gói (${{ matrix.name }})
@@ -268,7 +264,7 @@ jobs:
         shell: bash
         run: cd dl && sha256sum -c SHA256SUMS.txt
 
-      - name: Mỗi gói đủ 5 file (thực thi + presets + README + LICENSE + RELEASE)
+      - name: Mỗi gói đủ 4 file (thực thi + presets + README + LICENSE)
         shell: bash
         run: python3 scripts/verify_release_assets.py dl "${{ needs.prepare.outputs.version }}"
 

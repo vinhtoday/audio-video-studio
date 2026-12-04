@@ -6,8 +6,8 @@
 #
 # Gói `radio-video-studio-<version>-<nền tảng>.(zip|tar.gz)` gồm 1 thư mục
 # cùng tên chứa: file thực thi, `presets_config.json` (mẫu), `README.md`,
-# `LICENSE` và `RELEASE-<version>.md` nếu có. Binary tải qua Artifacts mất bit
-# thực thi nên script tự đặt lại quyền 755.
+# `LICENSE`. Binary tải qua Artifacts mất bit thực thi nên script tự đặt lại
+# quyền 755.
 set -euo pipefail
 
 if [ "$#" -ne 5 ]; then
@@ -34,12 +34,6 @@ mkdir -p "$STAGE/$PKG" "$OUT"
 OUT_ABS=$(cd "$OUT" && pwd)
 install -m 755 "$EXE" "$STAGE/$PKG/"
 cp "$ROOT/presets_config.json" "$ROOT/README.md" "$ROOT/LICENSE" "$STAGE/$PKG/"
-# Ghi chú bản phát hành đi kèm nếu có (cùng file dùng làm nội dung GitHub Release).
-if [ -f "$ROOT/RELEASE-$VERSION.md" ]; then
-  cp "$ROOT/RELEASE-$VERSION.md" "$STAGE/$PKG/"
-else
-  echo "Lưu ý: không có RELEASE-$VERSION.md — gói không kèm ghi chú bản." >&2
-fi
 
 case "$FORMAT" in
   zip)

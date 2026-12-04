@@ -6,8 +6,8 @@ Dùng: python3 scripts/verify_release_assets.py <thư_mục_chứa_gói> <versio
 
 Với mỗi gói radio-video-studio-<version>-{linux-x64,macos-arm64,macos-x64,
 windows-x64} trong thư mục:
-1. đủ đúng 5 file: file thực thi (radio-video-merger[.exe]),
-   presets_config.json, README.md, LICENSE, RELEASE-<version>.md;
+1. đủ đúng 4 file: file thực thi (radio-video-merger[.exe]),
+   presets_config.json, README.md, LICENSE;
 2. file thực thi còn bit +x (tar.gz đọc mode; zip đọc external_attr như
    Info-ZIP lưu).
 
@@ -32,7 +32,7 @@ PLATFORMS = ["linux-x64", "macos-arm64", "macos-x64", "windows-x64"]
 def check_package(d: str, v: str, platform: str) -> str | None:
     pkg = f"radio-video-studio-{v}-{platform}"
     exe = "radio-video-merger.exe" if platform == "windows-x64" else "radio-video-merger"
-    need = {exe, "presets_config.json", "README.md", "LICENSE", f"RELEASE-{v}.md"}
+    need = {exe, "presets_config.json", "README.md", "LICENSE"}
     if platform == "windows-x64":
         path = os.path.join(d, f"{pkg}.zip")
         with zipfile.ZipFile(path) as z:
@@ -64,7 +64,7 @@ def main() -> int:
             print(f"  ✗ {err}")
             bad += 1
         else:
-            print(f"  ✓ radio-video-studio-{v}-{p}: đủ 5 file, bit +x OK")
+            print(f"  ✓ radio-video-studio-{v}-{p}: đủ 4 file, bit +x OK")
     print(f"=== {len(PLATFORMS) - bad}/{len(PLATFORMS)} gói PASS ===")
     return 1 if bad else 0
 
