@@ -2062,10 +2062,13 @@ mod tests {
 
         // Đường dẫn tuyệt đối: nhận nhưng cảnh báo.
         let abs = outside.join("video_000.mp3");
-        let inputs = format!(
-            r#"{{"videos":[{{"path":"{}"}}],"audios":[{{"path":"media/audio_000.mp3"}}]}}"#,
-            abs.display()
-        );
+        // Dựng JSON bằng serde_json (không format! thủ công): đường dẫn tuyệt đối trên
+        // Windows chứa '\' — nhét thẳng vào chuỗi JSON sẽ thành escape không hợp lệ.
+        let inputs = serde_json::json!({
+            "videos": [{"path": abs.display().to_string()}],
+            "audios": [{"path": "media/audio_000.mp3"}],
+        })
+        .to_string();
         let (p, _) = parse_project(&doc(&inputs, &default_options())).unwrap();
         let issues = p.validate(&root);
         assert!(issues.is_ok(), "{issues:?}");

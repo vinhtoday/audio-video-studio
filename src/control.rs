@@ -823,7 +823,11 @@ mod tests {
             .await;
         let writer = store.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(60)).await;
+            // Đợi đủ lâu TRƯỚC khi đổi trạng thái để keep-alive (40 ms) chắc chắn kịp phát
+            // trên mọi nền tảng: độ phân giải timer của Windows (~15,6 ms) khiến mỗi vòng
+            // poll 5 ms thực tế kéo dài hơn, idle chỉ cộng theo thời gian logic — 500 ms
+            // cho idle có thời gian vượt ngưỡng keep-alive trước sự kiện đầu tiên.
+            tokio::time::sleep(Duration::from_millis(500)).await;
             writer
                 .update(&id, |j| {
                     j.status = JobStatus::Running;
