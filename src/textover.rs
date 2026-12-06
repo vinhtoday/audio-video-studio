@@ -333,6 +333,44 @@ pub struct SubtitleOptions {
     /// Màu viền cho kiểu "neon" (mặc định xanh neon).
     #[serde(default = "default_neon")]
     pub outline_color: String,
+    /// F3: engine ASR cho phụ đề tự động — "local" (whisper.cpp, mặc định,
+    /// không gửi audio ra ngoài) hoặc "online" (dịch vụ z.ai).
+    #[serde(default = "default_asr_engine")]
+    pub asr_engine: String,
+    /// F3: model whisper (tiny | base | small | medium), chỉ dùng cho local.
+    #[serde(default = "default_asr_model")]
+    pub asr_model: String,
+    /// F3: ngôn ngữ nhận dạng ("vi" mặc định, "auto" = tự phát hiện).
+    #[serde(default = "default_asr_lang")]
+    pub asr_lang: String,
+    /// F3: karaoke theo từ (cần mốc từ; không có → phụ đề thường + ghi chú).
+    #[serde(default)]
+    pub karaoke: bool,
+    /// F3: màu phần đã đọc / chưa đọc của karaoke ("#rrggbb").
+    #[serde(default = "default_karaoke_read")]
+    pub karaoke_read_color: String,
+    #[serde(default = "default_karaoke_unread")]
+    pub karaoke_unread_color: String,
+}
+
+fn default_asr_engine() -> String {
+    "local".into()
+}
+
+fn default_asr_model() -> String {
+    crate::asr::DEFAULT_MODEL_ID.into()
+}
+
+fn default_asr_lang() -> String {
+    crate::asr::DEFAULT_LANGUAGE.into()
+}
+
+fn default_karaoke_read() -> String {
+    "#ffd500".into()
+}
+
+fn default_karaoke_unread() -> String {
+    "#ffffff".into()
 }
 
 impl Default for SubtitleOptions {
@@ -346,6 +384,12 @@ impl Default for SubtitleOptions {
             style: String::new(),
             position: TextPosition::Bottom,
             outline_color: default_neon(),
+            asr_engine: default_asr_engine(),
+            asr_model: default_asr_model(),
+            asr_lang: default_asr_lang(),
+            karaoke: false,
+            karaoke_read_color: default_karaoke_read(),
+            karaoke_unread_color: default_karaoke_unread(),
         }
     }
 }
@@ -1378,6 +1422,9 @@ pub fn subtitle_style(
         fontname: font.ass_fontname(),
         fontsize: (s.font_size as f64 * frame.scale_factor()).round().max(8.0) as u32,
         primary: subtitle::ass_style_color(&s.color),
+        // Karaoke dùng SecondaryColour làm màu phần CHƯA đọc; mặc định đen
+        // như mọi bản render trước.
+        secondary: "&H000000FF".into(),
         outline_color,
         bold: true,
         alignment,

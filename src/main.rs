@@ -17,6 +17,17 @@ mod datadir;
 mod encoder;
 mod preview;
 mod merge;
+mod project;
+mod cli;
+mod access;
+mod control;
+mod bodylimit;
+mod asr;
+mod assets;
+mod asrjob;
+mod caption;
+mod cues;
+mod thumb;
 
 use encoder::EncoderChoice;
 use jobs::JobStore;
@@ -26,15 +37,13 @@ use tokio::signal::ctrl_c;
 #[cfg(unix)]
 use tokio::signal::unix::{signal, SignalKind};
 
-/// Frontend nhúng thẳng vào binary bằng include_str!.
-static STATIC_INDEX: &str = include_str!("../static/index.html");
-
 /// Tên hiển thị của app (in ở `--check`, `--version`).
 const APP_TITLE: &str = "Radio Video Studio";
 
 /// Tham số dòng lệnh (C5):
 /// - `--check` — chẩn đoán (ffmpeg, encoder, thư mục dữ liệu…) rồi thoát.
 /// - `--version` / `-V` — in phiên bản rồi thoát.
+/// - `render` / `validate <project.json>` — CLI headless (xem `cli.rs`).
 ///
 /// Tham số lạ bị bỏ qua (app không nhận tham số nào khác).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -75,6 +84,14 @@ fn listen_host() -> std::net::IpAddr {
 
 #[tokio::main]
 async fn main() {
+    // CLI headless: `render` / `validate <project.json>` chạy pipeline rồi
+    // thoát — không mở server, không mở trình duyệt, không đụng kho video.
+    // Nhận biết bằng đối số ĐẦU TIÊN nên mọi tham số khác giữ nguyên hành vi cũ.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(args.first().map(String::as_str), Some("render") | Some("validate")) {
+        std::process::exit(cli::run(&args).await);
+    }
+
     let cli = CliArgs::parse(std::env::args().skip(1));
     init_tracing(cli.check);
 
@@ -170,6 +187,17 @@ async fn main() {
     // (hoặc IP cụ thể) trước khi chạy.
     let (port, host) = (listen_port(), listen_host());
     let addr = std::net::SocketAddr::from((host, port));
+    // F2: bind ra ngoài máy này mà chưa đặt token API thì bất kỳ ai trong mạng
+    // cũng tạo/xoá job được — cảnh báo to, không chặn (người dùng có thể chủ ý).
+    let access = access::AccessConfig::from_env();
+    if !host.is_loopback() && !access.token_required() {
+        let banner = "!".repeat(72);
+        tracing::warn!(
+            "{banner}\nCẢNH BÁO: server đang lắng nghe trên {host} (không phải 127.0.0.1) mà CHƯA đặt \
+             token API. Mọi máy trong mạng đều gọi được /api/* (tạo job, xoá file trong kho). \
+             Đặt RVM_API_TOKEN=<chuỗi bí mật> rồi khởi động lại để bảo vệ.\n{banner}"
+        );
+    }
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(l) => l,
         Err(e) => {
@@ -189,6 +217,13 @@ async fn main() {
         host.to_string()
     };
     println!("{APP_TITLE} {} đang chạy tại: http://{display_host}:{port}", env!("CARGO_PKG_VERSION"));
+    // F2: trạng thái bảo vệ API (không bao giờ in token).
+    if access.token_required() {
+        println!("API token         : BẬT — /api/* cần Authorization: Bearer <token> (trừ /api/health)");
+    }
+    if access.cors_enabled() {
+        println!("CORS              : {}", access.origins().join(", "));
+    }
     println!("Nhấn Ctrl+C để tắt.");
 
     // Tự mở trình duyệt (không chết nếu thất bại, ví dụ server không có GUI).
@@ -289,6 +324,11 @@ async fn run_check(state: &AppState, data_dir: &std::path::Path) -> i32 {
         settings.max_gb, settings.max_files
     );
     println!(
+        "Kho dự án         : tối đa {} dự án / {} GB media (RVM_PROJECTS_MAX_GB)",
+        project::MAX_PROJECTS,
+        project::projects_max_gb()
+    );
+    println!(
         "Hàng đợi          : tối đa {} job chạy cùng lúc (RVM_MAX_JOBS)",
         state.store.max_jobs()
     );
@@ -296,6 +336,19 @@ async fn run_check(state: &AppState, data_dir: &std::path::Path) -> i32 {
         "Cổng / máy chủ    : {}:{} (RVM_HOST, RVM_PORT)",
         listen_host(),
         listen_port()
+    );
+    // F2: token/CORS — chỉ in trạng thái, không bao giờ in token.
+    let access = access::AccessConfig::from_env();
+    println!(
+        "API token         : {} (RVM_API_TOKEN)",
+        if access.token_required() { "BẬT — /api/* cần Bearer token" } else { "tắt — không yêu cầu" }
+    );
+    println!(
+        "CORS              : {} (RVM_CORS_ORIGINS)",
+        match access.origins() {
+            [] => "tắt".to_string(),
+            origins => origins.join(", "),
+        }
     );
     0
 }

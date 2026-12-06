@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Kiểm các khối <script> nội tuyến của static/index.html bằng `node`:
-1. cú pháp từng khối (`node --check`);
-2. kiểm đơn vị các hàm JS thuần (trích nguồn hàm từ index.html rồi chạy thật).
-Dùng: python3 scripts/check_index_js.py [đường_dẫn_index.html]"""
+"""Kiểm JavaScript của giao diện (sau khi tách module) bằng `node`:
+1. cú pháp từng module ES trong `static/js/` (`node --check`, qua bản .mjs);
+2. kiểm đơn vị các hàm JS thuần (trích nguồn hàm từ module rồi chạy thật).
+Dùng: python3 scripts/check_index_js.py [thư_mục_static]"""
 import json
 import pathlib
 import re
 import subprocess
 import sys
 
-src = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else str(pathlib.Path(__file__).resolve().parent.parent / "static" / "index.html")).read_text(encoding="utf-8")
+static = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else str(pathlib.Path(__file__).resolve().parent.parent / "static"))
+js_dir = static / "js"
 outdir = pathlib.Path(__file__).resolve().parent.parent / "e2e_run" / "js_check"
 outdir.mkdir(parents=True, exist_ok=True)
 
@@ -44,36 +45,44 @@ for (const [input, want] of cases) {
 process.exit(bad ? 1 : 0);
 """
 
+modules = sorted(js_dir.glob("*.js"))
+if not modules:
+    print(f"✗ không tìm thấy module nào trong {js_dir}")
+    sys.exit(1)
 
+# Nguồn hàm `function name(…) { … }` viết thụt lề 2 cách trong một module.
 def function_source(name):
-    """Nguồn của `function name(…) { … }` viết thụt lề 2 cách trong index.html."""
-    start = src.find(f"  function {name}(")
-    if start < 0:
-        return None
-    end = src.find("\n  }\n", start)
-    if end < 0:
-        return None
-    return src[start + 2:end + 4]
+    for p in modules:
+        src = p.read_text(encoding="utf-8")
+        start = src.find(f"  function {name}(")
+        if start < 0:
+            continue
+        end = src.find("\n  }\n", start)
+        if end < 0:
+            return None
+        return src[start + 2:end + 4]
+    return None
 
-
-blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", src, re.S)
+# 1. Cú pháp: node --check với phần mở rộng .mjs (module ES).
 ok = True
-for i, body in enumerate(blocks):
-    p = outdir / f"block_{i}.js"
-    p.write_text(body, encoding="utf-8")
-    r = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True)
+for p in modules:
+    dst = outdir / (p.stem + ".mjs")
+    dst.write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
+    r = subprocess.run(["node", "--check", str(dst)], capture_output=True, text=True)
     status = "OK" if r.returncode == 0 else "LỖI"
     ok &= r.returncode == 0
-    print(f"khối {i}: {len(body.splitlines())} dòng — {status}")
+    n = len(p.read_text(encoding="utf-8").splitlines())
+    print(f"{p.name}: {n} dòng — {status}")
     if r.returncode != 0:
         print(r.stderr)
-print(f"=== {len(blocks)} khối script: {'OK' if ok else 'CÓ LỖI'} ===")
+print(f"=== {len(modules)} module ES: {'OK' if ok else 'CÓ LỖI'} ===")
 
+# 2. Kiểm đơn vị hàm thuần.
 unit_ok = True
 for name, cases in UNIT.items():
     code = function_source(name)
     if code is None:
-        print(f"✗ không trích được hàm {name}() từ index.html")
+        print(f"✗ không trích được hàm {name}() từ static/js/")
         unit_ok = False
         continue
     p = outdir / f"unit_{name}.js"

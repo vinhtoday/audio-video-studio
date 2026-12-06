@@ -1,0 +1,217 @@
+// queue.js — Hàng đợi (C4): polling tiến độ, vẽ thẻ job, nút xem/tải/huỷ.
+
+import { bindAuthDownload } from "./api.js";
+import { $, formatDuration, openVideoModal, toast } from "./ui.js";
+import { state } from "./state.js";
+import { poll } from "./projects.js";
+  const STATUS_TEXT = {
+    queued: "Chờ…", running: "Đang chạy…", done: "Xong ✓",
+    error: "Lỗi", cancelled: "Đã huỷ",
+  };
+
+  // Đơn vị đếm job con: "file" khi có phần chia (B2), không thì "preset".
+  /** Đơn vị đếm job con: "file" khi có phần chia (B2), không thì "preset". */
+  export function childUnit(children) {
+    return (children || []).some((c) => c.part) ? "file" : "preset";
+  }
+
+  /** Vẽ thẻ job con (output từng preset) trong thẻ job cha. */
+  export function renderChildren(children) {
+    const list = $("child-list");
+    list.innerHTML = "";
+    for (const c of children) {
+      // B2: khoá job con — `<preset>.phanN` khi chia phần, không thì preset_id.
+      const key = c.key || c.preset_id;
+      const row = document.createElement("div");
+      row.className = "child-row" + (c.status === "done" ? " done" : "") + (c.status === "error" ? " error" : "");
+
+      const label = document.createElement("div");
+      label.className = "c-label";
+      label.textContent = c.label;
+      if (c.part) {
+        // Khoảng audio của phần này trên audio gốc: "0:00–8:20".
+        const range = document.createElement("span");
+        range.className = "c-range";
+        range.textContent = ` · ${formatDuration(c.part.start)}–${formatDuration(c.part.end)}`;
+        label.appendChild(range);
+      }
+      row.appendChild(label);
+
+      const bar = document.createElement("div");
+      bar.className = "c-bar";
+      const fill = document.createElement("div");
+      fill.className = "c-fill";
+      fill.style.width = `${Math.round(c.progress || 0)}%`;
+      bar.appendChild(fill);
+      row.appendChild(bar);
+
+      const status = document.createElement("div");
+      status.className = "c-status";
+      status.textContent = STATUS_TEXT[c.status] || c.status;
+      row.appendChild(status);
+
+      if (c.status === "done" && c.filename) {
+        // C4: job con có thể thuộc job anh em (chế độ ghép) — URL theo job của nó.
+        const jid = c.jobId || state.jobId;
+        const view = document.createElement("button");
+        view.type = "button";
+        view.className = "out-view-btn";
+        view.textContent = "▶ Xem";
+        view.title = "Xem video ngay trong app";
+        view.addEventListener("click", () => {
+          openVideoModal(
+            `Xem trước — ${c.label}`,
+            `/api/jobs/${jid}/stream/${encodeURIComponent(key)}`,
+            `/api/jobs/${jid}/download/${encodeURIComponent(key)}`,
+          );
+        });
+        row.appendChild(view);
+        const dl = document.createElement("a");
+        dl.className = "c-dl";
+        bindAuthDownload(dl, `/api/jobs/${jid}/download/${encodeURIComponent(key)}`);
+        dl.textContent = "Tải ↓";
+        row.appendChild(dl);
+      } else {
+        const spacer = document.createElement("div");
+        row.appendChild(spacer);
+      }
+      if (c.error) {
+        const err = document.createElement("div");
+        err.className = "c-err";
+        err.textContent = c.error;
+        row.appendChild(err);
+      }
+      list.appendChild(row);
+    }
+  }
+
+  // ======================================================= C4: hàng đợi
+  let queueTimer = null;
+  const QUEUE_STATUS = {
+    queued: "Chờ", running: "Đang chạy", done: "Xong ✓", error: "Lỗi", cancelled: "Đã huỷ",
+  };
+  /** Bắt đầu/nạp lại vòng polling hàng đợi. */
+  export async function pollQueue() {
+    let d;
+    try {
+      const res = await fetch("/api/queue");
+      if (!res.ok) return;
+      d = await res.json();
+    } catch { return; }
+    renderQueue(d);
+    const active = (d.jobs || []).some((j) => j.status === "queued" || j.status === "running");
+    if (active && !queueTimer) queueTimer = window.setInterval(pollQueue, 1500);
+    if (!active && queueTimer) {
+      window.clearInterval(queueTimer);
+      queueTimer = null;
+    }
+  }
+  function renderQueue(d) {
+    const list = $("queue-list");
+    if (!list) return;
+    const jobs = (d.jobs || []).slice(0, 12);
+    const running = (d.jobs || []).filter((j) => j.status === "running").length;
+    const queued = (d.jobs || []).filter((j) => j.status === "queued").length;
+    $("queue-hint").textContent =
+      `Tối đa ${d.max_jobs} job chạy cùng lúc — đang chạy ${running}, đang chờ ${queued}.`;
+    $("queue-cancel-all").style.display = running + queued > 0 ? "inline-flex" : "none";
+    // Pill "N job đang chạy" trên header: CÙNG nguồn dữ liệu và CÙNG lần cập
+    // nhật với thẻ hàng đợi — tính từ chính phản hồi GET /api/queue này (không
+    // tự đếm riêng). N = job đang chạy + đang chờ; có job chờ thì ghi thêm.
+    const pillText = $("pill-queue-text");
+    if (pillText) {
+      pillText.textContent = `${running + queued} job đang chạy` + (queued ? ` · ${queued} chờ` : "");
+      $("pill-queue").classList.toggle("on", running + queued > 0);
+    }
+    list.innerHTML = "";
+    if (!jobs.length) {
+      list.innerHTML = '<div class="queue-empty">Chưa có job nào — job mới sẽ xếp hàng ở đây.</div>';
+      return;
+    }
+    for (const j of jobs) {
+      const row = document.createElement("div");
+      row.className = "q-row " + j.status;
+      const chip = document.createElement("span");
+      chip.className = "q-chip " + j.status;
+      chip.textContent = QUEUE_STATUS[j.status] || j.status;
+      if (j.status === "queued" && j.queue_pos) chip.textContent += ` ${j.queue_pos}`;
+      row.appendChild(chip);
+      const label = document.createElement("span");
+      label.className = "q-label";
+      label.textContent = j.label || (j.preview ? "Bản xem thử" : "Job");
+      row.appendChild(label);
+      const bar = document.createElement("span");
+      bar.className = "q-bar";
+      const fill = document.createElement("i");
+      fill.style.width = `${Math.round(j.progress || 0)}%`;
+      bar.appendChild(fill);
+      row.appendChild(bar);
+      const pct = document.createElement("span");
+      pct.className = "q-pct";
+      pct.textContent = `${Math.round(j.progress || 0)}%`;
+      row.appendChild(pct);
+      if (j.status === "queued" || j.status === "running") {
+        row.appendChild(queueBtn("✖ Huỷ", `/api/jobs/${j.id}/cancel`, "POST", false));
+      } else if (j.status === "error") {
+        row.appendChild(queueBtn("↻ Thử lại", `/api/jobs/${j.id}/retry`, "POST", true));
+        row.appendChild(queueBtn("Xoá", `/api/jobs/${j.id}`, "DELETE", false));
+      } else {
+        row.appendChild(queueBtn("Xoá", `/api/jobs/${j.id}`, "DELETE", false));
+      }
+      list.appendChild(row);
+    }
+  }
+  function queueBtn(text, url, method, isRetry) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "q-btn";
+    b.textContent = text;
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        const res = await fetch(url, { method });
+        if (!res.ok) {
+          const d = await res.json().catch(() => null);
+          toast((d && d.error) || "Không làm được.", "err");
+          b.disabled = false;
+          return;
+        }
+        if (isRetry) toast("Đã xếp lại job vào hàng đợi.", "info");
+      } catch {
+        b.disabled = false;
+        return;
+      }
+      pollQueue();
+    });
+    return b;
+  }
+  $("queue-cancel-all").addEventListener("click", async () => {
+    if (!window.confirm("Huỷ MỌI job đang chờ + đang chạy?")) return;
+    try {
+      const res = await fetch("/api/queue/cancel-all", { method: "POST" });
+      const d = await res.json();
+      toast(`Đã huỷ ${d.cancelled || 0} job.`, "info");
+    } catch { /* bỏ qua */ }
+    pollQueue();
+  });
+
+  export function finishPolling() {
+    if (state.pollTimer) {
+      window.clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
+    $("btn-cancel").style.display = "none";
+  }
+
+  $("btn-cancel").addEventListener("click", async () => {
+    if (!state.jobIds.length) return;
+    try {
+      // C4: huỷ MỌI job của lần xuất (chế độ ghép có nhiều job anh em).
+      await Promise.all(state.jobIds.map((id) => fetch(`/api/jobs/${id}/cancel`, { method: "POST" })));
+    } catch {
+      // Bỏ qua: poll sẽ tự phát hiện trạng thái.
+    } finally {
+      pollQueue(); // pill header + thẻ hàng đợi cập nhật ngay khi bấm Huỷ
+    }
+  });
+

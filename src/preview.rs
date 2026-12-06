@@ -441,7 +441,7 @@ pub async fn run_preview(
         match cut {
             Err(_) if store.was_cancelled(&job_id).await => return,
             Err(e) => tracing::warn!(job = %job_id, "Bản xem thử: cắt đoạn audio cho ASR lỗi: {e}"),
-            Ok(()) => match jobs::generate_srt_auto(&win_wav, plan.len, &parent_token).await {
+            Ok(()) => match jobs::generate_srt_auto(&win_wav, plan.len, &jobs::asr_render_opts(&options.subtitle), &parent_token).await {
                 Ok(srt) => {
                     match shift_srt_file(&srt, plan.start).await {
                         Ok(p) => uploads.subtitle = Some(p),

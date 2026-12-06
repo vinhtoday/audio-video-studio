@@ -85,6 +85,14 @@ pub fn settings_path() -> PathBuf {
     data_dir().join("settings.json")
 }
 
+/// CLI headless (`render`): chốt thư mục dữ liệu sang một thư mục TẠM để
+/// `workspace/` (file trung gian của job) và `settings.json` không đụng thư
+/// mục dữ liệu thật của app — kho video vì thế không bao giờ bị ghi vào. Chỉ
+/// có tác dụng khi `data_dir()` chưa được gọi; trả về false nếu đã chốt rồi.
+pub fn override_data_dir(dir: impl Into<PathBuf>) -> bool {
+    CACHE.set(dir.into()).is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

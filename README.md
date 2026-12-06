@@ -3,11 +3,11 @@
 **Ghép audio radio vào video và xuất đồng loạt cho mọi nền tảng — TikTok, Reels, YouTube Shorts, Facebook, Instagram, Threads, X — chỉ bằng 1 cú bấm.**
 
 [![CI](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-0.6.0-6366f1)](https://github.com/vinhtoday/audio-video-studio/releases)
+[![Release](https://img.shields.io/badge/release-0.8.0-6366f1)](https://github.com/vinhtoday/audio-video-studio/releases)
 [![Downloads](https://img.shields.io/badge/tải-Windows%20%7C%20macOS%20%7C%20Linux-0ea5e9)](https://github.com/vinhtoday/audio-video-studio/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-334155)](LICENSE)
 
-Web app chạy local (Rust + Axum + FFmpeg): **tải bản chạy sẵn** về (Windows / macOS / Linux — không cần cài Rust), mở trình duyệt, dùng. Toàn bộ xử lý video/audio chạy trên máy bạn. **Ngoại lệ duy nhất:** tính năng **phụ đề tự động (ASR)** gửi đoạn audio tới dịch vụ nhận dạng giọng nói online của z.ai (xem [Phụ đề tự động chạy thế nào](#-phụ-đề-tự-động-chạy-thế-nào)) — nếu không bật tính năng này thì không có file nào rời khỏi máy.
+Web app chạy local (Rust + Axum + FFmpeg): **tải bản chạy sẵn** về (Windows / macOS / Linux — không cần cài Rust), mở trình duyệt, dùng. Toàn bộ xử lý video/audio chạy trên máy bạn. Tính năng **phụ đề tự động (ASR)** mặc định chạy **local bằng whisper.cpp** — audio không rời máy (xem [Phụ đề tự động chạy thế nào](#-phụ-đề-tự-động-chạy-thế-nào)); chỉ khi bạn chủ động chọn engine **online** thì audio mới được gửi tới dịch vụ nhận dạng z.ai.
 
 ![Giao diện tối](docs/screenshot-dark.png)
 
@@ -21,7 +21,8 @@ Web app chạy local (Rust + Axum + FFmpeg): **tải bản chạy sẵn** về (
 | 🔀 **Chuyển cảnh** | xfade giữa các clip: fade / smoothleft / circleopen / dissolve, thời lượng 0–1s. |
 | 🎞️ **3 chế độ khớp khung** | Che lấp (crop) · viền đen (pad) · nền mờ (blur). |
 | ✍️ **Chữ overlay** | Tiêu đề chương trình: font hệ thống hoặc upload `.ttf`/`.otf`, cỡ/màu/viền, vị trí trên/giữa/dưới, hẹn giờ hiện từ–đến. Escape an toàn `:` `'` `\` `%` + UTF-8 tiếng Việt. |
-| 💬 **Phụ đề burn-in** | **Tự động nhận diện giọng nói (ASR — dùng dịch vụ online)** sinh phụ đề — hoặc dùng tệp `.srt` sẵn. Màu hex tự đổi sang ASS `&H00BBGGRR&`. |
+| 🖼 **Tệp đi kèm đăng bài** | Mỗi output sinh sẵn **ảnh bìa `.jpg`** (tự chọn khung nét nhất hoặc theo giây, vẽ được chữ tiêu đề), **caption `.txt`** (biến `{ten}`/`{kenh}`/…, hashtag tự `#` bỏ trùng, cắt theo giới hạn từng nền tảng lấy từ `captions_config.json` sửa được) và **ghi công nguồn audio** (chỉ nguồn thực dùng sau trim/chia phần, cảnh báo giấy phép CC-BY/NC không chặn). |
+| 💬 **Phụ đề burn-in** | **Tự động nhận diện giọng nói (ASR — mặc định chạy local bằng whisper.cpp, không gửi audio ra ngoài)** sinh phụ đề — hoặc dùng tệp `.srt` sẵn. Karaoke theo từ (ASS `\kf`) khi có mốc từ. Màu hex tự đổi sang ASS `&H00BBGGRR&`. |
 | 💧 **Watermark** | Tên kênh (text) hoặc logo PNG/JPG/WEBP; 5 vị trí, độ đục, lề; chế độ **di chuyển 4 góc chống crop**; tự né **safe-zone** từng nền tảng. |
 | 🎚️ **Audio** | Âm lượng 0–200%, fade-out cuối bài, chế độ nhanh (giữ codec). Bật lớp overlay thì fast-mode tự tắt (filter buộc re-encode) — UI cảnh báo ngay. |
 | 👀 **Xem trước trực tiếp** | Khung đúng tỉ lệ preset + safe-zone + chữ + watermark render bằng CSS ngay trong app, chưa cần ffmpeg. |
@@ -75,7 +76,7 @@ Kiểm tra máy đã sẵn sàng chưa (không tạo thư mục, không mở tr�
 ```
 
 ```text
-Radio Video Studio 0.6.0 — kiểm tra cài đặt
+Radio Video Studio 0.8.0 — kiểm tra cài đặt
 Hệ điều hành      : linux x86_64
 File chạy         : /opt/radio-video-studio/radio-video-merger
 ffmpeg           : /usr/bin/ffmpeg — ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
@@ -130,6 +131,9 @@ Sau khi cài, **mở cửa sổ terminal mới** để PATH cập nhật rồi c
 | `RVM_FFMPEG_PATH` / `RVM_FFPROBE_PATH` | — | Đường dẫn ffmpeg/ffprobe đặt chỗ khác; phải đặt **cả hai** và file phải tồn tại. |
 | `RUST_LOG` | `radio_video_merger=info` | Bộ lọc log, vd `debug`, `radio_video_merger=debug`. |
 | `RVM_FAKE_GPU_ENCODERS` | — | **Chỉ để test** trên máy không GPU: giả bộ dò thấy encoder (vd `h264_nvenc`). |
+| `RVM_PROJECTS_MAX_GB` | `10` | Giới hạn dung lượng kho dự án (`projects/`), 1–1000 GB; ngoài khoảng → dùng mặc định + cảnh báo log. Tối đa 50 dự án. |
+| `RVM_API_TOKEN` | trống = tắt | Bật token cho API: mọi `/api/*` (trừ `/api/health`) yêu cầu `Authorization: Bearer <token>`. UI hỏi token một lần khi nhận 401. Xem [docs/API.md](docs/API.md). |
+| `RVM_CORS_ORIGINS` | trống = tắt | Origin được phép gọi API chéo origin, cách nhau bằng dấu phẩy (vd `http://localhost:5173`). Không dùng `*`. |
 
 ```bash
 RVM_PORT=8080 ./radio-video-merger            # đổi cổng (mặc định 3000)
@@ -140,17 +144,20 @@ RVM_MAX_PARALLEL=2 ./radio-video-merger       # giới hạn render song song tr
 RVM_FFMPEG_PATH=/path/ffmpeg \
 RVM_FFPROBE_PATH=/path/ffprobe ./radio-video-merger   # ffmpeg đặt chỗ khác
 RVM_DATA_DIR=/path/to/data ./radio-video-merger       # đặt chỗ lưu dữ liệu
+
+# Để một ứng dụng khác (vd trình dựng ở localhost:5173) điều khiển engine:
+RVM_API_TOKEN='<chuỗi bí mật>' RVM_CORS_ORIGINS='http://localhost:5173' ./radio-video-merger
 ```
 
 ### Thư mục dữ liệu
 
-`settings.json`, `library/` (kho video đã xuất), `workspace/` (job đang chạy) và `templates/` (template kênh) nằm trong **thư mục chứa file exe**. Thay đổi bằng `RVM_DATA_DIR` (đường dẫn đang dùng in ra lúc khởi động và trong `--check`).
+`settings.json`, `library/` (kho video đã xuất), `workspace/` (job đang chạy), `templates/` (template kênh) và `projects/` (kho dự án đã lưu) nằm trong **thư mục chứa file exe**. Thay đổi bằng `RVM_DATA_DIR` (đường dẫn đang dùng in ra lúc khởi động và trong `--check`).
 
 Tương thích ngược: nếu thư mục hiện hành (nơi bạn gọi lệnh) đã có `library/` hoặc `workspace/` từ bản cũ mà thư mục exe chưa có, app dùng thư mục hiện hành và ghi cảnh báo trong log — kho video cũ không bị mất. Muốn chuyển hẳn sang thư mục exe: đặt `RVM_DATA_DIR`, hoặc di chuyển `library/` + `workspace/` + `settings.json` sang đó rồi xoá bản cũ.
 
 `presets_config.json` được tìm ở thư mục hiện hành trước, rồi thư mục chứa file exe (nên bản phát hành chạy từ thư mục nào cũng đọc được file mẫu đi kèm).
 
-Frontend nhúng thẳng trong binary — 1 file chạy được, không cần nginx, không cần thư mục `static/`.
+Frontend (index.html + `static/css/` + `static/js/`) nhúng thẳng vào binary qua bảng tài nguyên (`src/assets.rs`, `include_bytes!`, MIME + `Cache-Control` + ETag) — 1 file chạy được, không cần nginx, không cần thư mục `static/` cạnh file chạy.
 
 ### Khắc phục sự cố
 
@@ -170,24 +177,43 @@ Frontend nhúng thẳng trong binary — 1 file chạy được, không cần ng
 | Antivirus/Defender cảnh báo | Binary chưa ký số; build từ source bằng `cargo build --release` nếu không muốn thêm ngoại lệ. |
 | Linux: `version 'GLIBC_2.39' not found` | Distro cũ hơn Ubuntu 24.04 → build từ source trên máy đó. |
 
-## ☁️ Phụ đề tự động chạy thế nào
+## 🎙️ Phụ đề tự động chạy thế nào
 
-Tính năng **"✨ Tự động (nhận diện giọng nói)"** KHÔNG chạy local: app tách
-audio thành các đoạn 30 giây, rồi gọi CLI `z-ai` (SDK `z-ai-web-dev-sdk`) —
-CLI này đọc file audio, **mã hoá base64 và gửi lên dịch vụ nhận dạng giọng
-nói online của z.ai** (`POST <baseUrl>/audio/asr`, địa chỉ dịch vụ nằm trong
-file cấu hình `.z-ai-config` của máy chạy app) rồi nhận lại văn bản. Nghĩa là:
+Chế độ **"✨ Tự động (nhận diện giọng nói)"** mặc định dùng engine **local**:
+app gọi `whisper-cli` của [whisper.cpp](https://github.com/ggerganov/whisper.cpp)
+như tiến trình con (cùng cơ chế sidecar với FFmpeg — tìm trong PATH hoặc thư
+mục dữ liệu), nhận dạng đúng audio sau trim/ghép (file wav 16 kHz mono tạm),
+nhiều file audio thì nhận dạng từng file rồi cộng dồn mốc theo trục thời gian
+đầu ra; chia phần thì cắt phụ đề theo từng phần và dời mốc về 0. Nghĩa là:
 
-- **Đoạn audio radio của bạn được gửi ra internet** tới dịch vụ ASR khi (và
-  chỉ khi) bạn bật chế độ phụ đề tự động.
-- Máy chạy app cần cài `z-ai` CLI và có file cấu hình `.z-ai-config` hợp lệ
-  (có `baseUrl` + `apiKey`), nếu không tính năng sẽ báo lỗi "không chạy được
-  z-ai" và job phụ đề tự động thất bại (các phần khác vẫn chạy bình thường).
-- Không muốn gửi dữ liệu đi? Dùng tệp `.srt` sẵn — toàn bộ phần còn lại của
-  app (ghép video, render, encode…) chạy 100% trên máy bạn bằng FFmpeg.
+- **Audio không rời máy bạn.** Engine local không gọi dịch vụ nào; UI gắn nhãn
+  **"Chạy trên máy bạn"** cạnh lựa chọn engine.
+- Model (`tiny` / `base` / `small` — mặc định cho tiếng Việt — / `medium`) tự
+  tải về thư mục dữ liệu `models/` ở lần đầu dùng, có tiến độ, huỷ được, tải
+  tiếp tục được và **kiểm SHA-256** theo bảng checksum trong code.
+- Chưa cài `whisper-cli`? App KHÔNG tự tải binary không rõ nguồn — job báo lỗi
+  kèm hướng dẫn cài theo hệ điều hành (build từ mã nguồn chính thức). Máy
+  thiếu `whisper-cli` thì UI tự chọn engine online làm mặc định tạm.
+- Ngôn ngữ mặc định `vi`, đổi được hoặc để `auto` (tự phát hiện). Số luồng
+  CPU chỉnh bằng `RVM_ASR_THREADS` (mặc định = số lõi).
+- Cờ thật của bản `whisper-cli` đã cài được dò bằng `whisper-cli --help` lúc
+  khởi động (cache) — không hard-code cờ có thể không có ở bản cũ; thiếu cờ
+  JSON thì đọc segment từ stdout, thiếu `-ojf` thì không có mốc từ (karaoke
+  tự tắt và báo).
 
-UI đã gắn nhãn **"Dùng dịch vụ online"** cạnh nút bật ASR để người dùng biết
-trước khi chọn.
+Engine **online** (lựa chọn phụ, gắn nhãn **"Dùng dịch vụ online"**) giữ chiến
+lược cũ: tách audio thành đoạn có tiếng rồi gọi CLI `z-ai` — **đoạn audio
+được gửi tới dịch vụ nhận dạng của z.ai**, chỉ chạy khi bạn chọn engine này.
+Máy chạy app cần `z-ai` CLI + cấu hình hợp lệ; không muốn gửi dữ liệu đi thì
+giữ engine local hoặc dùng tệp `.srt` sẵn.
+
+Sau nhận dạng, hậu xử lý dựng cue: ngắt dòng ≤ 42 ký tự/dòng (≤ 2 dòng), cue
+1–6 giây không chồng lấn, xoá cue rỗng/lặp ảo giác (> 3 lần lặp liền), sửa
+khoảng trắng + dấu câu. Chế độ **karaoke theo từ** xuất ASS `\kf` làm sáng
+từng từ theo mốc từ (màu đã đọc/chưa đọc chọn được). API riêng
+`POST /api/asr` tạo job nhận dạng (tiến độ/SSE/huỷ như job xuất) trả
+`{cues[], srt, ass}`; trong UI có bảng cue sửa được (mốc `mm:ss.s`, tìm &
+thay) trước khi xuất — xem `docs/API.md` mục 6.7.
 
 ## 🧩 Kiến trúc & pipeline
 
@@ -211,7 +237,9 @@ clips   →  [1] chuẩn hoá từng clip (áp rotation, W×H, fps, yuv420p, -an
 | `src/presets.rs` | 9 preset builtin + override/thêm từ `presets_config.json`. |
 | `src/zipwriter.rs` | Zip writer "stored" tự viết (CRC32, local header, central dir). |
 | `src/fontconfig.rs` | Liệt kê font hệ thống + sinh fonts.conf cho ffmpeg. |
-| `static/index.html` | Toàn bộ UI (SPA thuần, không build step). |
+| `static/index.html` | Khung HTML của UI (chỉ markup — không còn CSS/JS nội tuyến). |
+| `static/css/` | 4 file CSS nối tiếp đúng thứ tự gốc (base → layout → components → theme) — ghép lại bằng đúng CSS cũ. |
+| `static/js/` | 20 module ES (api, ui, state, presets, split, clips, trim, preview, mix, templates, export, projects, queue, overlay, post, fonts, library, main, ux…), mỗi module ≤ 400 dòng; nhúng qua bảng tài nguyên trong binary, phục vụ ở `/static/…`. |
 
 Ví dụ filter `pad` cho TikTok 1080×1920:
 
@@ -261,10 +289,23 @@ Ví dụ `options`:
 
 `loop_crossfade_sec`: `0` tắt, `0.1–2` giây (mặc định 0.5), chỉ có hiệu lực khi chuỗi video phải lặp; không đủ `D ≥ 2f + 0.5` thì server tự giảm `f` và ghi vào `notes` của job (UI hiện toast). `audio_trim`: `index` theo thứ tự file audio trong request, `start`/`end` giây; sai → `400` với lý do (ngoài file, `start ≥ end`, dưới 1 giây, index không tồn tại, khai báo 2 lần).
 
+### Điều khiển engine từ ứng dụng khác
+
+Tài liệu API đầy đủ (kèm `curl` chạy được cho từng nhóm): [docs/API.md](docs/API.md). Bản mô tả máy đọc được: `GET /api/openapi.json` (OpenAPI 3.0). Các route chính cho một ứng dụng khác:
+
+| Method | Endpoint | Chức năng |
+| --- | --- | --- |
+| `GET` | `/api/health` | `{ok, version, ffmpeg, encoders, queue}` — không cần token. |
+| `GET` | `/api/version` · `/api/capabilities` | Phiên bản; preset, chế độ ghép, tuỳ chọn hỗ trợ và mọi giới hạn. |
+| `GET` | `/api/jobs/{id}/events` | Server-Sent Events: mỗi lần trạng thái job đổi (`{status, progress, children[], error?}`), đóng khi job kết thúc, keep-alive mỗi 15 s. |
+| `POST` | `/api/jobs` (+ `callback_url`) | Trường `callback_url` (chỉ `http://localhost` / `http://127.0.0.1`): khi job kết thúc engine POST `{job_id, status, outputs[]}` một lần, thử lại tối đa 3 lần, chờ tối đa 5 s mỗi lần. |
+
+Mọi lỗi API trả JSON `{error: {code, message}}` với `code` ổn định (`bad_request`, `unauthorized`, `not_found`, `conflict`, `disk_full`, …). Bật `RVM_API_TOKEN` và `RVM_CORS_ORIGINS` để trình dựng chạy ở origin khác gọi được engine (mặc định cả hai tắt).
+
 ## 🧪 Kiểm thử
 
 ```bash
-cargo test --release   # 355 unit test (0 warning)
+cargo test --release   # 460 test (0 warning)
 cargo clippy --all-targets -- -D warnings   # CI: mọi cảnh báo = lỗi
 ```
 
@@ -291,13 +332,17 @@ CI chạy bộ C3+C4+C5 trên ubuntu và C5 trên macOS sau mỗi push/PR — me
 | --- | --- | --- |
 | `e2e_a1_audio_only.py` · `e2e_a2_output_name.py` · `e2e_a3_storage.py` | tách MP3, tên sản phẩm, giới hạn kho | server đang chạy ở `RVM_E2E_BASE` (mặc định :3201) |
 | `e2e_b2_split.py` · `e2e_b4_loop_trim.py` · `e2e_c2.py` · `e2e_c3.py` · `e2e_c4.py` | chia phần, loop mượt + trim, template/BGM, xem thử + encoder, chế độ ghép + hàng đợi | tự khởi server riêng (cổng 3204/3205/3213/3214), cần binary `target/release/radio-video-merger` |
+| `e2e_p1_projects.py` · `e2e_p2_cli.py` | kho dự án (API so với CLI render cùng `project.json`, đủ 50 dự án → 409, vượt `RVM_PROJECTS_MAX_GB` → 507) và CLI headless (`--json`, mã thoát 1/2/130) | tự khởi server riêng (cổng trống), cần binary `target/release/radio-video-merger` |
+| `e2e_f2_control.py` · `e2e_f2_api_doc.py` · `e2e_f2_body_limits.py` | điều khiển engine từ ứng dụng khác (token, CORS + preflight, SSE, `callback_url` tới server nghe tạm, cảnh báo `RVM_HOST`, UI hỏi token), đối chiếu từng ví dụ của `docs/API.md` với server thật, trần body trả 413 | tự khởi server riêng (cổng trống), cần binary release; phần UI cần Playwright (thiếu thì bỏ qua), phần cú pháp ví dụ cần `node` (thiếu thì bỏ qua) |
+| `e2e_f3_asr.py` · `e2e_f3_ui_asr.py` | ASR local whisper.cpp: job `/api/asr`, cấu trúc `.srt`, huỷ, nhãn engine + bảng cue sửa được | cần `whisper-cli` + model `tiny` (thiếu thì TỰ BỎ QUA kèm lý do rõ); bản UI cần Playwright |
+| `e2e_f4_assets.py` | tệp đi kèm: 1 video 2 preset chia 2 phần → `.jpg` đúng kích thước, `.txt` đủ biến + PHẦN x/y + ghi công, `.credits.txt`, có trong zip + kho | cần binary release + ffmpeg |
 | `e2e_c5_relocate.py` | đóng gói + chép exe sang thư mục khác, `--check`, thiếu ffmpeg, zip. Phần "thiếu ffmpeg": 6a luôn chạy (RVM_FFMPEG_PATH trỏ file hỏng); 6b chỉ áp dụng trên máy không tự tải được ffmpeg (máy có mạng → app tự tải, 6b bỏ qua) | `zip`/`unzip`, `ffmpeg` trong PATH |
 | `e2e_templates.py` · `e2e_autosub.py` · `e2e_sweep.py` · `e2e_verify_fixes.py` · `e2e_multiaudio.py` | template, phụ đề tự động (cần mạng + khoá z.ai), quét preset, sửa lỗi cụ thể, nhiều audio | server đang chạy (`RVM_BASE`, mặc định :3000) |
 | `e2e_b4_ui.py` · `e2e_c2_ui.py` | giao diện thật (Playwright Chromium). `e2e_c2_ui.py` kiểm cả pill "N job đang chạy" trên header (bấm Xuất → hiện ≥ 1 trong 1 giây, bấm Huỷ → về 0 trong 1 giây, khớp thẻ hàng đợi) và slug template có Đ/đ | `pip install playwright && playwright install chromium` |
 | `package_release.sh` | đóng gói 1 bản phát hành (dùng bởi release.yml) | bash, `zip`/`tar` |
 | `verify_release_assets.py` | kiểm 4 gói phát hành: đủ 4 file + bit +x (dùng bởi job verify của release.yml) | python3 |
 | `make_media.py` | sinh media test cho bộ cũ | ffmpeg |
-| `check_index_js.py` | cú pháp JS của `static/index.html` + kiểm đơn vị hàm JS thuần (hiện: `sanitizeSlugCtpl` — "Kênh Radio Đêm" → `kenh-radio-dem`) | `node` |
+| `check_index_js.py` | cú pháp từng module ES trong `static/js/` + kiểm đơn vị hàm JS thuần (hiện: `sanitizeSlugCtpl` — "Kênh Radio Đêm" → `kenh-radio-dem`) | `node` |
 
 Biến môi trường cho E2E:
 
@@ -317,12 +362,12 @@ Bộ cũ giai đoạn 0.4 (giữ làm lịch sử): `e2e_test.sh`, `e2e_phase2.s
 **Phát hành** (`.github/workflows/release.yml`) — quy trình:
 
 1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), cập nhật badge + ghi chú bản mới vào mục **Lịch sử phiên bản** trong README (repo chỉ có 1 file tài liệu duy nhất).
-2. Commit rồi đẩy tag trùng version: `git tag v0.6.0 && git push origin v0.6.0`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
+2. Commit rồi đẩy tag trùng version: `git tag v0.8.0 && git push origin v0.8.0`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
 3. Workflow build `--release --locked` cho `linux-x64` (ubuntu-24.04), `windows-x64` (windows-2025), `macos-arm64` (macos-15), `macos-x64` (macos-15-intel); mỗi binary qua `--version` + `--check`. `scripts/package_release.sh` đóng gói zip/tar.gz (file chạy + `presets_config.json` + `README.md` + `LICENSE`); gói Linux được giải nén sang thư mục khác và chạy thử (`--check`, `GET /` so khớp `static/index.html`).
 4. GitHub Release `v<version>` tạo với 4 gói + `SHA256SUMS.txt`; nội dung = lời dẫn tới mục *Lịch sử phiên bản* trong README + danh sách commit tự sinh.
 5. **Kiểm chứng chéo** (job `verify`): tải đúng 4 gói từ Release vừa tạo (không phải artifact nội bộ), đối chiếu SHA256 từng gói, kiểm mỗi gói đủ 4 file (`scripts/verify_release_assets.py`), rồi giải nén và chạy `--check` trên runner đúng nền tảng của từng gói — 4 nền tảng độc lập, fail sớm nếu gói hỏng.
 
-Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.6.0 linux-x64 tar.gz dist`.
+Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.8.0 linux-x64 tar.gz dist`.
 
 ## 🤝 Đóng góp
 
@@ -391,6 +436,7 @@ MIT — xem [LICENSE](LICENSE).
 
 ## Lịch sử phiên bản
 
+- **Bản 0.8.0 (06/12)** — F1 kho dự án + API `project.json` + CLI render headless (`--json`, mã thoát 1/2/130) · F2 điều khiển engine từ ứng dụng khác (`RVM_API_TOKEN`, `RVM_CORS_ORIGINS`, SSE `/api/jobs/{id}/events`, `callback_url` localhost, tài liệu `docs/API.md` + OpenAPI) · F3 **ASR chạy local bằng whisper.cpp** (model tự tải kiểm SHA-256, audio không rời máy; engine online thành tuỳ chọn có nhãn rõ) · F4 tệp đi kèm đăng bài (ảnh bìa `.jpg` tự chọn khung nét nhất, caption `.txt` theo `captions_config.json`, ghi công `.credits.txt`) · F5 tái cấu trúc `static/` thành `static/css/` + `static/js/` 19 module ES nhúng binary qua bảng tài nguyên — **không đổi hành vi/giao diện** (so ảnh 11 cặp, xấu nhất 0.334% ≤ 0.5%) · 460 test, 0 warning. Chi tiết: khối **Bản 0.8.0 — chi tiết** bên dưới.
 - **Bản 0.6.0 (02/12)** — Bản đầu tiên có **binary chạy sẵn** (Windows x64, macOS arm64/x64, Linux x64) qua GitHub Actions Release · `--check` / `--version` · kiểm ffmpeg lúc khởi động in hướng dẫn cài theo hệ điều hành + `error.log` · gói C2 (template kênh, BGM/ducking/loudnorm, mẫu tên), C3 (xem thử 10 giây, encoder GPU), C4 (chế độ ghép + hàng đợi) vào bản chính thức · 351 unit test, 0 warning, clippy `-D warnings` trong CI. Chi tiết: khối **Bản 0.6.0 — chi tiết** bên dưới.
 - **Bản 0.5.0** — A1 Tách âm thanh MP3 · A2 Tên sản phẩm · A3 Giới hạn lưu trữ kho video. Chi tiết: khối **Bản 0.5.0 — chi tiết** bên dưới.
 - **Bản 0.5.0 + B4 (01/12)** — **Loop mượt**: crossfade tại điểm nối khi lặp (`loop_crossfade_sec`, đơn vị lặp `xfade(C[f:D], C[0:f])`, tự giảm/tắt khi chuỗi ngắn) · **Trim audio**: 2 tay kéo trên dạng sóng + ô `mm:ss.s`, nghe thử, cắt im lặng đầu/cuối (`POST /api/audio-silence`), `atrim` trước khi nối, mọi độ dài tính sau trim · 263 unit test, E2E `scripts/e2e_b4_loop_trim.py` (64) + Playwright `scripts/e2e_b4_ui.py` (63).
@@ -401,6 +447,78 @@ MIT — xem [LICENSE](LICENSE).
 - **Bản 0.2 (24/11)** — Cắt đúng `max_duration_sec` của preset (fade-out tính lại để kết thúc tại điểm cắt), UI cảnh báo trước khi render, API nhận cả dạng flat + lồng, validate âm lượng/fade sớm, whitelist 18 transition xfade.
 
 Ghi chú đầy đủ từng bản (gộp từ các file `RELEASE-*.md` cũ):
+
+<details>
+<summary><strong>Bản 0.8.0 — chi tiết (F1–F5)</strong></summary>
+
+## Bản 0.8.0 — Kho dự án · Điều khiển engine · ASR local · Tệp đi kèm · Tái cấu trúc UI
+
+#### F1 — Kho dự án + API + CLI
+
+- **Kho dự án** `projects/` (song song kho video): lưu bản `project.json` mô tả đủ job (clip, audio, trim,
+  preset, mọi tuỳ chọn) — nạp lại để chạy tiếp, xuất/nhập file, xoá; giới hạn `RVM_PROJECTS_MAX_GB`
+  (1–1000 GB, mặc định 10) + tối đa 50 dự án (409 khi đầy).
+- **CLI headless**: `radio-video-merger render <project.json>` render không cần UI; `--json` xuất kết quả
+  máy đọc được; mã thoát đúng theo lỗi (1 lỗi render, 2 lỗi đầu vào, 130 bị huỷ).
+
+#### F2 — Điều khiển engine từ ứng dụng khác (HTTP)
+
+- **Token API** `RVM_API_TOKEN`: mọi `/api/*` (trừ `/api/health`) yêu cầu `Authorization: Bearer`,
+  so sánh hằng thời gian; UI hỏi token một lần khi gặp 401.
+- **CORS** `RVM_CORS_ORIGINS`: whitelist origin, preflight đúng chuẩn, không dùng `*`.
+- **SSE** `GET /api/jobs/{id}/events`: đẩy trạng thái job theo sự kiện, keep-alive 15 s, đóng khi job xong.
+- **`callback_url`** (chỉ `http://localhost`/`127.0.0.1`): engine POST kết quả một lần khi job kết thúc,
+  thử lại tối đa 3 lần, chờ tối đa 5 s mỗi lần.
+- **Tài liệu API** đầy đủ `docs/API.md` (mỗi ví dụ `curl` chạy được, đối chiếu bằng E2E) +
+  `GET /api/openapi.json` (OpenAPI 3.0, có unit test khớp route ↔ tài liệu).
+- Trần body JSON/multipart trả **413** rõ ràng; cảnh báo khi `RVM_HOST` đặt ngoài loopback.
+
+#### F3 — Phụ đề tự động chạy LOCAL (whisper.cpp)
+
+- Engine mặc định **local**: gọi `whisper-cli` như tiến trình con (cùng cơ chế sidecar với FFmpeg),
+  audio **không rời máy**; engine online (z-ai) giờ là **tuỳ chọn** gắn nhãn "Dùng dịch vụ online".
+- Model `tiny`/`base`/`small`/`medium` tự tải về `models/` lần đầu (tiến độ, huỷ, tải tiếp tục,
+  **kiểm SHA-256** theo bảng checksum trong code).
+- Hậu xử lý cue: ngắt dòng ≤ 42 ký tự/2 dòng, cue 1–6 s không chồng lấn, xoá cue rỗng/lặp ảo giác,
+  karaoke theo từ (ASS `\kf`) khi có mốc từ.
+- `POST /api/asr` tạo job nhận dạng (tiến độ/SSE/huỷ như job xuất) trả `{cues[], srt, ass}`;
+  UI có **bảng cue sửa được** (mốc `mm:ss.s`, tìm & thay) trước khi xuất.
+
+#### F4 — Tệp đi kèm đăng bài
+
+- **Ảnh bìa `.jpg`** mỗi output: tự chọn khung **nét nhất** (Laplacian qua ffmpeg rawvideo, né khung
+  quá tối/cháy) hoặc đúng giây chỉ định; vẽ chữ tiêu đề drawtext **tự xuống dòng tiếng Việt**.
+- **Caption `.txt`** theo `captions_config.json` sửa được: 5 nền tảng, biến `{ten}/{kenh}/{ngay}/{preset}/{phan}/{tong_phan}`,
+  hashtag tự `#` + bỏ trùng, cắt theo giới hạn từng nền tảng + cảnh báo phần bị cắt, `PHẦN x/y` khi chia phần.
+- **Ghi công `.credits.txt`**: chỉ nguồn audio **thực dùng** sau trim/chia phần, cảnh báo giấy phép
+  CC-BY/NC (không chặn render).
+- Zip + kho video hiện **ảnh nhỏ** của output; UI thêm tab **Đăng bài** (xem trước + đếm ký tự từng
+  nền tảng + copy).
+
+#### F5 — Tái cấu trúc giao diện (KHÔNG đổi hành vi/giao diện)
+
+- `static/index.html` 6124 → **748 dòng** chỉ còn markup (không còn CSS/JS nội tuyến); ID, class,
+  `aria-*`, thứ tự DOM giữ nguyên 100%.
+- `static/css/` 4 file (base → layout → components → theme) ghép lại **bằng từng ký tự CSS cũ** —
+  cascade giữ nguyên tuyệt đối.
+- `static/js/` **19 module ES**, mỗi module ≤ 400 dòng, không bundler không npm; mọi handler bằng
+  `addEventListener`.
+- **Bảng tài nguyên tĩnh** `src/assets.rs`: 24 tài nguyên `include_bytes!` lúc build; MIME đúng,
+  `Cache-Control: public, max-age=300`, `ETag` fnv1a-64 + trả 304 khi `If-None-Match`; exe chép đi
+  thư mục khác vẫn phục vụ đủ `/static/…` (không đọc đĩa lúc chạy).
+- Unit test: bảng khớp 1-1 mọi file trong `static/`, không tham chiếu file thiếu, import JS +
+  `url()` CSS giải được, không `TODO`/`console.log`, MIME/ETag/tra quyết + chặn thoát `static/`.
+
+#### Kiểm thử
+
+| Bộ | Kết quả |
+| --- | --- |
+| `cargo test --release --locked` | **460 pass**, 0 fail (0.6.0: 355) |
+| `cargo clippy --release --all-targets --locked -- -D warnings` | **0 cảnh báo** |
+| So ảnh Playwright trước/sau (11 cặp: desktop/mobile × dark/light + 3 trạng thái) | home **0.000% — khớp tuyệt đối**; tương tác xấu nhất **0.334% ≤ 0.5%** |
+| E2E f2 control 68/68 · f2 api_doc 119/119 · f2 body-limits 6/6 · p1 dự án 50/50 · p2 CLI 25/25 · c2 43/43 · f3 asr 10/10 + UI 18/18 (thiếu whisper-cli thì tự bỏ qua kèm lý do) · f4 đăng bài 40/40 · a1 MP3 exit 0 · a3 storage 17/17 | **toàn bộ PASS** |
+
+</details>
 
 <details>
 <summary><strong>Bản 0.6.0 — chi tiết</strong></summary>

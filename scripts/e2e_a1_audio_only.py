@@ -180,7 +180,9 @@ def main():
         post_job([], ["audio_only"])
         check("job không audio bị chặn", False, "không có lỗi")
     except urllib.error.HTTPError as e:
-        msg = json.load(e).get("error", "")
+        # F2: lỗi API có dạng {error: {code, message}}.
+        err = json.load(e).get("error", "")
+        msg = err.get("message", "") if isinstance(err, dict) else str(err)
         check("job không audio bị chặn", e.code == 400 and "audio" in msg.lower(), f"{e.code} {msg}")
 
     print(f"\n== KẾT QUẢ: {len(passed)} pass, {len(failed)} fail ==")

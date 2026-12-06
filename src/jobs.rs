@@ -184,7 +184,6 @@ pub struct JobOptions {
     pub visuals: VisualOptions,
     /// A2: "Tên sản phẩm" — tên file output người dùng nhập (tuỳ chọn).
     /// Trống/không gửi → giữ cách đặt tên mặc định (`radio_<preset>…`).
-    /// (Không thuộc về template kênh — mỗi job một tên.)
     #[serde(default, skip_serializing)]
     pub output_name: Option<String>,
     /// A2: bỏ dấu tiếng Việt trong tên file (đ→d, khoảng trắng→`-`).
@@ -205,6 +204,15 @@ pub struct JobOptions {
     /// C2: nhạc nền + ducking + chuẩn hoá âm lượng.
     #[serde(default)]
     pub mix: MixOptions,
+    /// F4: ảnh bìa `.jpg` cho mỗi output (tắt mặc định).
+    #[serde(default)]
+    pub thumbnail: crate::thumb::ThumbnailOpts,
+    /// F4: caption `.txt` kèm hashtag theo nền tảng (tắt mặc định).
+    #[serde(default)]
+    pub caption: crate::caption::CaptionOpts,
+    /// F4: ghi công nguồn audio → `.credits.txt` (rỗng = không có).
+    #[serde(default)]
+    pub credits: Vec<crate::caption::CreditEntry>,
     /// C2: mẫu đặt tên `{ten} {preset} {ngay} {phan}`; None/rỗng/`{ten}` =
     /// hành vi mặc định cũ. Đã kiểm tra ở create_job (thẻ lạ → 400).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -234,6 +242,71 @@ pub struct JobOptions {
     /// mục) cho chế độ ghép; None/rỗng → "Tên sản phẩm" + số thứ tự `{stt}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_names: Option<String>,
+}
+
+/// Giá trị mặc định của [`JobOptions`] — đúng bằng cách JSON `{}` rỗng được
+/// deserialize với các `#[serde(default = ...)]` (riêng `presets` là bắt buộc
+/// khi nhận từ multipart nên ở đây là danh sách rỗng). Dùng cho project.json
+/// thiếu khối `options` và để dựng bản ghi/kiểm tra của kho dự án.
+impl Default for JobOptions {
+    fn default() -> Self {
+        Self {
+            audio: None,
+            volume_flat: default_volume(),
+            fade_flat: default_fade(),
+            fast_mode_flat: false,
+            quality_flat: default_quality(),
+            fit_mode: default_fit(),
+            xfade_duration: default_xfade(),
+            xfade_transition: default_transition(),
+            presets: Vec::new(),
+            text: Default::default(),
+            subtitle: Default::default(),
+            watermark: Default::default(),
+            visuals: Default::default(),
+            output_name: None,
+            output_name_strip: false,
+            split: Default::default(),
+            loop_crossfade_sec: default_loop_crossfade(),
+            audio_trim: Vec::new(),
+            mix: Default::default(),
+            thumbnail: Default::default(),
+            caption: Default::default(),
+            credits: Vec::new(),
+            output_pattern: None,
+            naming_date: None,
+            naming_stt: None,
+            encoder: default_encoder_choice(),
+            merge_mode: String::new(),
+            merge_names: None,
+        }
+    }
+}
+
+/// Đầu vào đầy đủ để tạo một job xuất — đúng những gì `POST /api/jobs` thu
+/// từ multipart: options, các file đính kèm, video và audio (kèm tên gốc).
+/// `Project::to_job_request()` (project.rs) dựng ra đúng cấu trúc này để UI,
+/// API dự án và CLI chạy chung một đường vào pipeline.
+#[derive(Debug, Clone, Default)]
+pub struct JobRequest {
+    pub options: JobOptions,
+    pub uploads: Uploads,
+    pub video_paths: Vec<PathBuf>,
+    /// Tên file gốc của từng video (đặt tên theo nguồn ở chế độ ghép).
+    pub video_names: Vec<String>,
+    pub audio_paths: Vec<PathBuf>,
+    /// Tên file gốc của từng audio.
+    pub audio_names: Vec<String>,
+}
+
+impl JobRequest {
+    /// Mọi file đầu vào của request (video, audio, phụ đề, logo, nhạc nền, font).
+    pub fn input_paths(&self) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = self.video_paths.iter().chain(&self.audio_paths).cloned().collect();
+        v.extend(self.uploads.subtitle.iter().chain(self.uploads.logo.iter()).chain(&self.uploads.bgm).cloned());
+        v.extend(self.uploads.fonts.values().cloned());
+        v
+    }
 }
 
 /// B4: đoạn giữ lại của một file audio: `[start, end)` giây trên file gốc.
@@ -606,11 +679,48 @@ pub struct Job {
     /// C4: nhãn hiển thị trong hàng đợi ("Xuất video" / tên file nguồn của
     /// biến thể / "Bản xem thử 10 giây — <preset>").
     pub label: String,
-    /// C4: dữ liệu thử lại (Some với job xuất — bản xem thử không thử lại).
+    /// C4: dữ liệu thử lại (Some với job xuất — bản xem trước không thử lại).
     pub retry: Option<Arc<RetryPayload>>,
+    /// F3: kết quả job ASR (`POST /api/asr`) — JSON {cues[], srt, ass, ...}
+    /// chỉ có khi job là job nhận dạng phụ đề.
+    pub asr: Option<Arc<serde_json::Value>>,
+    /// Phân loại lỗi (chỉ có nghĩa khi `status == Error`) — CLI headless dựa
+    /// vào đây để chọn mã thoát: lỗi đầu vào → 1, lỗi render/ffmpeg → 2.
+    pub error_kind: JobErrorKind,
 }
 
-#[derive(Debug, Serialize)]
+/// Phân loại lỗi của job.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum JobErrorKind {
+    /// Lỗi render: ffmpeg, đĩa, encoder — không do file đầu vào.
+    #[default]
+    Render,
+    /// Lỗi đầu vào: file hỏng/không đúng loại, preset không giải được, các
+    /// clip khác kích thước khi dùng preset "giữ nguyên gốc".
+    Input,
+}
+
+/// Sự kiện của job cho CLI headless (`render --json`: mỗi dòng stdout là một
+/// sự kiện). Store chỉ tự phát `Output` ngay khi file hoàn tất; các sự kiện
+/// còn lại (`Progress`, `Error`, `Done`) do CLI dựng từ trạng thái job.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "event", rename_all = "lowercase")]
+pub enum JobEvent {
+    Progress {
+        /// 0–100, số nguyên (chỉ phát khi giá trị thay đổi).
+        percent: u32,
+    },
+    Output {
+        /// Tên file output đã hoàn tất.
+        file: String,
+    },
+    Error {
+        message: String,
+    },
+    Done,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct JobStatusResponse {
     /// C4: id của job (dạng string) — UI hàng đợi cần để huỷ/thử lại/xoá.
     pub id: String,
@@ -621,6 +731,10 @@ pub struct JobStatusResponse {
     pub children: Vec<ChildJob>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// F2: mã lỗi ổn định khi `status == error` — `ffmpeg_failed` (render,
+    /// encoder, đĩa) hoặc `invalid_input` (file đầu vào, preset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<&'static str>,
     /// Có zip sẵn sàng để tải (>= 2 file done).
     pub has_zip: bool,
     /// B4: ghi chú không nghiêm trọng (rỗng → không gửi).
@@ -637,6 +751,9 @@ pub struct JobStatusResponse {
     pub queue_pos: Option<usize>,
     /// C4: thứ tự tạo (hàng đợi sắp theo số này).
     pub seq: u64,
+    /// F3: kết quả nhận dạng phụ đề (chỉ job `/api/asr`): cues/srt/ass/cảnh báo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asr: Option<serde_json::Value>,
 }
 
 impl From<&Job> for JobStatusResponse {
@@ -649,6 +766,10 @@ impl From<&Job> for JobStatusResponse {
             total_count: j.total_count,
             children: j.children.clone(),
             error: j.error.clone(),
+            error_code: (j.status == JobStatus::Error).then_some(match j.error_kind {
+                JobErrorKind::Render => crate::error::CODE_FFMPEG_FAILED,
+                JobErrorKind::Input => crate::error::CODE_INVALID_INPUT,
+            }),
             has_zip: j.zip.is_some(),
             notes: j.notes.clone(),
             encoder: j.encoder,
@@ -656,6 +777,7 @@ impl From<&Job> for JobStatusResponse {
             label: j.label.clone(),
             queue_pos: None,
             seq: j.seq,
+            asr: j.asr.as_ref().map(|v| (**v).clone()),
         }
     }
 }
@@ -677,6 +799,11 @@ pub struct JobStore {
     max_jobs: usize,
     /// C4: đếm thứ tự job đã tạo (gán vào `Job.seq` khi insert).
     seq: Arc<std::sync::atomic::AtomicU64>,
+    /// CLI headless (`render`): có giá trị → output chuyển thẳng ra thư mục
+    /// này thay vì vào kho video; không nén zip, không dọn kho.
+    output_dir: Option<PathBuf>,
+    /// CLI headless: kênh báo file output đã hoàn tất (mỗi file một sự kiện).
+    events: Option<tokio::sync::mpsc::UnboundedSender<JobEvent>>,
 }
 
 impl JobStore {
@@ -689,7 +816,31 @@ impl JobStore {
             gate: Arc::new(tokio::sync::Semaphore::new(max_jobs)),
             max_jobs,
             seq: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            output_dir: None,
+            events: None,
         }
+    }
+
+    /// Chế độ headless của CLI `render`: output đưa thẳng ra `dir`, mỗi file
+    /// hoàn tất báo qua `events`. Không đụng kho video của app.
+    pub fn with_output_dir(
+        mut self,
+        dir: PathBuf,
+        events: tokio::sync::mpsc::UnboundedSender<JobEvent>,
+    ) -> Self {
+        self.output_dir = Some(dir);
+        self.events = Some(events);
+        self
+    }
+
+    /// Thư mục nhận output khi chạy headless (None → lưu vào kho video như thường).
+    pub fn output_dir(&self) -> Option<&std::path::Path> {
+        self.output_dir.as_deref()
+    }
+
+    /// Phân loại lỗi của job (chỉ có nghĩa khi job đang ở trạng thái lỗi).
+    pub async fn error_kind(&self, id: &Uuid) -> Option<JobErrorKind> {
+        self.jobs.read().await.get(id).map(|j| j.error_kind)
     }
 
     /// C4: số job tối đa chạy cùng lúc (RVM_MAX_JOBS, mặc định 1, tối đa 4).
@@ -1193,7 +1344,7 @@ pub async fn run_job(
         match probe(p).await {
             Ok(info) if info.has_audio && info.duration > 0.0 => audio_durations.push(info.duration),
             Ok(_) => {
-                fail(
+                fail_input(
                     &store,
                     &job_id,
                     &format!("File audio thứ {} không chứa stream audio hợp lệ.", i + 1),
@@ -1202,7 +1353,7 @@ pub async fn run_job(
                 return;
             }
             Err(e) => {
-                fail(&store, &job_id, &format!("Không đọc được file audio thứ {i}: {e:#}")).await;
+                fail_input(&store, &job_id, &format!("Không đọc được file audio thứ {i}: {e:#}")).await;
                 return;
             }
         }
@@ -1299,11 +1450,35 @@ pub async fn run_job(
     {
         if let Some(u) = Arc::get_mut(&mut uploads) {
         tracing::info!(job = %job_id, "Sinh phụ đề tự động bằng ASR…");
-        match generate_srt_auto(&audio_path, audio_info.duration, &parent_token).await {
+        let asr_opts = asr_render_opts(&options.subtitle);
+        match generate_srt_auto(&audio_path, audio_info.duration, &asr_opts, &parent_token).await {
             Ok(srt_path) => {
                 tracing::info!(job = %job_id, "ASR sinh phụ đề: {}", srt_path.display());
                 intermediates.push(srt_path.clone());
                 u.subtitle = Some(srt_path);
+                // F3: karaoke yêu cầu mốc từ (engine local + cờ -ojf). Không có
+                // → quay về phụ đề thường và báo rõ qua ghi chú job.
+                if options.subtitle.karaoke {
+                    let has_words = tokio::fs::try_exists(
+                        &job_dir_abs(&job_id).join("auto_subtitle_words.json"),
+                    )
+                    .await
+                    .unwrap_or(false);
+                    if !has_words {
+                        let why = if asr_opts.engine == "local" {
+                            "model/bản whisper-cli không trả mốc từng từ"
+                        } else {
+                            "engine online không có mốc từng từ"
+                        };
+                        store
+                            .update(&job_id, |j| {
+                                j.notes.push(format!(
+                                    "Karaoke tắt: {why} — xuất phụ đề thường."
+                                ));
+                            })
+                            .await;
+                    }
+                }
             }
             Err(msg) => {
                 tracing::warn!(job = %job_id, "ASR phụ đề lỗi: {msg}");
@@ -1325,13 +1500,13 @@ pub async fn run_job(
             Ok(t) => {
                 // Tránh trùng preset_id (2 lựa chọn giống nhau).
                 if targets.iter().any(|t2| t2.preset_id == t.preset_id) {
-                    fail(&store, &job_id, &format!("Preset \"{}\" được chọn 2 lần.", t.preset_id)).await;
+                    fail_input(&store, &job_id, &format!("Preset \"{}\" được chọn 2 lần.", t.preset_id)).await;
                     return;
                 }
                 targets.push(t);
             }
             Err(e) => {
-                fail(&store, &job_id, &e).await;
+                fail_input(&store, &job_id, &e).await;
                 return;
             }
         }
@@ -1451,11 +1626,11 @@ pub async fn run_job(
                 rotation: info.rotation,
             }),
             Ok(_) => {
-                fail(&store, &job_id, &format!("File video thứ {} không chứa stream video.", i + 1)).await;
+                fail_input(&store, &job_id, &format!("File video thứ {} không chứa stream video.", i + 1)).await;
                 return;
             }
             Err(e) => {
-                fail(&store, &job_id, &format!("Không đọc được file video thứ {i}: {e:#}")).await;
+                fail_input(&store, &job_id, &format!("Không đọc được file video thứ {i}: {e:#}")).await;
                 return;
             }
         }
@@ -1464,7 +1639,7 @@ pub async fn run_job(
     // mới hoạt động — báo lỗi rõ thay vì để ffmpeg lỗi mơ hồ.
     // (audio_only cũng width=None nhưng không cần clip, loại khỏi kiểm tra.)
     if let Some(msg) = original_size_mismatch(&targets, &clips) {
-        fail(&store, &job_id, &msg).await;
+        fail_input(&store, &job_id, &msg).await;
         return;
     }
 
@@ -1604,6 +1779,14 @@ pub async fn run_job(
         }
     };
 
+    // F4: audio thực sự dùng sau trim — cho caption/ghi công theo từng phần.
+    let audio_usage = crate::caption::AudioUsage {
+        lengths: (0..audio_paths.len())
+            .map(|i| ffmpeg::trimmed_len(&options.audio_trim, i, audio_durations[i]))
+            .collect(),
+        bgm_used: uploads.bgm.is_some() && options.mix.bgm_volume > 0.0,
+    };
+
     // 4b. Render từng preset cố định SONG SONG từ chuỗi dùng chung — giới
     //     hạn đồng thời bằng Semaphore (mặc định ncpu/2, tối đa 4; ép bằng
     //     biến môi trường RVM_MAX_PARALLEL). Mỗi ffmpeg x264 tự dùng nhiều
@@ -1639,6 +1822,7 @@ pub async fn run_job(
                 let job_dir = job_dir.clone();
                 let sem = Arc::clone(&sem);
                 let name_plan = name_plan.clone();
+                let audio_usage = audio_usage.clone();
                 let multi = targets.len() > 1;
                 let key = part.key.clone();
                 set.spawn(async move {
@@ -1658,6 +1842,14 @@ pub async fn run_job(
                         &job_dir, &name_plan, multi, part.part.as_ref(), final_base,
                     )
                     .await;
+                    // F4: file đi kèm (ảnh bìa/caption/ghi công) cạnh output.
+                    if let Ok(out) = &res {
+                        generate_side_files(
+                            &store, &job_id, &options, &uploads, &target, part.part.as_ref(),
+                            &name_plan, &audio_usage, out,
+                        )
+                        .await;
+                    }
                     vec![(key, res)]
                 });
             }
@@ -1699,6 +1891,7 @@ pub async fn run_job(
             let job_dir = job_dir.clone();
             let sem = Arc::clone(&sem);
             let name_plan = name_plan.clone();
+            let audio_usage = audio_usage.clone();
             let multi = targets.len() > 1;
             let parts = parts_for(&target, &split_plans);
             set.spawn(async move {
@@ -1723,6 +1916,14 @@ pub async fn run_job(
                         &job_dir, &name_plan, multi, part.part.as_ref(), &mut chain,
                     )
                     .await;
+                    // F4: file đi kèm (ảnh bìa/caption/ghi công) cạnh output.
+                    if let Ok(out) = &res {
+                        generate_side_files(
+                            &store, &job_id, &options, &uploads, &target, part.part.as_ref(),
+                            &name_plan, &audio_usage, out,
+                        )
+                        .await;
+                    }
                     let stop = matches!(res, Err(PresetError::Cancelled) | Err(PresetError::Fatal(_)));
                     results.push((key, res));
                     if stop {
@@ -1764,6 +1965,8 @@ pub async fn run_job(
             let multi = targets.len() > 1;
             let audio_duration = audio_info.duration;
             let key = target.preset_id.clone();
+            let audio_usage = audio_usage.clone();
+            let uploads = Arc::clone(&uploads);
             set.spawn(async move {
                 if is_cancelled(&store, &job_id).await {
                     return vec![(key, Err(PresetError::Cancelled))];
@@ -1774,6 +1977,14 @@ pub async fn run_job(
                     &job_dir, &name_plan, multi,
                 )
                 .await;
+                // F4: caption/ghi công cho MP3 (không ảnh bìa — không video).
+                if let Ok(out) = &res {
+                    generate_side_files(
+                        &store, &job_id, &options, &uploads, &target, None,
+                        &name_plan, &audio_usage, out,
+                    )
+                    .await;
+                }
                 vec![(key, res)]
             });
         }
@@ -1798,25 +2009,49 @@ pub async fn run_job(
     //    B2: khi nhiều preset CÓ chia phần → gom vào thư mục con từng preset
     //    (`<preset>/<tên>_phan1.mp4`) cho dễ nhìn; entry xếp theo thứ tự job
     //    con (preset theo thứ tự chọn, phần theo thứ tự số).
-    if ok_outputs.len() >= 2 {
+    if ok_outputs.len() >= 2 && store.output_dir().is_none() {
         let zip_path = job_dir.join("outputs.zip");
         let has_parts = split_plans.values().any(|p| p.len() > 1);
         let use_folders = has_parts && targets.len() > 1;
         let order = store.child_keys(&job_id).await;
         let mut sorted = ok_outputs.clone();
         sorted.sort_by_key(|(key, _)| order.iter().position(|k| k == key).unwrap_or(usize::MAX));
-        let mut entries: Vec<(String, String, PathBuf)> = Vec::with_capacity(sorted.len());
+        // (tên entry, khoá job con, đường dẫn, đọc-thường: file đi kèm không
+        // dùng fallback theo tên video được.)
+        let mut entries: Vec<(String, String, PathBuf, bool)> =
+            Vec::with_capacity(sorted.len() * 2);
         for (key, p) in &sorted {
             let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            if use_folders {
-                let preset = store
-                    .child(&job_id, key)
-                    .await
-                    .map(|c| c.preset_id)
-                    .unwrap_or_else(|| key.split_once(".phan").map(|(b, _)| b.to_string()).unwrap_or_else(|| key.clone()));
-                entries.push((format!("{preset}/{name}"), key.clone(), p.clone()));
+            let folder = if use_folders {
+                Some(
+                    store
+                        .child(&job_id, key)
+                        .await
+                        .map(|c| c.preset_id)
+                        .unwrap_or_else(|| {
+                            key.split_once(".phan")
+                                .map(|(b, _)| b.to_string())
+                                .unwrap_or_else(|| key.clone())
+                        }),
+                )
             } else {
-                entries.push((name, key.clone(), p.clone()));
+                None
+            };
+            let entry_name = |n: String| match &folder {
+                Some(f) => format!("{f}/{n}"),
+                None => n,
+            };
+            entries.push((entry_name(name), key.clone(), p.clone(), false));
+            // F4: file đi kèm cùng stem video (ảnh bìa/caption/ghi công).
+            if let Some(stem) = p.file_stem().map(|s| s.to_string_lossy().into_owned()) {
+                for ext in ["jpg", "txt", "credits.txt"] {
+                    let side = p.with_file_name(format!("{stem}.{ext}"));
+                    if side.is_file() {
+                        let sname =
+                            side.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                        entries.push((entry_name(sname), key.clone(), side, true));
+                    }
+                }
             }
         }
         let mut writer = crate::zipwriter::ZipWriter::new(std::io::BufWriter::new(
@@ -1828,12 +2063,22 @@ pub async fn run_job(
                 }
             },
         ));
-        for (name, key, path) in &entries {
-            let data = match read_output_bytes(&store, &job_id, key, path).await {
-                Ok(d) => d,
-                Err(e) => {
-                    fail(&store, &job_id, &format!("Không nén được {name}: {e}")).await;
-                    return;
+        for (name, key, path, plain) in &entries {
+            let data = if *plain {
+                match tokio::fs::read(path).await {
+                    Ok(d) => d,
+                    Err(e) => {
+                        tracing::warn!(job = %job_id, "Bỏ qua file đi kèm {name}: {e}");
+                        continue;
+                    }
+                }
+            } else {
+                match read_output_bytes(&store, &job_id, key, path).await {
+                    Ok(d) => d,
+                    Err(e) => {
+                        fail(&store, &job_id, &format!("Không nén được {name}: {e}")).await;
+                        return;
+                    }
                 }
             };
             if let Err(e) = writer.add_bytes(name, &data) {
@@ -2181,7 +2426,17 @@ async fn drain_preset_results(
     // A2: danh sách tên hiển thị đã chiếm chỗ trong kho (toàn bộ library/) —
     // nạp MỘT lần rồi thêm dần mỗi output, để " (2)", " (3)" không bao giờ
     // ghi đè file cũ.
-    let mut taken_names: Vec<String> = library_taken_display_names();
+    // CLI headless: chỉ cần né tên với file đã có sẵn trong thư mục output.
+    let mut taken_names: Vec<String> = match store.output_dir() {
+        Some(dir) => std::fs::read_dir(dir)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        None => library_taken_display_names(),
+    };
     while let Some(joined) = set.join_next().await {
         let results = match joined {
             Ok(v) => v,
@@ -2201,6 +2456,12 @@ async fn drain_preset_results(
             .unwrap_or_else(|| key.split_once(".phan").map(|(b, _)| b.to_string()).unwrap_or_else(|| key.clone()));
         match res {
             Ok(mut out_path) => {
+                // F4: stem cũ — để đổi tên cả bộ file đi kèm khi video bị đổi tên.
+                let old_stem = out_path
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
                 let mut filename =
                     out_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 // Trùng tên trong kho → đổi thành "tên (2).mp4"… (đổi cả file
@@ -2218,10 +2479,50 @@ async fn drain_preset_results(
                         out_path = renamed;
                     }
                 }
-                // Lưu vào kho: library/<job_id>/<preset_id>__<filename>.
-                if let Err(e) = library_save(job_id, &preset_id, &out_path) {
-                    tracing::warn!(job = %job_id, "Không lưu vào kho: {e}");
+                // F4: file đi kèm (ảnh bìa/caption/ghi công) đổi tên cùng stem
+                // video rồi lưu kho/headless cùng bộ.
+                let new_stem = std::path::Path::new(&filename)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| old_stem.clone());
+                if old_stem != new_stem {
+                    for ext in ["jpg", "txt", "credits.txt"] {
+                        let from = out_path.with_file_name(format!("{old_stem}.{ext}"));
+                        if tokio::fs::try_exists(&from).await.unwrap_or(false) {
+                            let to = out_path.with_file_name(format!("{new_stem}.{ext}"));
+                            let _ = tokio::fs::rename(&from, &to).await;
+                        }
+                    }
                 }
+                for ext in ["jpg", "txt", "credits.txt"] {
+                    let side = out_path.with_file_name(format!("{new_stem}.{ext}"));
+                    if tokio::fs::try_exists(&side).await.unwrap_or(false) {
+                        let side_name =
+                            side.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                        let r = match store.output_dir() {
+                            Some(dir) => headless_save(dir, &side, &side_name).map(|_| ()),
+                            None => library_save(job_id, &preset_id, &side),
+                        };
+                        if let Err(e) = r {
+                            tracing::warn!(job = %job_id, "Không lưu file đi kèm: {e}");
+                        }
+                    }
+                }
+                // Lưu vào kho: library/<job_id>/<preset_id>__<filename>. CLI
+                // headless: chuyển thẳng ra thư mục --out.
+                let saved = match store.output_dir() {
+                    Some(dir) => headless_save(dir, &out_path, &filename),
+                    None => library_save(job_id, &preset_id, &out_path).map(|_| None),
+                };
+                if let Err(e) = &saved {
+                    tracing::warn!(job = %job_id, "Không lưu output: {e}");
+                }
+                if let Ok(Some(dest)) = saved {
+                    out_path = dest;
+                }
+                // CLI headless: báo file đã xong (`{"event":"output",...}`)
+                // với đường dẫn file đã chuyển ra thư mục đích.
+                let output_path = out_path.clone();
                 ok_outputs.push((key.clone(), out_path));
                 store
                     .update_child(job_id, &key, |c| {
@@ -2230,6 +2531,9 @@ async fn drain_preset_results(
                         c.filename = Some(filename);
                     })
                     .await;
+                if let Some(tx) = store.events.as_ref() {
+                    let _ = tx.send(JobEvent::Output { file: output_path.to_string_lossy().into_owned() });
+                }
                 // A3: sau mỗi job con hoàn tất → dọn kho nếu vượt giới hạn.
                 // Bảo vệ: job cha này (và mọi job khác đang chạy) không bị xoá.
                 if let Some(settings) = store.settings_snapshot() {
@@ -2393,11 +2697,205 @@ pub(crate) async fn mix_audio(
 // 2. Mỗi đoạn cắt ra WAV 16k mono → gọi `z-ai asr` → text.
 // Ghép thành SRT chuẩn (số thứ tự + HH:MM:SS,mmm).
 // ---------------------------------------------------------------------------
+/// F3: lấy tuỳ chọn ASR từ SubtitleOptions của request.
+pub(crate) fn asr_render_opts(s: &crate::textover::SubtitleOptions) -> AsrRenderOpts {
+    AsrRenderOpts {
+        engine: if s.asr_engine == "online" { "online".into() } else { "local".into() },
+        model: s.asr_model.clone(),
+        language: s.asr_lang.clone(),
+    }
+}
+
+/// F4: sinh các file đi kèm cạnh output — `<tên>.jpg` (ảnh bìa), `<tên>.txt`
+/// (caption + hashtag), `<tên>.credits.txt` (ghi công nguồn audio thực sự
+/// dùng sau trim/chia phần). Gọi SAU khi render xong, TRƯỚC khi drain đổi
+/// tên trùng (drain tự đổi tên file kèm cùng stem). Lỗi không làm hỏng job.
+#[allow(clippy::too_many_arguments)]
+async fn generate_side_files(
+    store: &JobStore,
+    job_id: &Uuid,
+    options: &JobOptions,
+    uploads: &Uploads,
+    target: &RenderTarget,
+    part: Option<&ChildPart>,
+    name_plan: &OutputNamePlan,
+    usage: &crate::caption::AudioUsage,
+    out_path: &std::path::Path,
+) {
+    let stem = out_path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let dir = out_path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    // MP3 (preset tách âm thanh) không có khung hình → không ảnh bìa.
+    let is_video = out_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e != "mp3")
+        .unwrap_or(true);
+
+    // 1. Ảnh bìa: tự chọn khung nét nhất (hoặc đúng giây chỉ định).
+    if options.thumbnail.active() && is_video {
+        let jpg = dir.join(format!("{stem}.jpg"));
+        let font = options.thumbnail.font.resolve(&uploads.fonts);
+        let cancel = store.get_cancel_token(job_id).await.unwrap_or_default();
+        match crate::thumb::generate_thumbnail(
+            out_path,
+            &jpg,
+            &options.thumbnail,
+            &font,
+            &cancel,
+        )
+        .await
+        {
+            Ok(()) => tracing::info!(job = %job_id, thumb = %jpg.display(), "Đã sinh ảnh bìa"),
+            Err(e) => {
+                tracing::warn!(job = %job_id, "Ảnh bìa lỗi (không ảnh hưởng video): {e}");
+                store
+                    .update(job_id, |j| j.notes.push(format!("Ảnh bìa lỗi: {e}")))
+                    .await;
+            }
+        }
+    }
+
+    // 2. Caption + ghi công.
+    let need_credits = !options.credits.is_empty();
+    if !options.caption.active() && !need_credits {
+        return;
+    }
+    let (window, phan, total) = match part {
+        Some(p) => (Some((p.start, p.end)), Some(p.index), Some(p.total)),
+        None => (None, None, None),
+    };
+    let used = crate::caption::credits_for(&options.credits, usage, window);
+    if need_credits {
+        // Cảnh báo giấy phép → ghi chú job (KHÔNG chặn xuất).
+        for w in crate::caption::license_warnings(&options.credits) {
+            store.update(job_id, |j| j.notes.push(format!("Ghi công: {w}"))).await;
+        }
+    }
+    let credits_block = crate::caption::credits_block(&used);
+    if options.caption.active() {
+        let vars = crate::caption::CaptionVars {
+            ten: name_plan.stem.clone().unwrap_or_else(|| stem.clone()),
+            kenh: options.watermark.channel_name.clone(),
+            ngay: name_plan.date.clone(),
+            preset: target.preset_id.clone(),
+            phan,
+            tong_phan: total,
+        };
+        let (text, warns) = crate::caption::caption_text(&options.caption, &vars, &credits_block);
+        for w in warns {
+            store.update(job_id, |j| j.notes.push(format!("Caption: {w}"))).await;
+        }
+        let txt = dir.join(format!("{stem}.txt"));
+        if let Err(e) = tokio::fs::write(&txt, text).await {
+            tracing::warn!(job = %job_id, "Không ghi được caption: {e}");
+        }
+    }
+    if !used.is_empty() {
+        let txt = dir.join(format!("{stem}.credits.txt"));
+        if let Err(e) = tokio::fs::write(&txt, crate::caption::credits_text(&used)).await {
+            tracing::warn!(job = %job_id, "Không ghi được ghi công: {e}");
+        }
+    }
+}
+
+/// F3: tuỳ chọn ASR cho job xuất (lấy từ SubtitleOptions của request).
+pub(crate) struct AsrRenderOpts {
+    pub engine: String,
+    pub model: String,
+    pub language: String,
+}
+
+/// Sinh file SRT phụ đề tự động. Engine "local" (mặc định): whisper-cli nhận
+/// dạng một file wav 16 kHz đúng audio sau trim/ghép, có mốc từ → ghi thêm
+/// `auto_subtitle_words.json` để render karaoke. Engine "online": giữ nguyên
+/// chiến lược silencedetect + `z-ai asr` như trước.
 pub(crate) async fn generate_srt_auto(
     audio_path: &std::path::Path,
     total_duration: f64,
+    asr_opts: &AsrRenderOpts,
     cancel: &CancellationToken,
 ) -> Result<PathBuf, String> {
+    let dir = audio_path
+        .parent()
+        .ok_or("Không xác định được thư mục job")?
+        .to_path_buf();
+    let segments = if asr_opts.engine == "local" {
+        generate_srt_local(audio_path, &dir, asr_opts, cancel).await?
+    } else {
+        asr_online_segments(audio_path, total_duration, cancel, &|_| {}).await?
+    };
+    let mut srt = String::new();
+    let mut idx = 1usize;
+    for seg in &segments {
+        if !seg.text.is_empty() {
+            srt.push_str(&format!(
+                "{idx}\n{} --> {}\n{}\n\n",
+                srt_time(seg.start),
+                srt_time(seg.end),
+                seg.text
+            ));
+            idx += 1;
+        }
+    }
+    if srt.is_empty() {
+        return Err("ASR không nhận diện được lời nói nào".into());
+    }
+    let srt_path = dir.join("auto_subtitle.srt");
+    tokio::fs::write(&srt_path, srt)
+        .await
+        .map_err(|e| format!("Không ghi được SRT: {e}"))?;
+    Ok(srt_path)
+}
+
+/// Engine local: cut wav 16 kHz + whisper-cli; có mốc từ thì ghi kèm file
+/// words cho bước karaoke của render.
+async fn generate_srt_local(
+    audio_path: &std::path::Path,
+    dir: &std::path::Path,
+    asr_opts: &AsrRenderOpts,
+    cancel: &CancellationToken,
+) -> Result<Vec<crate::cues::AsrSegment>, String> {
+    let model = crate::asr::model_by_id(&asr_opts.model)
+        .ok_or_else(|| format!("model ASR {} không có trong bảng (tiny/base/small/medium)", asr_opts.model))?;
+    let model_path = crate::asr::ensure_model(model, cancel, &|_| {}).await?;
+    let wav = dir.join("asr_input.wav");
+    cut_to_wav16k(audio_path, 0.0, 172_800.0, &wav)
+        .map_err(|e| format!("Không đọc được audio cho ASR: {e}"))?;
+    let flags = crate::asr::detect_flags().await;
+    let opts = crate::asr::LocalAsrOpts {
+        model_path: &model_path,
+        language: &asr_opts.language,
+        threads: crate::asr::threads_from_env(),
+        work_dir: dir.to_path_buf(),
+        flags,
+    };
+    let run = crate::asr::transcribe_local(&wav, &dir.join("whisper_auto"), &opts, cancel, &|_| {}).await;
+    let _ = tokio::fs::remove_file(&wav).await;
+    let run = run?;
+    if run.has_words {
+        let words_path = dir.join("auto_subtitle_words.json");
+        if let Ok(text) = serde_json::to_string(&run.segments) {
+            let _ = tokio::fs::write(&words_path, text).await;
+        }
+    }
+    Ok(run.segments)
+}
+
+/// Engine online (lựa chọn phụ): silencedetect chia đoạn có tiếng rồi gọi
+/// `z-ai asr` từng đoạn — giữ y nguyên hành vi cũ của phụ đề tự động.
+pub(crate) async fn asr_online_segments(
+    audio_path: &std::path::Path,
+    total_duration: f64,
+    cancel: &CancellationToken,
+    on_progress: &(dyn Fn(f64) + Send + Sync),
+) -> Result<Vec<crate::cues::AsrSegment>, String> {
     let dir = audio_path
         .parent()
         .ok_or("Không xác định được thư mục job")?
@@ -2407,11 +2905,11 @@ pub(crate) async fn generate_srt_auto(
     if segments.is_empty() {
         return Err("Audio không có đoạn tiếng nào (toàn im lặng hoặc nhạc thuần)".into());
     }
-    tracing::info!(segs = segments.len(), "ASR: {} đoạn tiếng", segments.len());
-
-    let mut srt = String::new();
-    let mut idx = 1usize;
+    tracing::info!(segs = segments.len(), "ASR online: {} đoạn tiếng", segments.len());
+    let total_groups = segments.len();
+    let mut out = Vec::new();
     let mut i = 0usize;
+    let mut done = 0usize;
     while i < segments.len() {
         // Gom tối đa 3 đoạn liền nhau ≤ 25s thành 1 câu (giảm số lần gọi API).
         let mut group_end = segments[i].1;
@@ -2430,24 +2928,26 @@ pub(crate) async fn generate_srt_auto(
                 Ok(text) => {
                     let text = text.trim();
                     if !text.is_empty() && text != "#" {
-                        srt.push_str(&format!("{idx}\n{} --> {}\n{}\n\n", srt_time(start), srt_time(end), text));
-                        idx += 1;
+                        out.push(crate::cues::AsrSegment {
+                            start,
+                            end,
+                            text: text.to_string(),
+                            words: Vec::new(),
+                        });
                     }
                 }
                 Err(e) => tracing::warn!(seg = i, "ASR đoạn lỗi: {e}"),
             }
         }
         let _ = tokio::fs::remove_file(&wav).await;
+        done += 1;
+        on_progress(done as f64 / total_groups as f64 * 100.0);
         i += count;
     }
-    if srt.is_empty() {
+    if out.is_empty() {
         return Err("ASR không nhận diện được lời nói nào".into());
     }
-    let srt_path = dir.join("auto_subtitle.srt");
-    tokio::fs::write(&srt_path, srt)
-        .await
-        .map_err(|e| format!("Không ghi được SRT: {e}"))?;
-    Ok(srt_path)
+    Ok(out)
 }
 
 /// Dò đoạn CÓ tiếng (cho phụ đề tự động) từ các khoảng im lặng mà runner chung
@@ -2480,7 +2980,7 @@ async fn detect_speech_segments(
 }
 
 /// Cắt [start, end] sang WAV 16kHz mono (định dạng ASR yêu cầu).
-fn cut_to_wav16k(audio_path: &std::path::Path, start: f64, end: f64, out: &std::path::Path) -> Result<(), String> {
+pub(crate) fn cut_to_wav16k(audio_path: &std::path::Path, start: f64, end: f64, out: &std::path::Path) -> Result<(), String> {
     let status = std::process::Command::new(crate::ffmpeg::ffmpeg_bin())
         .args(["-hide_banner", "-loglevel", "error", "-ss"])
         .arg(format!("{start:.3}"))
@@ -2596,6 +3096,20 @@ fn library_taken_display_names() -> Vec<String> {
         }
     }
     names
+}
+
+/// CLI headless: chuyển output khỏi workspace tạm ra thư mục đích (cùng ổ
+/// đĩa nên chỉ cần đổi tên; khác ổ đĩa thì copy rồi xoá bản tạm). Trả về
+/// đường dẫn mới.
+fn headless_save(dir: &std::path::Path, out_path: &std::path::Path, filename: &str) -> Result<Option<PathBuf>, String> {
+    let dest = dir.join(filename);
+    match std::fs::rename(out_path, &dest) {
+        Ok(()) => Ok(Some(dest)),
+        Err(e) => std::fs::copy(out_path, &dest)
+            .and_then(|_| std::fs::remove_file(out_path))
+            .map(|_| Some(dest))
+            .map_err(|c| format!("đổi tên: {e}; copy: {c}")),
+    }
 }
 
 /// Copy output vào kho lưu trữ: ./library/<job_id>/<preset_id>__<filename>.
@@ -3124,8 +3638,6 @@ pub(crate) async fn build_overlay_spec(
             let raw = tokio::fs::read_to_string(srt)
                 .await
                 .map_err(|e| format!("Không đọc được file phụ đề: {e}"))?;
-            let cues =
-                subtitle::parse_srt(&raw).map_err(|e| format!("File SRT không hợp lệ: {e}"))?;
             let style =
                 crate::textover::subtitle_style(&options.subtitle, &sub_font, frame, viz_reserve);
             // Mỗi câu tối đa ~2 hàng chữ (rộng ký tự ≈ 0.52 × cỡ chữ); câu dài
@@ -3134,17 +3646,56 @@ pub(crate) async fn build_overlay_spec(
                 / (style.fontsize.max(1) as f64 * 0.52))
                 .floor()
                 .max(8.0) as usize;
-            let cues = subtitle::split_long_cues(cues, per_line * 2, 7.0);
-            // B2: phụ đề dời về timeline của phần (câu ngoài phần bị bỏ).
-            let cues = match part {
-                Some(p) => crate::split::shift_cues(cues, p.start, out_duration),
-                None => cues,
-            };
-            let ass_path = job_dir.join(format!("sub_{tag}.ass"));
-            tokio::fs::write(&ass_path, subtitle::render_ass(&cues, &style))
-                .await
-                .map_err(|e| format!("Không ghi được file phụ đề ASS: {e}"))?;
-            spec.chain.push(build_subtitle_filter(&ass_path, sub_font.fonts_dir.as_deref()));
+            // F3: karaoke theo từ — dựng từ file mốc từ của bước ASR local; chia
+            // phần thì cắt theo phần và dời mốc về 0. Không có mốc từ thì đường
+            // SRT thường bên dưới tự chạy (đã có ghi chú từ bước ASR).
+            let mut karaoke_done = false;
+            if options.subtitle.karaoke {
+                let words_path = job_dir.join("auto_subtitle_words.json");
+                if tokio::fs::try_exists(&words_path).await.unwrap_or(false) {
+                    if let Ok(raw) = tokio::fs::read_to_string(&words_path).await {
+                        if let Ok(segs) = serde_json::from_str::<Vec<crate::cues::AsrSegment>>(&raw) {
+                            let cue_opts = crate::cues::CueOpts {
+                                max_chars_per_line: per_line,
+                                ..Default::default()
+                            };
+                            let (word_cues, _) = crate::cues::build_word_cues(&segs, &cue_opts);
+                            let word_cues = match part {
+                                Some(p) => crate::cues::shift_word_cues(&word_cues, p.start, out_duration),
+                                None => word_cues,
+                            };
+                            if !word_cues.is_empty() {
+                                let kopts = crate::cues::KaraokeOpts {
+                                    read_color: options.subtitle.karaoke_read_color.clone(),
+                                    unread_color: options.subtitle.karaoke_unread_color.clone(),
+                                };
+                                let ass = crate::cues::karaoke_ass(&word_cues, &kopts, &style);
+                                let ass_path = job_dir.join(format!("sub_{tag}.ass"));
+                                tokio::fs::write(&ass_path, ass)
+                                    .await
+                                    .map_err(|e| format!("Không ghi được file phụ đề ASS: {e}"))?;
+                                spec.chain.push(build_subtitle_filter(&ass_path, sub_font.fonts_dir.as_deref()));
+                                karaoke_done = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if !karaoke_done {
+                let cues =
+                    subtitle::parse_srt(&raw).map_err(|e| format!("File SRT không hợp lệ: {e}"))?;
+                let cues = subtitle::split_long_cues(cues, per_line * 2, 7.0);
+                // B2: phụ đề dời về timeline của phần (câu ngoài phần bị bỏ).
+                let cues = match part {
+                    Some(p) => crate::split::shift_cues(cues, p.start, out_duration),
+                    None => cues,
+                };
+                let ass_path = job_dir.join(format!("sub_{tag}.ass"));
+                tokio::fs::write(&ass_path, subtitle::render_ass(&cues, &style))
+                    .await
+                    .map_err(|e| format!("Không ghi được file phụ đề ASS: {e}"))?;
+                spec.chain.push(build_subtitle_filter(&ass_path, sub_font.fonts_dir.as_deref()));
+            }
         }
     }
 
@@ -3404,6 +3955,16 @@ pub(crate) async fn run_step(
 }
 
 pub(crate) async fn fail(store: &JobStore, id: &Uuid, msg: &str) {
+    fail_with(store, id, msg, JobErrorKind::Render).await
+}
+
+/// Như [`fail`] nhưng đánh dấu lỗi là do ĐẦU VÀO (file hỏng, preset không giải
+/// được…) — CLI headless thoát mã 1 thay vì 2.
+pub(crate) async fn fail_input(store: &JobStore, id: &Uuid, msg: &str) {
+    fail_with(store, id, msg, JobErrorKind::Input).await
+}
+
+async fn fail_with(store: &JobStore, id: &Uuid, msg: &str, kind: JobErrorKind) {
     // Job đã bị huỷ rồi: route huỷ xoá thư mục job ngay, trong khi pipeline
     // còn đang chạy bước cuối (ffprobe sau chuẩn hoá, ghép chuỗi…) nên bước
     // đó báo lỗi. Đó là hệ quả của việc huỷ — giữ "đã huỷ", không thành "lỗi".
@@ -3417,6 +3978,7 @@ pub(crate) async fn fail(store: &JobStore, id: &Uuid, msg: &str) {
             j.status = JobStatus::Error;
             j.error = Some(msg.to_string());
             j.cancel = None;
+            j.error_kind = kind;
         })
         .await;
     // B6: job fail → dọn sạch file input/trung gian trong workspace để
@@ -3627,6 +4189,7 @@ mod parallel_tests {
             status: JobStatus::Queued,
             progress: 0.0,
             error: None,
+            asr: None,
             zip: None,
             done_count: 0,
             total_count: 0,
@@ -3640,6 +4203,7 @@ mod parallel_tests {
             seq: 0,
             label: "Xuất video".into(),
             retry: None,
+            error_kind: JobErrorKind::Render,
         }
     }
 

@@ -231,12 +231,16 @@ def main():
         R.check(st == 200 and d["files"][0]["parts"] == [f"Kem-chong-nang_{i}.mp4" for i in (1, 2, 3)], "xem trước {phan} khi chia 3 phần (thẻ = số phần)", str(d["files"][0]["parts"]))
         st, d = jreq("POST", "/api/output-names", {"output_name": "", "strip": False, "presets": ["tiktok_9x16"], "pattern": "{ngay}"})
         R.check(st == 200 and d["files"][0]["name"] == f"{today}.mp4", "{ngay} không tên → <ngày>.mp4", str(d["files"][0]["name"]))
+        # F2: lỗi API có dạng {error: {code, message}}.
         st, d = jreq("POST", "/api/output-names", {"output_name": "X", "strip": False, "presets": ["tiktok_9x16"], "pattern": "{ten}/{khac}"})
-        R.check(st == 400 and "{khac}" in d.get("error", ""), "thẻ lạ → 400", str(d))
+        err = d.get("error")
+        msg = err.get("message", "") if isinstance(err, dict) else str(err)
+        R.check(st == 400 and isinstance(err, dict) and err.get("code") == "bad_request" and "{khac}" in msg, "thẻ lạ → 400", str(d))
         st, d = jreq("POST", "/api/output-names", {"output_name": "", "strip": False, "presets": ["tiktok_9x16"]})
         R.check(st == 200 and d.get("fallback") is True, "mẫu mặc định + tên rỗng → fallback", str(d))
         st, d = jreq("GET", "/api/name-tokens", None)
-        R.check(st == 200 and [t["token"] for t in d["tokens"]] == ["{ten}", "{preset}", "{ngay}", "{phan}"] and d["default"] == "{ten}", "GET /api/name-tokens", str(d))
+        # {stt} = số thứ tự bộ file, chỉ xuất hiện khi xuất nhiều bộ (có từ trước F2).
+        R.check(st == 200 and [t["token"] for t in d["tokens"]] == ["{ten}", "{preset}", "{ngay}", "{phan}", "{stt}"] and d["default"] == "{ten}", "GET /api/name-tokens", str(d))
         jid = post_job({"presets": [{"id": "audio_only"}], "output_name": "Kem chống nắng", "output_name_strip": True, "output_pattern": "{ten}_{ngay}_{preset}"},
                        [("audio", "radio20.wav", radio, "audio/wav")])
         d = wait_job(jid)
@@ -281,7 +285,10 @@ def main():
                                ("mix ngoài khoảng", {"version": 1, "name": "X", "options": {"presets": [{"id": "tiktok_9x16"}], "mix": {"duck_ratio": 99}}})]:
             body, ct = multipart({"template": json.dumps(payload)}, [])
             st, b, _ = req("PUT", "/api/templates/{slug}".format(slug=slug), body, {"Content-Type": ct})
-            R.check(st == 400 and isinstance(json.loads(b).get("error"), str), f"PUT {label} → 400", f"{st} {b[:120]}")
+            # F2: lỗi API có dạng {error: {code, message}}.
+            err = json.loads(b).get("error")
+            R.check(st == 400 and isinstance(err, dict) and err.get("code") == "bad_request" and err.get("message"),
+                    f"PUT {label} → 400", f"{st} {b[:120]}")
         for path in ("/api/templates/..%2F..%2Fetc%2Fpasswd", "/api/templates/A", "/api/templates/a%2Fb"):
             st, _, _ = req("GET", path)
             R.check(st in (400, 404), f"slug lạ bị từ chối: {path}", str(st))

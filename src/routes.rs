@@ -16,14 +16,57 @@ use uuid::Uuid;
 
 use crate::encoder::{self, ChosenEncoder, EncoderChoice};
 use crate::error::{AppError, AppResult};
-use crate::jobs::{AudioOptions, ChildJob, Job, JobOptions, JobStatus, JobStore, Uploads, job_dir_abs, run_job};
+use crate::control;
+use crate::jobs::{
+    AudioOptions, ChildJob, Job, JobOptions, JobRequest, JobStatus, JobStore, Uploads, job_dir_abs, run_job,
+};
 use crate::presets::{Registry, RenderTarget};
 use crate::preview;
 use crate::storage::SettingsStore;
-use crate::STATIC_INDEX;
+use crate::assets;
+
+/// F-refactor: phục vụ tài nguyên tĩnh từ bảng nhúng trong binary — MIME
+/// đúng bảng, `Cache-Control` + `ETag` theo hash nội dung (fnv1a-64), hỗ trợ
+/// `If-None-Match` → 304. Không đụng đĩa lúc chạy (chép exe đi đâu cũng được).
+async fn serve_static(Path(path): Path<String>, headers: HeaderMap) -> Response {
+    let Some(asset) = assets::get(&path) else {
+        return (StatusCode::NOT_FOUND, "Không có tài nguyên này.").into_response();
+    };
+    let etag = assets::etag(asset);
+    let cache = [(header::CACHE_CONTROL, assets::CACHE_CONTROL), (header::ETAG, &etag)];
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(',').any(|t| t.trim() == etag))
+        .unwrap_or(false)
+    {
+        let mut b = Response::builder().status(StatusCode::NOT_MODIFIED);
+        for (k, v) in &cache {
+            if let Ok(hv) = header::HeaderValue::from_str(v) {
+                b = b.header(k, hv);
+            }
+        }
+        return b.body(Body::empty()).unwrap_or_else(|_| StatusCode::NOT_MODIFIED.into_response());
+    }
+    let mut b = Response::builder().status(StatusCode::OK).header(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static(asset.mime),
+    );
+    for (k, v) in &cache {
+        if let Ok(hv) = header::HeaderValue::from_str(v) {
+            b = b.header(k, hv);
+        }
+    }
+    b.body(Body::from(asset.body)).unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
 
 /// Giới hạn upload: 4GB (tổng multipart).
-const MAX_BODY_SIZE: usize = 4 * 1024 * 1024 * 1024;
+pub(crate) const MAX_BODY_SIZE: usize = 4 * 1024 * 1024 * 1024;
+/// Quy tắc số lượng file (F2: nêu ở `/api/capabilities` để ứng dụng gọi API
+/// tự kiểm tra trước khi upload).
+pub(crate) const MAX_AUDIO_FILES: usize = 16;
+pub(crate) const MAX_PRESETS: usize = 8;
+pub(crate) const MAX_CUTS_PER_PRESET: usize = 200;
 
 /// C2: đuôi file nhạc nền được giữ nguyên tên (ffmpeg đọc theo nội dung nên
 /// danh sách này chỉ để đặt tên file tạm cho dễ đọc).
@@ -39,7 +82,9 @@ pub struct AppState {
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/", get(|| async { axum::response::Html(STATIC_INDEX) }))
+        .route("/", get(|| async { axum::response::Html(String::from_utf8_lossy(crate::assets::index_html()).into_owned()) }))
+        // Tài nguyên tĩnh (css/js) — nhúng trong binary, không đọc đĩa.
+        .route("/static/{*path}", get(serve_static))
         .route("/api/presets", get(list_presets))
         .route("/api/fonts", get(list_fonts))
         .route("/api/jobs", post(create_job))
@@ -59,7 +104,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/jobs/{id}/stream/{preset}", get(stream_child))
         // A2: xem trước tên file output theo "Tên sản phẩm" + danh sách preset
         // (C2: kèm mẫu đặt tên + số phần).
-        .route("/api/output-names", post(preview_output_names))
+        .route(
+            "/api/output-names",
+            post(preview_output_names).layer(DefaultBodyLimit::max(crate::bodylimit::MAX_JSON_BODY_BYTES)),
+        )
         // B4: dò im lặng đầu/cuối một file audio để gợi ý trim.
         .route("/api/audio-silence", post(audio_silence))
         // C2: template kênh — lưu/toàn bộ tuỳ chọn không phải file.
@@ -70,14 +118,51 @@ pub fn router(state: AppState) -> Router {
         // C2: các thẻ đặt tên hợp lệ (UI gợi ý).
         .route("/api/name-tokens", get(name_tokens))
         // A3: giới hạn lưu trữ kho video.
-        .route("/api/settings", get(get_settings).put(put_settings))
+        .route(
+            "/api/settings",
+            get(get_settings)
+                .put(put_settings)
+                .layer(DefaultBodyLimit::max(crate::bodylimit::MAX_JSON_BODY_BYTES)),
+        )
         .route("/api/library/cleanup", post(cleanup_library))
         // Kho lưu trữ output đã xuất.
         .route("/api/library", get(list_library))
         .route("/api/library/{job}/{preset}/stream", get(library_stream))
         .route("/api/library/{job}/{preset}/download", get(library_download))
         .route("/api/library/{job}/{preset}", delete(library_delete))
+        // Dự án: lưu một lần xuất (file + tuỳ chọn) để mở lại hoặc render lại.
+        .route(
+            "/api/projects",
+            get(crate::project::list_projects).post(crate::project::create_project),
+        )
+        .route(
+            "/api/projects/{slug}",
+            get(crate::project::get_project)
+                .put(crate::project::update_project)
+                .delete(crate::project::delete_project),
+        )
+        .route("/api/projects/{slug}/render", post(crate::project::render_project))
+        .route("/api/projects/{slug}/media/{file}", get(crate::project::project_media))
+        // F2: điều khiển engine từ ứng dụng khác — khám phá, SSE, tài liệu.
+        .route("/api/health", get(control::health))
+        .route("/api/version", get(control::version))
+        .route("/api/capabilities", get(control::capabilities))
+        .route("/api/openapi.json", get(control::openapi))
+        .route("/api/jobs/{id}/events", get(control::job_events))
+        // F3: nhận dạng giọng nói (ASR) — job riêng, tiến độ/huỷ như job xuất.
+        .route("/api/asr", post(crate::asrjob::create_asr_job))
+        // F2: 404 dưới /api/ trả JSON đúng dạng lỗi API.
+        .fallback(control::not_found_api)
         .layer(DefaultBodyLimit::max(MAX_BODY_SIZE))
+        // Trần phần đầu multipart (xem bodylimit.rs) — nằm trong guard để lỗi
+        // 413 vẫn được thêm header CORS như mọi lỗi API khác.
+        .layer(axum::middleware::from_fn(crate::bodylimit::preamble_limit))
+        // F2: token + CORS (mặc định tắt — không đặt biến môi trường thì
+        // middleware chỉ việc đổi lỗi framework dưới /api/ sang JSON).
+        .layer(axum::middleware::from_fn_with_state(
+            crate::access::AccessConfig::from_env(),
+            crate::access::guard,
+        ))
         .with_state(state)
 }
 
@@ -316,14 +401,11 @@ async fn read_template_multipart(
     while let Some(mut field) = multipart
         .next_field()
         .await
-        .map_err(|e| AppError::bad_request(format!("Multipart không hợp lệ: {e}")))?
+        .map_err(crate::bodylimit::multipart_error)?
     {
         match field.name().unwrap_or_default() {
             "template" | "payload" | "options" => {
-                let text = field
-                    .text()
-                    .await
-                    .map_err(|e| AppError::bad_request(format!("Không đọc được field template: {e}")))?;
+                let text = crate::bodylimit::read_text_field(&mut field, "template").await?;
                 let payload: crate::templates::TemplatePayload = serde_json::from_str(&text)
                     .map_err(|e| AppError::bad_request(format!("Dữ liệu template không hợp lệ: {e}")))?;
                 input.payload = Some(payload);
@@ -365,7 +447,7 @@ async fn read_template_multipart(
                 while field
                     .chunk()
                     .await
-                    .map_err(|e| AppError::bad_request(format!("Đọc body bị lỗi: {e}")))?
+                    .map_err(crate::bodylimit::multipart_error)?
                     .is_some()
                 {}
             }
@@ -601,10 +683,8 @@ fn list_system_fonts() -> Vec<String> {
 
 /// POST /api/jobs — multipart: `videos` (n lần), `audio` (n lần), `options` (JSON).
 /// Stream file xuống đĩa theo từng chunk, không load cả file vào RAM.
-/// Kế hoạch chạy của 1 biến thể ghép (C4): job_id, file upload, video,
-/// audio và options riêng cho biến thể đó.
-type VariantPlan = (Uuid, Uploads, Vec<PathBuf>, Vec<PathBuf>, JobOptions);
-
+/// Sau khi nhận file, mọi bước (kiểm tra, lập kế hoạch, xếp hàng) đi qua
+/// [`enqueue_export`] — chung với API dự án: hai đường vào, một pipeline.
 async fn create_job(
     State(state): State<AppState>,
     mut multipart: Multipart,
@@ -615,156 +695,224 @@ async fn create_job(
         .await
         .map_err(|e| AppError::internal(format!("Không tạo được thư mục job: {e}")))?;
 
-    let mut video_paths: Vec<PathBuf> = Vec::new();
-    let mut video_names: Vec<String> = Vec::new();
-    let mut audio_paths: Vec<PathBuf> = Vec::new();
-    let mut audio_names: Vec<String> = Vec::new();
+    let mut req = JobRequest::default();
     let mut options: Option<JobOptions> = None;
-    let mut uploads = Uploads::default();
     // C3: /api/jobs không dùng field start_sec/preset (chỉ bản xem thử gửi).
+    // F2: field text `callback_url` cũng đi qua đây.
     let mut extra_fields: Vec<(String, String)> = Vec::new();
-
     let result = read_multipart(
         &mut multipart,
         &job_dir,
-        &mut video_paths,
-        &mut video_names,
-        &mut audio_paths,
-        &mut audio_names,
+        &mut req.video_paths,
+        &mut req.video_names,
+        &mut req.audio_paths,
+        &mut req.audio_names,
         &mut options,
-        &mut uploads,
+        &mut req.uploads,
         &mut extra_fields,
     )
     .await;
 
-    let validated = async {
-        if let Err(e) = result {
-            return Err(e);
-        }
-        if audio_paths.is_empty() {
-            return Err(AppError::bad_request("Thiếu file audio (cần ít nhất 1)."));
-        }
-        if audio_paths.len() > 16 {
-            return Err(AppError::bad_request("Tối đa 16 file audio."));
-        }
-        let options = options.take().ok_or_else(|| {
-            AppError::bad_request("Thiếu options JSON (presets, fit_mode, ...)")
-        })?;
-
-        // A1: chỉ chọn "Tách âm thanh" thì không cần video — bỏ qua bắt buộc.
-        let audio_only_job = options
-            .presets
-            .iter()
-            .all(|c| crate::presets::is_audio_only(&c.id));
-        if video_paths.is_empty() && !audio_only_job {
-            return Err(AppError::bad_request("Thiếu file video (cần ít nhất 1)."));
-        }
-
-        // Kiểm tra chung với bản xem thử (C3): audio đã gộp, ngày tạo job đã ghi.
-        let Validated { mut options, overlay_on, fast_mode_adjusted } =
-            validate_job_options(&audio_paths, options, &uploads).await?;
-
-        // C3: encoder video thật sự theo lựa chọn của người dùng + encoder máy
-        // dò thấy (GPU không dùng được → libx264 + ghi chú); pipeline đọc từ
-        // `options.audio.encoder`.
-        let chosen = resolve_encoder(&state.store, &mut options)?;
-
-        // A3: kiểm tra đĩa trước khi render — cần ước tính tổng input × 3
-        // (chuẩn hoá + ghép + output). Thiếu chỗ → từ chối ngay, báo số GB
-        // còn/cần để người dùng tự dọn hoặc chọn preset gọn hơn.
-        // C2: có bước trộn → thêm dung lượng bản WAV trung gian (stereo 16-bit
-        // 44,1k = 176 400 byte/giây × độ dài radio sau trim).
-        {
-            let mut input_bytes: u64 = 0;
-            for p in video_paths.iter().chain(audio_paths.iter()) {
-                if let Ok(m) = tokio::fs::metadata(p).await {
-                    input_bytes += m.len();
-                }
-            }
-            if let Some(p) = uploads.subtitle.as_ref() {
-                if let Ok(m) = tokio::fs::metadata(p).await {
-                    input_bytes += m.len();
-                }
-            }
-            if let Some(p) = uploads.logo.as_ref() {
-                if let Ok(m) = tokio::fs::metadata(p).await {
-                    input_bytes += m.len();
-                }
-            }
-            if let Some(p) = uploads.bgm.as_ref() {
-                if let Ok(m) = tokio::fs::metadata(p).await {
-                    input_bytes += m.len();
-                }
-            }
-            for p in uploads.fonts.values() {
-                if let Ok(m) = tokio::fs::metadata(p).await {
-                    input_bytes += m.len();
-                }
-            }
-            let mut need_bytes = input_bytes.saturating_mul(3);
-            if options.mix.needed(uploads.bgm.is_some()) {
-                let mut total_sec: f64 = 0.0;
-                for (i, p) in audio_paths.iter().enumerate() {
-                    let d = crate::ffmpeg::probe(p).await.map(|info| info.duration).unwrap_or(0.0);
-                    total_sec += crate::ffmpeg::trimmed_len(&options.audio_trim, i, d);
-                }
-                need_bytes = need_bytes.saturating_add((total_sec * 44_100.0 * 4.0) as u64);
-            }
-            match crate::storage::disk_free_bytes(std::path::Path::new(".")) {
-                Ok(free) if free < need_bytes => {
-                    let free_gb = free as f64 / 1e9;
-                    let need_gb = need_bytes as f64 / 1e9;
-                    return Err(AppError::bad_request(format!(
-                        "Ổ đĩa không đủ chỗ: cần khoảng {need_gb:.1} GB (tổng input × 3 cho \
-                         file trung gian + output) nhưng chỉ còn {free_gb:.1} GB trống. Hãy xoá \
-                         bớt file ở Kho video hoặc chọn preset nhỏ hơn."
-                    )));
-                }
-                Ok(_) => {}
-                // Không đọc được dung lượng đĩa (filesystem lạ) → không chặn
-                // job vì một phép đo hỏng; log để debug.
-                Err(e) => {
-                    tracing::warn!("Không đọc được dung lượng đĩa: {e}");
-                }
-            }
-        }
-
-        // Resolve trước để lỗi preset hiện ngay trong response.
-        let mut children: Vec<ChildJob> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for choice in &options.presets {
-            let target = state
-                .registry
-                .resolve_target(&choice.id, choice.custom_width, choice.custom_height)
-                .map_err(AppError::bad_request)?;
-            if !seen.insert(target.preset_id.clone()) {
-                return Err(AppError::bad_request(format!(
-                    "Preset \"{}\" được chọn 2 lần.",
-                    target.preset_id
-                )));
-            }
-            // B2: khoá = preset_id; run_job sẽ mở rộng thành các phần
-            // (khoá `<preset>.phan<N>`) nếu audio vượt giới hạn và chọn chia.
-            children.push(ChildJob::for_preset(&target));
-        }
-        if let Some(a) = options.audio.as_mut() {
-            a.fast_mode = fast_mode_adjusted;
-        }
-        let fast_mode_note = if overlay_on && !fast_mode_adjusted {
-            Some("Đã tự tắt chế độ nhanh vì có chữ/phụ đề/watermark (cần re-encode).")
-        } else {
-            None
-        };
-        Ok((options, children, fast_mode_note, chosen))
-    }
-    .await;
-
-    let (options, children, fast_mode_note, chosen) = match validated {
-        Ok(v) => v,
+    // Thứ tự báo lỗi giữ y như trước: lỗi nhận file → thiếu audio → quá
+    // nhiều audio → thiếu options → (trong check_request) thiếu video…
+    let options = match result {
         Err(e) => {
             cleanup_dir(&job_dir).await;
             return Err(e);
         }
+        Ok(()) => {
+            if req.audio_paths.is_empty() {
+                cleanup_dir(&job_dir).await;
+                return Err(AppError::bad_request("Thiếu file audio (cần ít nhất 1)."));
+            }
+            if req.audio_paths.len() > MAX_AUDIO_FILES {
+                cleanup_dir(&job_dir).await;
+                return Err(AppError::bad_request("Tối đa 16 file audio."));
+            }
+            match options.take() {
+                Some(o) => o,
+                None => {
+                    cleanup_dir(&job_dir).await;
+                    return Err(AppError::bad_request("Thiếu options JSON (presets, fit_mode, ...)"));
+                }
+            }
+        }
+    };
+    req.options = options;
+    // F2: `callback_url` (tuỳ chọn) — kiểm tra TRƯỚC khi xếp hàng để một URL
+    // sai không để lại job mồ côi.
+    let callback = match extra_fields.iter().find(|(k, _)| k == "callback_url") {
+        Some((_, raw)) if !raw.trim().is_empty() => match control::parse_callback_url(raw) {
+            Ok(url) => Some(url),
+            Err(why) => {
+                cleanup_dir(&job_dir).await;
+                return Err(AppError::bad_request(format!("callback_url không hợp lệ: {why}")));
+            }
+        },
+        _ => None,
+    };
+    let resp = match enqueue_export(&state, job_id, &req).await {
+        Ok(resp) => resp,
+        Err(e) => {
+            // Chưa job nào được xếp hàng → dọn luôn file đã upload, không để
+            // lại thư mục job mồ côi trong workspace.
+            cleanup_dir(&job_dir).await;
+            return Err(e);
+        }
+    };
+    if let Some(url) = callback {
+        let job_ids: Vec<Uuid> = resp["job_ids"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str().and_then(|s| s.parse::<Uuid>().ok())).collect())
+            .unwrap_or_default();
+        control::spawn_callback(state.store.clone(), url, job_id, job_ids);
+    }
+    Ok(resp)
+}
+
+/// Kết quả kiểm tra đầu vào — chung cho mọi đường tạo job (multipart, API dự
+/// án, CLI headless).
+pub(crate) struct CheckedRequest {
+    /// Options đã gộp audio, đã kiểm tra khoảng/trim/mẫu tên, đã chọn encoder.
+    pub options: JobOptions,
+    /// Có chữ/phụ đề/watermark → fast_mode phải tắt (copy không chạy được).
+    pub overlay_on: bool,
+    pub fast_mode_adjusted: bool,
+    /// Encoder video thật sự dùng cho pass cuối (kèm ghi chú nếu rơi về CPU).
+    pub chosen: ChosenEncoder,
+}
+
+/// Bước 1 của đường tạo job: kiểm tra audio/video/tuỳ chọn và chọn encoder —
+/// đúng thứ tự, đúng thông báo như `POST /api/jobs` vẫn làm. Không đọc dung
+/// lượng đĩa và không giải preset (hai bước sau).
+pub(crate) async fn check_request(store: &JobStore, req: &JobRequest) -> AppResult<CheckedRequest> {
+    check_inputs(req)?;
+    // Kiểm tra chung với bản xem thử (C3): audio đã gộp, ngày tạo job đã ghi.
+    let Validated { mut options, overlay_on, fast_mode_adjusted } =
+        validate_job_options(&req.audio_paths, req.options.clone(), &req.uploads).await?;
+    // C3: encoder video thật sự theo lựa chọn của người dùng + encoder máy
+    // dò thấy (GPU không dùng được → libx264 + ghi chú); pipeline đọc từ
+    // `options.audio.encoder`.
+    let chosen = resolve_encoder(store, &mut options)?;
+    Ok(CheckedRequest { options, overlay_on, fast_mode_adjusted, chosen })
+}
+
+/// Quy tắc bắt buộc về số lượng file — chung cho job và cho lúc lưu dự án:
+/// 1–16 file audio; cần ít nhất 1 video trừ khi chỉ chọn "Tách âm thanh" (A1).
+pub(crate) fn check_inputs(req: &JobRequest) -> AppResult<()> {
+    if req.audio_paths.is_empty() {
+        return Err(AppError::bad_request("Thiếu file audio (cần ít nhất 1)."));
+    }
+    if req.audio_paths.len() > MAX_AUDIO_FILES {
+        return Err(AppError::bad_request("Tối đa 16 file audio."));
+    }
+    // A1: chỉ chọn "Tách âm thanh" thì không cần video — bỏ qua bắt buộc.
+    let audio_only_job = req
+        .options
+        .presets
+        .iter()
+        .all(|c| crate::presets::is_audio_only(&c.id));
+    if req.video_paths.is_empty() && !audio_only_job {
+        return Err(AppError::bad_request("Thiếu file video (cần ít nhất 1)."));
+    }
+    Ok(())
+}
+
+/// Bước 2: kiểm tra chỗ trống trên đĩa `at` trước khi render — cần ước tính
+/// tổng input × 3 (chuẩn hoá + ghép + output). Thiếu chỗ → từ chối ngay, báo
+/// số GB còn/cần để người dùng tự dọn hoặc chọn preset gọn hơn.
+/// C2: có bước trộn → thêm dung lượng bản WAV trung gian (stereo 16-bit
+/// 44,1k = 176 400 byte/giây × độ dài radio sau trim).
+pub(crate) async fn check_disk_space(
+    req: &JobRequest,
+    options: &JobOptions,
+    at: &std::path::Path,
+) -> AppResult<()> {
+    let mut input_bytes: u64 = 0;
+    for p in req.input_paths() {
+        if let Ok(m) = tokio::fs::metadata(p).await {
+            input_bytes += m.len();
+        }
+    }
+    let mut need_bytes = input_bytes.saturating_mul(3);
+    if options.mix.needed(req.uploads.bgm.is_some()) {
+        let mut total_sec: f64 = 0.0;
+        for (i, p) in req.audio_paths.iter().enumerate() {
+            let d = crate::ffmpeg::probe(p).await.map(|info| info.duration).unwrap_or(0.0);
+            total_sec += crate::ffmpeg::trimmed_len(&options.audio_trim, i, d);
+        }
+        need_bytes = need_bytes.saturating_add((total_sec * 44_100.0 * 4.0) as u64);
+    }
+    match crate::storage::disk_free_bytes(at) {
+        Ok(free) if free < need_bytes => {
+            let free_gb = free as f64 / 1e9;
+            let need_gb = need_bytes as f64 / 1e9;
+            // F2: 507 + mã `disk_full` để ứng dụng gọi API phân biệt với lỗi
+            // đầu vào (400).
+            return Err(AppError::disk_full(format!(
+                "Ổ đĩa không đủ chỗ: cần khoảng {need_gb:.1} GB (tổng input × 3 cho \
+                 file trung gian + output) nhưng chỉ còn {free_gb:.1} GB trống. Hãy xoá \
+                 bớt file ở Kho video hoặc chọn preset nhỏ hơn."
+            )));
+        }
+        Ok(_) => {}
+        // Không đọc được dung lượng đĩa (filesystem lạ) → không chặn job vì
+        // một phép đo hỏng; log để debug.
+        Err(e) => {
+            tracing::warn!("Không đọc được dung lượng đĩa: {e}");
+        }
+    }
+    Ok(())
+}
+
+/// Kế hoạch xuất đã kiểm tra đầy đủ — chỉ còn việc tạo job cho từng biến thể.
+pub(crate) struct ExportPlan {
+    /// Options đã kiểm tra, đã gán fast_mode điều chỉnh và encoder đã chọn.
+    pub options: JobOptions,
+    pub mode: crate::merge::MergeMode,
+    pub chosen: ChosenEncoder,
+    /// Job con theo preset (chưa chia phần — run_job chia sau).
+    pub children: Vec<ChildJob>,
+    /// Biến thể ghép (C4) — mỗi biến thể một job.
+    pub variants: Vec<crate::merge::MergeVariant>,
+    pub merge_notes: Vec<String>,
+    pub fast_mode_note: Option<String>,
+}
+
+/// Bước 3 + 4: giải preset thành job con (lỗi cú pháp/trùng preset hiện
+/// ngay), áp fast_mode đã điều chỉnh, rồi lập biến thể ghép (C4). Lỗi → 400,
+/// chưa job nào được tạo.
+pub(crate) fn plan_export(
+    registry: &Registry,
+    checked: CheckedRequest,
+    req: &JobRequest,
+) -> AppResult<ExportPlan> {
+    let CheckedRequest { mut options, overlay_on, fast_mode_adjusted, chosen } = checked;
+
+    // Resolve trước để lỗi preset hiện ngay trong response.
+    let mut children: Vec<ChildJob> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for choice in &options.presets {
+        let target = registry
+            .resolve_target(&choice.id, choice.custom_width, choice.custom_height)
+            .map_err(AppError::bad_request)?;
+        if !seen.insert(target.preset_id.clone()) {
+            return Err(AppError::bad_request(format!(
+                "Preset \"{}\" được chọn 2 lần.",
+                target.preset_id
+            )));
+        }
+        // B2: khoá = preset_id; run_job sẽ mở rộng thành các phần
+        // (khoá `<preset>.phan<N>`) nếu audio vượt giới hạn và chọn chia.
+        children.push(ChildJob::for_preset(&target));
+    }
+    if let Some(a) = options.audio.as_mut() {
+        a.fast_mode = fast_mode_adjusted;
+    }
+    let fast_mode_note = if overlay_on && !fast_mode_adjusted {
+        Some("Đã tự tắt chế độ nhanh vì có chữ/phụ đề/watermark (cần re-encode).".to_string())
+    } else {
+        None
     };
 
     // ---- C4: chế độ ghép → lập "biến thể" (1 audio × N video / N audio ×
@@ -773,10 +921,10 @@ async fn create_job(
     let mode = crate::merge::MergeMode::parse(&options.merge_mode).map_err(AppError::bad_request)?;
     let (variants, merge_notes) = crate::merge::plan_variants(
         mode,
-        &audio_paths,
-        &audio_names,
-        &video_paths,
-        &video_names,
+        &req.audio_paths,
+        &req.audio_names,
+        &req.video_paths,
+        &req.video_names,
         &options.audio_trim,
         options.output_name.as_deref(),
         options.merge_names.as_deref(),
@@ -787,79 +935,112 @@ async fn create_job(
         .iter()
         .any(|c| !crate::presets::is_audio_only(&c.preset_id));
     if variants.is_empty()
-        || (needs_video && video_paths.is_empty() && mode != crate::merge::MergeMode::Sequential)
+        || (needs_video && req.video_paths.is_empty() && mode != crate::merge::MergeMode::Sequential)
     {
         return Err(AppError::bad_request(format!(
             "Chế độ ghép \"{}\" cần ít nhất 1 file video.",
             mode.label()
         )));
     }
+    Ok(ExportPlan { options, mode, chosen, children, variants, merge_notes, fast_mode_note })
+}
 
-    // Ước tính số file + dung lượng để cảnh báo trước khi vào hàng đợi
-    // (dung lượng đĩa đã check ở trên — input × 3). Số file vượt hẳn giới
-    // hạn kho → chặn ngay; chỉ chạm giới hạn (dọn kho còn cứu được) → trả
-    // `over_library_limit` để UI cảnh báo.
-    let mut audio_bytes: u64 = 0;
-    for p in &audio_paths {
-        if let Ok(md) = tokio::fs::metadata(p).await {
-            audio_bytes += md.len();
-        }
-    }
-    let mut video_bytes: u64 = 0;
-    for p in &video_paths {
-        if let Ok(md) = tokio::fs::metadata(p).await {
-            video_bytes += md.len();
-        }
-    }
-    let video_presets = children
+/// Bước 5: ước tính số file + dung lượng để cảnh báo trước khi vào hàng đợi
+/// (dung lượng đĩa đã check ở bước 2 — input × 3). Số file vượt giới hạn
+/// kho → người gọi chặn; chỉ chạm giới hạn → UI cảnh báo.
+pub(crate) async fn estimate_export(
+    req: &JobRequest,
+    plan: &ExportPlan,
+) -> crate::merge::MergeEstimate {
+    let audio_bytes = total_bytes(&req.audio_paths).await;
+    let video_bytes = total_bytes(&req.video_paths).await;
+    let video_presets = plan
+        .children
         .iter()
         .filter(|c| !crate::presets::is_audio_only(&c.preset_id))
         .count();
-    let audio_presets = children.len() - video_presets;
-    let est = crate::merge::estimate(&variants, audio_bytes, video_bytes, video_presets, audio_presets);
-    let settings = state.settings.get().await;
-    let usage = crate::storage::library_usage().await;
-    let over_library_limit = usage.total_files + est.files > settings.max_files;
-    if est.files > settings.max_files {
-        return Err(AppError::bad_request(format!(
-            "Một lần xuất này tạo khoảng {} file — vượt giới hạn kho ({} file). Hãy giảm số preset hoặc đổi chế độ ghép.",
-            est.files, settings.max_files
-        )));
-    }
+    let audio_presets = plan.children.len() - video_presets;
+    crate::merge::estimate(&plan.variants, audio_bytes, video_bytes, video_presets, audio_presets)
+}
 
+async fn total_bytes(paths: &[PathBuf]) -> u64 {
+    let mut total = 0u64;
+    for p in paths {
+        if let Ok(md) = tokio::fs::metadata(p).await {
+            total += md.len();
+        }
+    }
+    total
+}
+
+/// Kế hoạch chạy của 1 biến thể ghép (C4): job_id, file upload, video,
+/// audio và options riêng cho biến thể đó.
+type VariantPlan = (Uuid, Uploads, Vec<PathBuf>, Vec<PathBuf>, JobOptions);
+
+/// Bước cuối: mỗi biến thể một job (job ĐẦU mang đúng `job_id`), đưa vào hàng
+/// đợi rồi chạy nền qua `RVM_MAX_JOBS`. Trả về id các job theo thứ tự biến thể.
+///
+/// Job ĐẦU dùng file đã nằm sẵn trong thư mục của nó (file vừa upload qua
+/// multipart); đầu vào nằm chỗ khác (thư mục `media/` của dự án, đường dẫn
+/// trong project.json) được chép vào thư mục job trước ([`stage_request`]) —
+/// job tự chứa đủ input nên xoá/sửa dự án lúc job chạy không làm hỏng job.
+pub(crate) async fn spawn_export(
+    state: &AppState,
+    job_id: Uuid,
+    req: &JobRequest,
+    plan: ExportPlan,
+) -> AppResult<Vec<Uuid>> {
+    let ExportPlan { options, mode, chosen, children, variants, merge_notes, fast_mode_note: _ } =
+        plan;
+    let dir0 = job_dir_abs(&job_id);
+    let (req0, staged) = if request_in_dir(req, &dir0) {
+        (req.clone(), std::collections::HashMap::new())
+    } else {
+        match stage_request(req, &dir0).await {
+            Ok(pair) => pair,
+            Err(e) => {
+                cleanup_dir(&dir0).await;
+                return Err(AppError::bad_request(format!(
+                    "Không chép được file đầu vào vào thư mục job: {e}"
+                )));
+            }
+        }
+    };
     let total = children.len();
-    // Mỗi biến thể 1 job: job ĐẦU dùng đúng job_id/dir vừa upload; job khác
-    // hard-link input sang dir riêng (huỷ/xoá job này không làm hỏng job kia).
     let mut plans: Vec<VariantPlan> = Vec::new();
     for (i, v) in variants.iter().enumerate() {
         let mut opts = options.clone();
         opts.audio_trim = v.audio_trims.clone();
         opts.output_name = if v.ten.is_empty() { None } else { Some(v.ten.clone()) };
         // C4: số thứ tự của bộ file (thẻ {stt}) — run_job tính lại name_plan
-        // từ options nên phải gắn ở đây, không chỉ trên job.name_plan. Biến thể
-        // có tên riêng theo bảng đặt tên → không thêm "_<stt>" vào tên.
+        // từ options nên phải gắn ở đây, không chỉ trên job.name_plan. Biến
+        // thể có tên riêng theo bảng đặt tên → không thêm "_<stt>" vào tên.
         opts.naming_stt = v.naming_stt(variants.len() > 1, opts.output_pattern.as_deref());
-        // Dir của biến thể: job ĐẦU dùng đúng dir vừa upload; job khác
+        // Dir của biến thể: job ĐẦU dùng đúng dir của job; job khác
         // hard-link toàn bộ input sang dir riêng (huỷ/xoá job này không làm
         // hỏng job kia — hard link cùng inode, không tốn thêm đĩa).
         let id = if i == 0 { job_id } else { Uuid::new_v4() };
         let dir = job_dir_abs(&id);
         let ups = if i == 0 {
-            uploads.clone()
+            req0.uploads.clone()
         } else {
-            clone_inputs(&job_dir, &dir, &uploads)
+            clone_inputs(&dir0, &dir, &req0.uploads)
                 .await
                 .map_err(|e| AppError::bad_request(format!("Không nhân bản input cho biến thể thứ {}: {e}", i + 1)))?
         };
         // C4: mỗi biến thể CHỈ dùng audio/video của nó (audio i × video i),
-        // trỏ tới file trong dir của chính biến thể đó (i = 0 → trùng dir cũ).
-        let remap = |p: &PathBuf| -> PathBuf { dir.join(p.file_name().unwrap_or_default()) };
+        // trỏ tới file trong dir của chính biến thể đó (i = 0 → trùng dir
+        // cũ). File đã staging giữ tên bản staging (hai file gốc trùng tên
+        // thì bản thứ hai đã được đổi thành `_2`…), file upload giữ tên gốc.
+        let remap = |p: &PathBuf| -> PathBuf {
+            dir.join(staged.get(p).unwrap_or(p).file_name().unwrap_or_default())
+        };
         let vids: Vec<PathBuf> = v.videos.iter().map(&remap).collect();
         let auds: Vec<PathBuf> = v.audio.iter().map(&remap).collect();
         plans.push((id, ups, vids, auds, opts));
     }
 
-    let mut job_ids: Vec<String> = Vec::with_capacity(plans.len());
+    let mut ids: Vec<Uuid> = Vec::with_capacity(plans.len());
     for (i, (id, ups, vids, auds, opts)) in plans.into_iter().enumerate() {
         let v = &variants[i];
         // A2/C2: kế hoạch đặt tên tính NGAY lúc tạo job (mẫu đã kiểm tra);
@@ -893,6 +1074,7 @@ async fn create_job(
             preview: false,
             seq: 0,
             label,
+            asr: None,
             // C4: giữ input để "Thử lại" được (fail() không dọn dir của job có retry).
             retry: Some(Arc::new(crate::jobs::RetryPayload {
                 options: opts.clone(),
@@ -900,9 +1082,10 @@ async fn create_job(
                 video_paths: vids.clone(),
                 audio_paths: auds.clone(),
             })),
+            error_kind: crate::jobs::JobErrorKind::Render,
         };
         state.store.insert(job).await;
-        job_ids.push(id.to_string());
+        ids.push(id);
         // Chạy nền qua HÀNG ĐỌI (tối đa RVM_MAX_JOBS job cùng lúc, mặc định 1).
         let store = state.store.clone();
         let registry = state.registry.clone();
@@ -912,12 +1095,45 @@ async fn create_job(
             }
         });
     }
+    Ok(ids)
+}
+
+/// Đường tạo job dùng chung: kiểm tra → chỗ trên đĩa → preset → biến thể →
+/// ước tính/giới hạn kho → xếp hàng. `POST /api/jobs` gọi sau khi nhận
+/// multipart; `POST /api/projects/{slug}/render` gọi với đầu vào dựng từ
+/// project.json. Trả về JSON response của `POST /api/jobs` (giữ nguyên khoá).
+pub(crate) async fn enqueue_export(
+    state: &AppState,
+    job_id: Uuid,
+    req: &JobRequest,
+) -> AppResult<Json<serde_json::Value>> {
+    let checked = check_request(&state.store, req).await?;
+    check_disk_space(req, &checked.options, std::path::Path::new(".")).await?;
+    let plan = plan_export(&state.registry, checked, req)?;
+
+    // Ước tính số file + dung lượng để cảnh báo trước khi vào hàng đợi.
+    // Số file vượt hẳn giới hạn kho → chặn ngay; chỉ chạm giới hạn (dọn kho
+    // còn cứu được) → trả `over_library_limit` để UI cảnh báo.
+    let est = estimate_export(req, &plan).await;
+    let settings = state.settings.get().await;
+    let usage = crate::storage::library_usage().await;
+    let over_library_limit = usage.total_files + est.files > settings.max_files;
+    if est.files > settings.max_files {
+        return Err(AppError::bad_request(format!(
+            "Một lần xuất này tạo khoảng {} file — vượt giới hạn kho ({} file). Hãy giảm số preset hoặc đổi chế độ ghép.",
+            est.files, settings.max_files
+        )));
+    }
+
+    let variant_count = plan.variants.len();
+    let fast_mode_note = plan.fast_mode_note.clone();
+    let ids = spawn_export(state, job_id, req, plan).await?;
 
     let mut resp = json!({
         "job_id": job_id.to_string(),
         // C4: các job anh em (chế độ ghép) + ước tính cho UI cảnh báo.
-        "job_ids": job_ids,
-        "variants": variants.len(),
+        "job_ids": ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+        "variants": variant_count,
         "files": est.files,
         "est_bytes": est.bytes,
         "over_library_limit": over_library_limit,
@@ -928,12 +1144,94 @@ async fn create_job(
     Ok(Json(resp))
 }
 
+/// Đầu vào của request đã nằm sẵn trong thư mục job (file vừa upload) chưa?
+fn request_in_dir(req: &JobRequest, dir: &std::path::Path) -> bool {
+    let paths = req.input_paths();
+    !paths.is_empty() && paths.iter().all(|p| p.parent() == Some(dir))
+}
+
+/// Chép (hard-link, lỗi thì copy) file đầu vào từ vị trí bất kỳ vào thư mục
+/// job. Tên file giữ nguyên; hai file gốc trùng tên (ở hai thư mục khác nhau)
+/// thì bản thứ hai thành `_2`, `_3`… Trả về request đã trỏ vào bản chép và
+/// bảng đường dẫn gốc → đường dẫn trong thư mục job.
+async fn stage_request(
+    req: &JobRequest,
+    dir: &std::path::Path,
+) -> Result<(JobRequest, std::collections::HashMap<PathBuf, PathBuf>), String> {
+    tokio::fs::create_dir_all(dir)
+        .await
+        .map_err(|e| format!("tạo thư mục job: {e}"))?;
+    let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut map: std::collections::HashMap<PathBuf, PathBuf> = std::collections::HashMap::new();
+    let mut out = req.clone();
+    for p in out.video_paths.iter_mut().chain(out.audio_paths.iter_mut()) {
+        let src = p.clone();
+        *p = stage_file(&src, dir, &mut names, &mut map).await?;
+    }
+    for p in out
+        .uploads
+        .subtitle
+        .iter_mut()
+        .chain(out.uploads.logo.iter_mut())
+        .chain(out.uploads.bgm.iter_mut())
+    {
+        let src = p.clone();
+        *p = stage_file(&src, dir, &mut names, &mut map).await?;
+    }
+    for p in out.uploads.fonts.values_mut() {
+        let src = p.clone();
+        *p = stage_file(&src, dir, &mut names, &mut map).await?;
+    }
+    Ok((out, map))
+}
+
+/// Chép một file vào thư mục job. `map` nhớ đường dẫn gốc → bản chép để các
+/// biến thể khớp lại đúng file khi lập job (một file gốc dùng hai lần thì
+/// chỉ chép một lần).
+async fn stage_file(
+    src: &std::path::Path,
+    dir: &std::path::Path,
+    names: &mut std::collections::HashSet<String>,
+    map: &mut std::collections::HashMap<PathBuf, PathBuf>,
+) -> Result<PathBuf, String> {
+    if let Some(done) = map.get(src) {
+        return Ok(done.clone());
+    }
+    let original = src
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "input".to_string());
+    let (stem, ext) = match original.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (original.clone(), String::new()),
+    };
+    let mut name = original;
+    let mut n = 2u32;
+    while names.contains(&name) {
+        name = format!("{stem}_{n}{ext}");
+        n += 1;
+        if n > 10_000 {
+            name = format!("{stem}_{}{ext}", Uuid::new_v4().simple());
+            break;
+        }
+    }
+    let dst = dir.join(&name);
+    if std::fs::hard_link(src, &dst).is_err() {
+        tokio::fs::copy(src, &dst)
+            .await
+            .map_err(|e| format!("copy {}: {e}", src.display()))?;
+    }
+    names.insert(name);
+    map.insert(src.to_path_buf(), dst.clone());
+    Ok(dst)
+}
+
 /// Kết quả kiểm tra tuỳ chọn chung cho bản xuất và bản xem thử (C3).
-struct Validated {
-    options: JobOptions,
+pub(crate) struct Validated {
+    pub(crate) options: JobOptions,
     /// Có chữ/phụ đề/watermark → fast_mode phải tắt (copy không chạy được).
-    overlay_on: bool,
-    fast_mode_adjusted: bool,
+    pub(crate) overlay_on: bool,
+    pub(crate) fast_mode_adjusted: bool,
 }
 
 /// Kiểm tra options + file upload theo CÙNG một bộ quy tắc cho `POST /api/jobs`
@@ -941,7 +1239,7 @@ struct Validated {
 /// trim sai, mẫu đặt tên lạ… → 400. Trả options đã gộp audio (dạng lồng đè
 /// dạng flat) và đã ghi ngày tạo job. KHÔNG gồm kiểm tra đĩa và resolve danh
 /// sách preset (riêng của bản xuất — bản xem thử chỉ render một preset).
-async fn validate_job_options(
+pub(crate) async fn validate_job_options(
     audio_paths: &[PathBuf],
     mut options: JobOptions,
     uploads: &Uploads,
@@ -998,7 +1296,7 @@ async fn validate_job_options(
     if options.presets.is_empty() {
         return Err(AppError::bad_request("Chọn ít nhất 1 preset."));
     }
-    if options.presets.len() > 8 {
+    if options.presets.len() > MAX_PRESETS {
         return Err(AppError::bad_request("Tối đa 8 preset mỗi lần xuất."));
     }
 
@@ -1050,7 +1348,7 @@ async fn validate_job_options(
         ));
     }
     for (pid, cuts) in &options.split.cuts {
-        if cuts.len() > 200 || cuts.iter().any(|c| !c.is_finite() || *c <= 0.0) {
+        if cuts.len() > MAX_CUTS_PER_PRESET || cuts.iter().any(|c| !c.is_finite() || *c <= 0.0) {
             return Err(AppError::bad_request(format!(
                 "Điểm cắt tay của preset \"{pid}\" không hợp lệ (phải là số giây dương)."
             )));
@@ -1206,7 +1504,7 @@ async fn create_preview(
         if audio_paths.is_empty() {
             return Err(AppError::bad_request("Thiếu file audio (cần ít nhất 1)."));
         }
-        if audio_paths.len() > 16 {
+        if audio_paths.len() > MAX_AUDIO_FILES {
             return Err(AppError::bad_request("Tối đa 16 file audio."));
         }
         if video_paths.is_empty() {
@@ -1253,6 +1551,7 @@ async fn create_preview(
         zip: None,
         done_count: 0,
         total_count: 1,
+        asr: None,
         children: vec![ChildJob {
             label: format!("{} — {}", preview::PREVIEW_LABEL, target.label),
             ..ChildJob::for_preset(&target)
@@ -1270,6 +1569,7 @@ async fn create_preview(
         seq: 0,
         label: format!("{} — {}", preview::PREVIEW_LABEL, target.label),
         retry: None,
+        error_kind: crate::jobs::JobErrorKind::Render,
     };
     state.store.insert(job).await;
 
@@ -1317,7 +1617,7 @@ async fn audio_silence(mut multipart: Multipart) -> AppResult<Json<serde_json::V
     while let Some(mut field) = multipart
         .next_field()
         .await
-        .map_err(|e| AppError::bad_request(format!("Multipart không hợp lệ: {e}")))?
+        .map_err(crate::bodylimit::multipart_error)?
     {
         if field.name() == Some("audio") {
             stream_to_file(&mut field, &path).await?;
@@ -1355,7 +1655,7 @@ async fn audio_silence(mut multipart: Multipart) -> AppResult<Json<serde_json::V
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn read_multipart(
+pub(crate) async fn read_multipart(
     multipart: &mut Multipart,
     job_dir: &std::path::Path,
     video_paths: &mut Vec<PathBuf>,
@@ -1372,7 +1672,7 @@ async fn read_multipart(
     while let Some(mut field) = multipart
         .next_field()
         .await
-        .map_err(|e| AppError::bad_request(format!("Multipart không hợp lệ: {e}")))?
+        .map_err(crate::bodylimit::multipart_error)?
     {
         match field.name().unwrap_or_default() {
             // Giai đoạn 1 dùng tên "video" — vẫn chấp nhận để tương thích ngược.
@@ -1400,6 +1700,11 @@ async fn read_multipart(
                 let path = job_dir.join("input_subtitle.srt");
                 stream_to_file(&mut field, &path).await?;
                 uploads.subtitle = Some(path);
+                // API dự án lấy tên gốc làm nhãn hiển thị (handler khác bỏ qua).
+                extra.push((
+                    "subtitle_name".to_string(),
+                    field.file_name().map(|n| n.to_string()).unwrap_or_default(),
+                ));
             }
             // Giai đoạn 3: logo ảnh (PNG/JPG/WEBP — giữ đuôi gốc, ffmpeg sniff).
             "logo" => {
@@ -1416,6 +1721,7 @@ async fn read_multipart(
                 let path = job_dir.join(format!("input_logo.{ext}"));
                 stream_to_file(&mut field, &path).await?;
                 uploads.logo = Some(path);
+                extra.push(("logo_name".to_string(), orig));
             }
             // C2: nhạc nền — đúng 1 file (file thứ 2 → 400). Giữ đuôi gốc
             // (trong danh sách audio phổ biến) cho dễ đọc; ffmpeg sniff nội
@@ -1432,6 +1738,10 @@ async fn read_multipart(
                 let path = job_dir.join(format!("input_bgm.{ext}"));
                 stream_to_file(&mut field, &path).await?;
                 uploads.bgm = Some(path);
+                extra.push((
+                    "bgm_name".to_string(),
+                    field.file_name().map(|n| n.to_string()).unwrap_or_default(),
+                ));
             }
             // Giai đoạn 3: font upload — field "font" lặp lại, id lấy từ
             // filename gốc (UI đặt filename = id để đối chiếu FontChoice::Upload).
@@ -1445,19 +1755,15 @@ async fn read_multipart(
                 uploads.fonts.insert(id, path);
             }
             // C3: field text phụ của bản xem thử (start_sec, preset).
-            "start_sec" | "preset" => {
+            // `name` / `remove`: field text của API dự án (project.rs).
+            // `callback_url`: F2 — báo khi job kết thúc.
+            "start_sec" | "preset" | "name" | "remove" | "callback_url" => {
                 let name = field.name().unwrap_or_default().to_string();
-                let text = field
-                    .text()
-                    .await
-                    .map_err(|e| AppError::bad_request(format!("Không đọc được trường \"{name}\": {e}")))?;
+                let text = crate::bodylimit::read_text_field(&mut field, &name).await?;
                 extra.push((name, text.trim().to_string()));
             }
             "options" => {
-                let text = field
-                    .text()
-                    .await
-                    .map_err(|e| AppError::bad_request(format!("Không đọc được options: {e}")))?;
+                let text = crate::bodylimit::read_text_field(&mut field, "options").await?;
                 *options = Some(serde_json::from_str(&text).map_err(|e| {
                     AppError::bad_request(format!("options JSON không hợp lệ: {e}"))
                 })?);
@@ -1468,7 +1774,7 @@ async fn read_multipart(
                 while field
                     .chunk()
                     .await
-                    .map_err(|e| AppError::bad_request(format!("Đọc body bị lỗi: {e}")))?
+                    .map_err(crate::bodylimit::multipart_error)?
                     .is_some()
                 {}
             }
@@ -1478,7 +1784,7 @@ async fn read_multipart(
 }
 
 /// Stream 1 field multipart xuống file theo từng chunk.
-async fn stream_to_file(
+pub(crate) async fn stream_to_file(
     field: &mut axum::extract::multipart::Field<'_>,
     path: &std::path::Path,
 ) -> Result<(), AppError> {
@@ -1488,7 +1794,7 @@ async fn stream_to_file(
     while let Some(chunk) = field
         .chunk()
         .await
-        .map_err(|e| AppError::bad_request(format!("Đọc upload bị lỗi: {e}")))?
+        .map_err(crate::bodylimit::multipart_error)?
     {
         file.write_all(&chunk)
             .await
@@ -1583,10 +1889,14 @@ async fn download_child(
     serve_file(&path, &display, mime_for(&path)).await
 }
 
-/// A1: mime theo đuôi file output — mp3 → audio/mpeg, còn lại mp4.
+/// A1: mime theo đuôi file output — mp3 → audio/mpeg, phụ đề → dạng chữ,
+/// còn lại mp4.
 fn mime_for(path: &std::path::Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()) {
         Some(ext) if ext == "mp3" => "audio/mpeg",
+        // F3: file phụ đề nhận dạng tải về.
+        Some(ext) if ext == "srt" => "application/x-subrip",
+        Some(ext) if ext == "ass" => "text/x-ssa; charset=utf-8",
         _ => "video/mp4",
     }
 }
@@ -1602,11 +1912,7 @@ async fn serve_file(path: &std::path::Path, filename: &str, mime: &str) -> AppRe
     headers.insert(
         header::CONTENT_TYPE,
         // A1: MP3 tải về với đúng mime (audio/mpeg) thay vì video/mp4.
-        header::HeaderValue::from_static(match mime {
-            "application/zip" => "application/zip",
-            "audio/mpeg" => "audio/mpeg",
-            _ => "video/mp4",
-        }),
+        header::HeaderValue::from_str(mime).map_err(|_| AppError::internal("mime không hợp lệ"))?,
     );
     // A2: filename ASCII fallback + filename* UTF-8 percent-encode → trình
     // duyệt hiện đúng tên tiếng Việt khi tải về.
@@ -2123,9 +2429,12 @@ async fn clone_inputs(
     Ok(ups)
 }
 
-async fn cleanup_dir(dir: &std::path::Path) {
+pub(crate) async fn cleanup_dir(dir: &std::path::Path) {
     if let Err(e) = tokio::fs::remove_dir_all(dir).await {
-        tracing::warn!("Không xoá được thư mục {dir:?}: {e}");
+        // Thư mục đã bị dọn từ trước → không có gì để làm, không cảnh báo.
+        if e.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!("Không xoá được thư mục {dir:?}: {e}");
+        }
     }
 }
 

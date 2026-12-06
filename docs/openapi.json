@@ -1,0 +1,2578 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Radio Video Studio",
+    "version": "0.6.0",
+    "description": "Engine ghép audio radio vào video (ffmpeg). Mọi response lỗi của `/api/*` đều có dạng `{\"error\":{\"code\",\"message\"}}` với `code` ổn định. Token API chỉ được yêu cầu khi server khởi động với biến môi trường `RVM_API_TOKEN`; CORS chỉ bật khi đặt `RVM_CORS_ORIGINS`. Tài liệu đầy đủ kèm ví dụ curl: `docs/API.md`."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:3000"
+    }
+  ],
+  "tags": [
+    {
+      "name": "health",
+      "description": "Khám phá engine, không cần token"
+    },
+    {
+      "name": "jobs",
+      "description": "Tạo và theo dõi job xuất video"
+    },
+    {
+      "name": "preview",
+      "description": "Bản xem thử 10 giây và dò im lặng"
+    },
+    {
+      "name": "queue",
+      "description": "Hàng đợi job"
+    },
+    {
+      "name": "projects",
+      "description": "Kho dự án (project.json + media)"
+    },
+    {
+      "name": "templates",
+      "description": "Template kênh (bộ tuỳ chọn đã lưu)"
+    },
+    {
+      "name": "library",
+      "description": "Kho video đã xuất"
+    },
+    {
+      "name": "settings",
+      "description": "Giới hạn kho video"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Giao diện web nhúng (HTML)",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Trang giao diện; luôn tải được kể cả khi bật token",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/static/{*path}": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Tài nguyên tĩnh (css/js) nhúng trong binary — MIME + Cache-Control + ETag (If-None-Match → 304)",
+        "security": [],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Đường dẫn tương đối trong static/ (css/base.css, js/main.js…)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nội dung tài nguyên với Content-Type theo bảng MIME",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "If-None-Match khớp ETag — nội dung không đổi"
+          },
+          "404": {
+            "description": "Không có tài nguyên đó trong bảng"
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Tình trạng engine (không cần token)",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "ffmpeg/ffprobe sẵn sàng hay không, encoder, số job đang chạy và đang chờ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                },
+                "example": {
+                  "ok": true,
+                  "version": "0.6.0",
+                  "ffmpeg": true,
+                  "encoders": [
+                    "libx264"
+                  ],
+                  "queue": {
+                    "running": 0,
+                    "queued": 0,
+                    "max_parallel": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/version": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Tên và phiên bản engine",
+        "responses": {
+          "200": {
+            "description": "Phiên bản",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "name": "Radio Video Studio",
+                  "version": "0.6.0"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/capabilities": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Preset, chế độ ghép, tuỳ chọn hỗ trợ và mọi giới hạn",
+        "responses": {
+          "200": {
+            "description": "Danh sách năng lực của engine",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Capabilities"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Tài liệu OpenAPI 3.0 của chính API này",
+        "responses": {
+          "200": {
+            "description": "Tài liệu OpenAPI",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/presets": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Danh sách preset (kèm giới hạn độ dài của từng preset)",
+        "responses": {
+          "200": {
+            "description": "Danh sách preset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "presets": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Preset"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/encoders": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Encoder video máy này dò thấy",
+        "responses": {
+          "200": {
+            "description": "Encoder khả dụng và encoder chế độ auto sẽ chọn",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "available": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "gpu": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "auto": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/fonts": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Family font hệ thống để chọn chữ/phụ đề",
+        "responses": {
+          "200": {
+            "description": "Danh sách family",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fonts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/name-tokens": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Các thẻ đặt tên file output được hỗ trợ",
+        "responses": {
+          "200": {
+            "description": "Danh sách thẻ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/jobs": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Tạo job xuất video (multipart)",
+        "description": "Stream file xuống đĩa theo từng chunk (tổng multipart tối đa 4 GB). Trả về ngay; theo dõi qua `GET /api/jobs/{id}`, `GET /api/jobs/{id}/events` hoặc `callback_url`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/JobUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Job đã xếp hàng",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "507": {
+            "$ref": "#/components/responses/DiskFull"
+          }
+        }
+      }
+    },
+    "/api/preview": {
+      "post": {
+        "tags": [
+          "preview"
+        ],
+        "summary": "Tạo bản xem thử 10 giây (multipart)",
+        "description": "Cùng đầu vào với `POST /api/jobs` cộng field text `preset` (preset của bản xem thử) và `start_sec` (giây bắt đầu). Bản xem thử không vào kho, tự xoá sau 10 phút.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/JobUpload"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "preset": {
+                        "type": "string",
+                        "description": "id preset của bản xem thử"
+                      },
+                      "start_sec": {
+                        "type": "string",
+                        "description": "giây bắt đầu trên audio"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Job bản xem thử đã xếp hàng (theo dõi như job thường)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "job_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "preset": {
+                      "type": "string"
+                    },
+                    "start_sec": {
+                      "type": "number"
+                    },
+                    "seconds": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/output-names": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Xem trước tên file output theo tên sản phẩm và mẫu đặt tên",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "output_name": {
+                    "type": "string"
+                  },
+                  "strip": {
+                    "type": "boolean"
+                  },
+                  "presets": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 8
+                  },
+                  "pattern": {
+                    "type": "string"
+                  },
+                  "parts": {
+                    "type": "integer",
+                    "maximum": 500
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Tên file sẽ dùng cho từng preset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/audio-silence": {
+      "post": {
+        "tags": [
+          "preview"
+        ],
+        "summary": "Dò đoạn im lặng đầu/cuối của một file audio",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "audio"
+                ],
+                "properties": {
+                  "audio": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Độ dài, các đoạn im lặng và điểm cắt gợi ý",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "duration": {
+                      "type": "number"
+                    },
+                    "silences": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number"
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      }
+                    },
+                    "start": {
+                      "type": "number"
+                    },
+                    "end": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/queue": {
+      "get": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "Toàn bộ job đang chờ/đang chạy và số job chạy song song tối đa",
+        "responses": {
+          "200": {
+            "description": "Hàng đợi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "jobs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/JobStatus"
+                      }
+                    },
+                    "max_jobs": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/queue/cancel-all": {
+      "post": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "Huỷ mọi job đang chờ/đang chạy",
+        "responses": {
+          "200": {
+            "description": "Số job đã huỷ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cancelled": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Trạng thái job (poll mỗi ~500 ms nếu không dùng SSE)",
+        "responses": {
+          "200": {
+            "description": "Trạng thái",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Xoá job (file tạm, bản xem thử); không xoá file đã vào kho",
+        "responses": {
+          "200": {
+            "description": "Đã xoá",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/events": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Server-Sent Events: mỗi lần trạng thái job đổi",
+        "description": "Mỗi khung `data:` là JSON `{status, progress, children[], error?}` (giống `GET /api/jobs/{id}` bỏ các trường riêng của UI). Sự kiện đầu gửi ngay; comment `: keep-alive` mỗi 15 s; luồng đóng ngay sau sự kiện có `status` là `done`, `error` hoặc `cancelled`.",
+        "responses": {
+          "200": {
+            "description": "Luồng sự kiện",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "data: {\"status\":\"running\",\"progress\":42.5,\"children\":[{\"key\":\"tiktok_9x16\",\"status\":\"running\",\"progress\":42.5}]}\n\n"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/retry": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Thử lại job lỗi (dùng lại input đã upload)",
+        "responses": {
+          "200": {
+            "description": "Job mới đã xếp hàng",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "job_id": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/cancel": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Huỷ job",
+        "responses": {
+          "200": {
+            "description": "Kết quả huỷ",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cancelled": {
+                      "type": "boolean"
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/download": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Tải zip mọi file output của job (hoặc file duy nhất)",
+        "responses": {
+          "200": {
+            "description": "File zip/mp4; tên file nằm ở header Content-Disposition",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Tên file gợi ý (được phơi bày qua CORS)"
+              }
+            },
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/download/{preset}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        },
+        {
+          "$ref": "#/components/parameters/PresetKey"
+        }
+      ],
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Tải một file output (theo khoá preset của job con)",
+        "responses": {
+          "200": {
+            "description": "File video",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/jobs/{id}/stream/{preset}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        },
+        {
+          "$ref": "#/components/parameters/PresetKey"
+        }
+      ],
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Phát một file output inline (hỗ trợ Range)",
+        "responses": {
+          "200": {
+            "description": "Luồng video",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/templates": {
+      "get": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "Danh sách template kênh",
+        "responses": {
+          "200": {
+            "description": "Danh sách template",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "templates": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TemplateSummary"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/templates/{slug}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Slug"
+        }
+      ],
+      "get": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "Chi tiết template (toàn bộ tuỳ chọn)",
+        "responses": {
+          "200": {
+            "description": "Template",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "Tạo/cập nhật template (multipart)",
+        "description": "Field `template` là JSON `{name, options, slug?}`; file `logo`/`font` tuỳ chọn.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "template"
+                ],
+                "properties": {
+                  "template": {
+                    "type": "string",
+                    "description": "JSON của template"
+                  },
+                  "logo": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "font": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Template đã lưu",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "Xoá template",
+        "responses": {
+          "200": {
+            "description": "Đã xoá",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/templates/{slug}/logo": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Slug"
+        }
+      ],
+      "get": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "File logo của template",
+        "responses": {
+          "200": {
+            "description": "Ảnh logo",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/templates/{slug}/font": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Slug"
+        }
+      ],
+      "get": {
+        "tags": [
+          "templates"
+        ],
+        "summary": "File font của template",
+        "responses": {
+          "200": {
+            "description": "Font",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Giới hạn kho video và mức sử dụng hiện tại",
+        "responses": {
+          "200": {
+            "description": "Cài đặt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Đổi giới hạn kho video",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "library_max_gb",
+                  "library_max_files"
+                ],
+                "properties": {
+                  "library_max_gb": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 500
+                  },
+                  "library_max_files": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cài đặt mới",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/library": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Kho video đã xuất",
+        "responses": {
+          "200": {
+            "description": "Danh sách file trong kho + tổng dung lượng",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LibraryItem"
+                      }
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/library/cleanup": {
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Dọn kho về 70% giới hạn (xoá file cũ nhất trước, không đụng file của job đang chạy)",
+        "responses": {
+          "200": {
+            "description": "Kết quả dọn",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "integer"
+                    },
+                    "freed_bytes": {
+                      "type": "integer"
+                    }
+                  },
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/library/{job}/{preset}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        },
+        {
+          "$ref": "#/components/parameters/PresetKey"
+        }
+      ],
+      "delete": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Xoá một file khỏi kho",
+        "responses": {
+          "200": {
+            "description": "Đã xoá",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/library/{job}/{preset}/stream": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        },
+        {
+          "$ref": "#/components/parameters/PresetKey"
+        },
+        {
+          "$ref": "#/components/parameters/FileQuery"
+        }
+      ],
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Phát file trong kho inline (hỗ trợ Range)",
+        "responses": {
+          "200": {
+            "description": "Luồng video",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/library/{job}/{preset}/download": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/JobId"
+        },
+        {
+          "$ref": "#/components/parameters/PresetKey"
+        },
+        {
+          "$ref": "#/components/parameters/FileQuery"
+        }
+      ],
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Tải file trong kho (tên file ở Content-Disposition)",
+        "responses": {
+          "200": {
+            "description": "File video",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/projects": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Danh sách dự án đã lưu",
+        "responses": {
+          "200": {
+            "description": "Danh sách dự án",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "projects": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProjectSummary"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Lưu dự án mới (multipart: media + options)",
+        "description": "Các field file như `POST /api/jobs` (video, audio, subtitle, logo, bgm, font) cộng field text `options` (JSON JobOptions) và `name` (tên dự án).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "string",
+                    "description": "JSON JobOptions"
+                  },
+                  "videos": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    }
+                  },
+                  "audio": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    }
+                  },
+                  "subtitle": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "logo": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "bgm": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "font": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Dự án đã lưu",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "507": {
+            "$ref": "#/components/responses/DiskFull"
+          }
+        }
+      }
+    },
+    "/api/projects/{slug}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Slug"
+        }
+      ],
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Chi tiết dự án (project.json đã chuẩn hoá)",
+        "responses": {
+          "200": {
+            "description": "Dự án",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Sửa dự án (multipart: file thay thế + name/remove/options)",
+        "description": "Field text `name` (đổi tên), `remove` (danh sách file cần bỏ, phân cách bằng dấu phẩy), `options` (JSON); field file là media mới/thay thế.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "remove": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Dự án sau khi sửa",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Xoá dự án",
+        "responses": {
+          "200": {
+            "description": "Đã xoá",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/projects/{slug}/render": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Slug"
+        }
+      ],
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Render lại dự án (cùng pipeline với POST /api/jobs)",
+        "responses": {
+          "200": {
+            "description": "Job đã xếp hàng; `project` là slug của dự án",
+            "content": {
+              "application/json": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/JobCreated"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "project": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "507": {
+            "$ref": "#/components/responses/DiskFull"
+          }
+        }
+      }
+    },
+    "/api/projects/{slug}/media/{file}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Slug"
+        },
+        {
+          "name": "file",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "Đường dẫn file media trong dự án"
+        }
+      ],
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Tải một file media của dự án",
+        "responses": {
+          "200": {
+            "description": "File media",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/asr": {
+      "post": {
+        "tags": [
+          "asr"
+        ],
+        "summary": "Nhận dạng giọng nói thành phụ đề (job riêng)",
+        "description": "Multipart: `audio` (1..16 file) + `options` JSON. Engine `local` (mặc định) chạy whisper.cpp trên máy — không gửi audio ra ngoài; `online` dùng dịch vụ z.ai. Trả về job id; tiến độ qua `GET /api/jobs/{id}` hoặc SSE; khi xong trạng thái job có khoá `asr` gồm `{cues[], srt, ass, warnings}` và tải file qua `/api/jobs/{id}/download/asr_srt`, `/api/jobs/{id}/download/asr_ass`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "audio",
+                  "options"
+                ],
+                "properties": {
+                  "audio": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "description": "File audio (lặp lại field), tối đa 16"
+                  },
+                  "options": {
+                    "type": "string",
+                    "description": "JSON: {\"engine\":\"local|online\",\"model\":\"tiny|base|small|medium\",\"language\":\"vi|auto|...\",\"karaoke\":bool,\"karaoke_read_color\":\"#rrggbb\",\"karaoke_unread_color\":\"#rrggbb\",\"max_chars_per_line\":42,\"max_lines\":2,\"audio_trim\":[{\"index\":0,\"start\":0,\"end\":10}]}"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Job nhận dạng đã xếp hàng",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "example": "queued"
+                    },
+                    "progress": {
+                      "type": "number"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "`Authorization: Bearer <RVM_API_TOKEN>` — chỉ cần khi server đặt biến RVM_API_TOKEN; `/` và `/api/health` không cần."
+      }
+    },
+    "parameters": {
+      "JobId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "description": "id của job"
+      },
+      "PresetKey": {
+        "name": "preset",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "Khoá của job con: id preset, hoặc `<id preset>.phan<N>` khi preset chia phần"
+      },
+      "Slug": {
+        "name": "slug",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "Slug của template/dự án"
+      },
+      "FileQuery": {
+        "name": "file",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string"
+        },
+        "description": "Tên file trong thư mục của preset (một preset nhiều file)"
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Đầu vào không hợp lệ",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "bad_request",
+                "message": "Tối đa 16 file audio."
+              }
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Thiếu hoặc sai token API",
+        "headers": {
+          "WWW-Authenticate": {
+            "schema": {
+              "type": "string"
+            },
+            "description": "`Bearer`"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "unauthorized",
+                "message": "Token API không đúng."
+              }
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Không tìm thấy",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "not_found",
+                "message": "Không tìm thấy job."
+              }
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "Xung đột với trạng thái hiện có",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "conflict",
+                "message": "Kho dự án đã đủ 50 dự án."
+              }
+            }
+          }
+        }
+      },
+      "DiskFull": {
+        "description": "Không còn đủ chỗ lưu",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "disk_full",
+                "message": "Ổ đĩa không đủ chỗ."
+              }
+            }
+          }
+        }
+      },
+      "PayloadTooLarge": {
+        "description": "Body (hoặc một phần body) vượt trần cho phép",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            },
+            "example": {
+              "error": {
+                "code": "payload_too_large",
+                "message": "Trường \"options\" quá lớn: tối đa 1024 KiB."
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "bad_request",
+                  "unauthorized",
+                  "forbidden",
+                  "not_found",
+                  "method_not_allowed",
+                  "conflict",
+                  "payload_too_large",
+                  "unsupported_media_type",
+                  "unprocessable_entity",
+                  "too_many_requests",
+                  "internal",
+                  "disk_full",
+                  "http_error"
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "required": [
+          "ok",
+          "version",
+          "ffmpeg",
+          "encoders",
+          "queue"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "description": "ffmpeg + ffprobe sẵn sàng"
+          },
+          "version": {
+            "type": "string"
+          },
+          "ffmpeg": {
+            "type": "boolean"
+          },
+          "encoders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "queue": {
+            "type": "object",
+            "properties": {
+              "running": {
+                "type": "integer"
+              },
+              "queued": {
+                "type": "integer"
+              },
+              "max_parallel": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "Preset": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "ratio",
+          "fps"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ratio": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "fps": {
+            "type": "integer"
+          },
+          "note": {
+            "type": "string"
+          },
+          "max_duration_sec": {
+            "type": "integer",
+            "description": "Giới hạn độ dài của nền tảng (không có = không giới hạn)"
+          }
+        }
+      },
+      "Capabilities": {
+        "type": "object",
+        "required": [
+          "presets",
+          "merge_modes",
+          "fit_modes",
+          "qualities",
+          "encoders",
+          "limits"
+        ],
+        "properties": {
+          "presets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Preset"
+            }
+          },
+          "merge_modes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "enum": [
+                    "sequential",
+                    "audio_per_video",
+                    "video_per_audio"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "fit_modes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cover",
+                "pad",
+                "blur"
+              ]
+            }
+          },
+          "qualities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "fast",
+                "balanced",
+                "high"
+              ]
+            }
+          },
+          "split_modes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "cut",
+                "split"
+              ]
+            }
+          },
+          "label_positions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "encoders": {
+            "type": "object",
+            "properties": {
+              "available": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "auto": {
+                "type": "string"
+              },
+              "choices": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "limits": {
+            "type": "object",
+            "description": "max_body_bytes, max_audio_files, max_presets_per_job, max_jobs_parallel, max_projects, projects_max_gb, library_max_gb, library_max_files và max_duration_sec theo từng preset"
+          }
+        }
+      },
+      "JobUpload": {
+        "type": "object",
+        "required": [
+          "audio",
+          "options"
+        ],
+        "properties": {
+          "videos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "binary"
+            },
+            "description": "File video (field lặp lại; tên `video` cũ vẫn được chấp nhận)"
+          },
+          "audio": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "binary"
+            },
+            "description": "1–16 file audio (field lặp lại)"
+          },
+          "options": {
+            "type": "string",
+            "description": "JSON JobOptions: presets (tối đa 8), fit_mode, merge, split, overlay, audio, naming, thumbnail (ảnh bìa .jpg), caption (.txt kèm hashtag theo nền tảng), credits (ghi công nguồn audio)…"
+          },
+          "subtitle": {
+            "type": "string",
+            "format": "binary",
+            "description": "File .srt (1 file)"
+          },
+          "logo": {
+            "type": "string",
+            "format": "binary",
+            "description": "Ảnh logo (PNG/JPG/WEBP)"
+          },
+          "bgm": {
+            "type": "string",
+            "format": "binary",
+            "description": "Nhạc nền (1 file)"
+          },
+          "font": {
+            "type": "string",
+            "format": "binary",
+            "description": "Font upload; filename = id font đã khai báo trong options"
+          },
+          "callback_url": {
+            "type": "string",
+            "description": "Khi job kết thúc server POST một lần `{job_id, status, outputs[]}` tới URL này (thử lại tối đa 3 lần, chờ tối đa 5 s mỗi lần). Chỉ nhận http://localhost hoặc http://127.0.0.1."
+          }
+        }
+      },
+      "JobCreated": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "job_ids",
+          "variants",
+          "files",
+          "est_bytes"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "job_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Mọi job của request (chế độ ghép tạo nhiều job)"
+          },
+          "variants": {
+            "type": "integer"
+          },
+          "files": {
+            "type": "integer",
+            "description": "Số file output ước tính"
+          },
+          "est_bytes": {
+            "type": "integer"
+          },
+          "over_library_limit": {
+            "type": "boolean"
+          },
+          "fast_mode_note": {
+            "type": "string"
+          }
+        }
+      },
+      "ChildJob": {
+        "type": "object",
+        "required": [
+          "key",
+          "preset_id",
+          "label",
+          "status",
+          "progress"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "preset_id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "progress": {
+            "type": "number",
+            "description": "0–100"
+          },
+          "error": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string",
+            "description": "Tên file output (khi done)"
+          }
+        }
+      },
+      "JobState": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "done",
+          "error",
+          "cancelled"
+        ]
+      },
+      "JobStatus": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "progress",
+          "children"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "progress": {
+            "type": "number"
+          },
+          "done_count": {
+            "type": "integer"
+          },
+          "total_count": {
+            "type": "integer"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChildJob"
+            }
+          },
+          "error": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": "string",
+            "enum": [
+              "ffmpeg_failed",
+              "invalid_input"
+            ],
+            "description": "Khi status = error: ffmpeg_failed (render/encoder/đĩa) hay invalid_input (file đầu vào/preset)"
+          },
+          "has_zip": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "encoder": {
+            "type": "string"
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "queue_pos": {
+            "type": "integer"
+          },
+          "seq": {
+            "type": "integer"
+          }
+        }
+      },
+      "CallbackPayload": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "outputs"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "done",
+              "error",
+              "cancelled"
+            ]
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "job_id": {
+                  "type": "string"
+                },
+                "preset": {
+                  "type": "string"
+                },
+                "file": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string",
+                  "description": "Đường dẫn tải (kèm Authorization khi bật token)"
+                }
+              }
+            }
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Trạng thái từng job của request"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "TemplateSummary": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "has_logo": {
+            "type": "boolean"
+          },
+          "has_font": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TemplateDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TemplateSummary"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "font_name": {
+                "type": "string"
+              },
+              "options": {
+                "type": "object",
+                "description": "JobOptions đã lưu"
+              }
+            }
+          }
+        ]
+      },
+      "Settings": {
+        "type": "object",
+        "properties": {
+          "library_max_gb": {
+            "type": "integer"
+          },
+          "library_max_files": {
+            "type": "integer"
+          },
+          "library_used_bytes": {
+            "type": "integer"
+          },
+          "library_used_files": {
+            "type": "integer"
+          }
+        }
+      },
+      "LibraryItem": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "preset_id": {
+            "type": "string"
+          },
+          "url_stream": {
+            "type": "string"
+          },
+          "url_download": {
+            "type": "string"
+          }
+        }
+      },
+      "ProjectSummary": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer"
+          }
+        }
+      },
+      "ProjectDetail": {
+        "type": "object",
+        "description": "Nội dung project.json đã chuẩn hoá (version, name, created_at, updated_at, inputs, options, outputs)",
+        "properties": {
+          "version": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "options": {
+            "type": "object"
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      }
+    }
+  }
+}

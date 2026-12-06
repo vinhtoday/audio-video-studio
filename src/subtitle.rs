@@ -70,7 +70,7 @@ fn ass_inline_color(color: &str) -> String {
 }
 
 /// "HH:MM:SS,mmm" / "HH:MM:SS.mmm" / "MM:SS.mmm" → giây.
-fn parse_stamp(s: &str) -> Option<f64> {
+pub(crate) fn parse_stamp(s: &str) -> Option<f64> {
     let s = s.trim().replace(',', ".");
     let mut parts = s.split(':');
     let count = s.split(':').count();
@@ -556,6 +556,8 @@ pub struct AssStyle {
     pub fontsize: u32,
     /// `&H00BBGGRR`.
     pub primary: String,
+    /// `&H00BBGGRR` — màu phần CHƯA đọc trong karaoke `\kf` (mặc định đen).
+    pub secondary: String,
     /// `&H00BBGGRR` — màu viền (kiểu Neon đổi sang màu neon).
     pub outline_color: String,
     pub bold: bool,
@@ -625,10 +627,11 @@ pub fn render_ass(cues: &[Cue], style: &AssStyle) -> String {
     );
     let _ = writeln!(
         s,
-        "Style: RVM,{},{},{},&H000000FF,{},{},{},0,0,0,100,100,0,0,{},{},{},{},{},{},{},1",
+        "Style: RVM,{},{},{},{},{},{},{},0,0,0,100,100,0,0,{},{},{},{},{},{},{},1",
         clean_fontname(&style.fontname),
         style.fontsize,
         style.primary,
+        style.secondary,
         style.outline_color,
         style.back_colour(),
         if style.bold { -1 } else { 0 },
@@ -792,6 +795,7 @@ mod tests {
         let style = AssStyle {
             fontname: "DejaVu, Sans".into(),
             fontsize: 48,
+            secondary: "&H000000FF".into(),
             primary: ass_style_color("#FFFF00"),
             outline_color: ass_style_color("#000000"),
             bold: true,
@@ -818,6 +822,7 @@ mod tests {
         let mk = |kind| AssStyle {
             fontname: "Arial".into(),
             fontsize: 48,
+            secondary: "&H000000FF".into(),
             primary: "&H00FFFFFF".into(),
             outline_color: "&H00000000".into(),
             bold: true,
