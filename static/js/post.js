@@ -156,6 +156,7 @@ import { hexOrPicker, updateOverlayPreview } from "./fonts.js";
         const inp = document.createElement("input");
         inp.type = "text";
         inp.placeholder = ph;
+        inp.setAttribute("aria-label", `${label} — ${ph}`);
         inp.value = (get() || {})[key] || "";
         inp.style.cssText = `font-size:.76rem;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:transparent;color:inherit;${w ? `flex:1 1 ${w};` : ""}min-width:90px;`;
         inp.addEventListener("input", () => {
@@ -172,6 +173,7 @@ import { hexOrPicker, updateOverlayPreview } from "./fonts.js";
       const attr = document.createElement("input");
       attr.type = "text";
       attr.placeholder = "Đoạn ghi công bắt buộc (CC-BY cần — vd: Bởi X, CC-BY 4.0)";
+      attr.setAttribute("aria-label", `${label} — đoạn ghi công bắt buộc`);
       attr.value = (get() || {}).attribution_text || "";
       attr.style.cssText = "font-size:.76rem;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:transparent;color:inherit;width:100%;margin-top:6px;box-sizing:border-box;";
       attr.addEventListener("input", () => {

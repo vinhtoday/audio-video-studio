@@ -1,4 +1,4 @@
-// projects.js — Dự án xuất (p1): polling tiến độ job đang chọn, gộp kết quả nhiều job khi ghép tuần tự.
+// progress.js — Tiến độ job (p1): polling job đang chọn, gộp kết quả nhiều job khi ghép tuần tự.
 
 import { bindAuthDownload, triggerDownload } from "./api.js";
 import { $, openPreviewModal, openVideoModal, showError, showJobEncoder, toast } from "./ui.js";

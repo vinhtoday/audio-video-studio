@@ -29,6 +29,14 @@ UNIT = {
         ("../../etc/passwd", "etc-passwd"),
         ("", "template"),
     ],
+    # 0.8: backend dùng GB = 1 000 000 000 byte → UI phải dùng hệ 1000.
+    "formatBytes": [
+        (784300, "784.3 KB"),
+        (5e9, "5 GB"),
+        (999, "999 B"),
+        (1000, "1 KB"),
+        (0, "0 B"),
+    ],
 }
 
 HARNESS = r"""
@@ -36,7 +44,7 @@ const fn = %s;
 const cases = JSON.parse(process.argv[2]);
 let bad = 0;
 for (const [input, want] of cases) {
-  for (const [tag, s] of [["NFC", input], ["NFD", input.normalize("NFD")]]) {
+  for (const [tag, s] of [["NFC", input], ["NFD", typeof input === "string" ? input.normalize("NFD") : input]]) {
     const got = fn(s);
     if (got !== want) { bad++; console.log(`  ✗ ${fn.name}(${JSON.stringify(s)}) [${tag}] = ${got} (mong ${want})`); }
     else console.log(`  ✓ ${fn.name}(${JSON.stringify(s)}) [${tag}] = ${got}`);
@@ -54,13 +62,14 @@ if not modules:
 def function_source(name):
     for p in modules:
         src = p.read_text(encoding="utf-8")
-        start = src.find(f"  function {name}(")
+        # Hàm xuất (`export function`) hoặc hàm thường, thụt lề 2 khoảng trắng.
+        start = src.find(f"function {name}(")
         if start < 0:
             continue
         end = src.find("\n  }\n", start)
         if end < 0:
             return None
-        return src[start + 2:end + 4]
+        return src[start:end + 4]
     return None
 
 # 1. Cú pháp: node --check với phần mở rộng .mjs (module ES).

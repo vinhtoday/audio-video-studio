@@ -40,30 +40,52 @@ use tokio::signal::unix::{signal, SignalKind};
 /// Tên hiển thị của app (in ở `--check`, `--version`).
 const APP_TITLE: &str = "Radio Video Studio";
 
-/// Tham số dòng lệnh (C5):
+/// Tham số dòng lệnh (C5 + 0.8):
+/// - `--help` / `-h` — in trợ giúp rồi thoát mã 0 (không khởi động server).
+/// - `--version` / `-V` — in phiên bản rồi thoát mã 0.
 /// - `--check` — chẩn đoán (ffmpeg, encoder, thư mục dữ liệu…) rồi thoát.
-/// - `--version` / `-V` — in phiên bản rồi thoát.
 /// - `render` / `validate <project.json>` — CLI headless (xem `cli.rs`).
 ///
-/// Tham số lạ bị bỏ qua (app không nhận tham số nào khác).
+/// Tham số lạ → `Err` kèm gợi ý, caller thoát mã 1 (không khởi động server).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct CliArgs {
     check: bool,
     version: bool,
+    help: bool,
 }
 
 impl CliArgs {
-    fn parse<S: AsRef<str>>(args: impl IntoIterator<Item = S>) -> Self {
+    /// Đọc tham số; `--help`/`--version` thắng `--check` để không bao giờ
+    /// khởi động server khi người dùng chỉ hỏi trợ giúp/phiên bản.
+    fn parse_args<S: AsRef<str>>(args: impl IntoIterator<Item = S>) -> Result<Self, String> {
         let mut cli = Self::default();
         for a in args {
-            match a.as_ref().trim() {
+            let raw = a.as_ref().trim();
+            match raw {
                 "--check" => cli.check = true,
                 "--version" | "-V" => cli.version = true,
-                _ => {}
+                "--help" | "-h" => cli.help = true,
+                _ => return Err(format!("Tham số lạ không hiểu: \"{raw}\"")),
             }
         }
-        cli
+        Ok(cli)
     }
+}
+
+/// Trợ giúp in ra stdout (dùng cho `--help`, `-h` và khi tham số lạ).
+fn help_text() -> String {
+    format!(
+        "{APP_TITLE} {} — ghép audio vào video, xuất đa nền tảng.\n\n\
+         CÁCH DÙNG:\n\
+         \x20 radio-video-merger                 Mở giao diện tại http://127.0.0.1:3000\n\
+         \x20 radio-video-merger --check         Chẩn đoán ffmpeg/encoder/thư mục dữ liệu rồi thoát\n\
+         \x20 radio-video-merger --version       In phiên bản rồi thoát (tương đương -V)\n\
+         \x20 radio-video-merger --help          Trợ giúp này (tương đương -h)\n\
+         \x20 radio-video-merger render <project.json> [--out <thư mục>] [--json]\n\
+         \x20 radio-video-merger validate <project.json>\n\n\
+         Tham số lạ → thoát mã 1 kèm gợi ý chạy --help.",
+        env!("CARGO_PKG_VERSION")
+    )
 }
 
 /// Cổng nghe (`RVM_PORT`, mặc định 3000; giá trị sai → 3000).
@@ -92,13 +114,24 @@ async fn main() {
         std::process::exit(cli::run(&args).await);
     }
 
-    let cli = CliArgs::parse(std::env::args().skip(1));
-    init_tracing(cli.check);
-
+    let cli = match CliArgs::parse_args(std::env::args().skip(1)) {
+        Ok(cli) => cli,
+        Err(msg) => {
+            eprintln!("{msg}. Chạy \"radio-video-merger --help\" để xem cách dùng.");
+            std::process::exit(1);
+        }
+    };
+    // --help / --version in rồi thoát NGAY, không log, không đụng ffmpeg.
+    if cli.help {
+        println!("{}", help_text());
+        return;
+    }
     if cli.version {
         println!("{APP_TITLE} {}", env!("CARGO_PKG_VERSION"));
         return;
     }
+
+    init_tracing(cli.check);
 
     // Resolve ffmpeg + ffprobe (tự tải nếu máy chưa có), thiếu thì in hướng
     // dẫn cài theo hệ điều hành rồi thoát — làm NGAY lúc khởi động, trước khi
@@ -392,20 +425,43 @@ mod tests {
 
     #[test]
     fn cli_khong_co_tham_so() {
-        assert_eq!(CliArgs::parse(Vec::<String>::new()), CliArgs::default());
+        assert_eq!(CliArgs::parse_args(Vec::<String>::new()).unwrap(), CliArgs::default());
         assert!(!CliArgs::default().check && !CliArgs::default().version);
     }
 
     #[test]
-    fn cli_nhan_check_va_version_bo_tham_so_la() {
-        let cli = CliArgs::parse(["--check", "--version"]);
+    fn cli_nhan_check_va_version() {
+        let cli = CliArgs::parse_args(["--check", "--version"]).unwrap();
         assert!(cli.check && cli.version);
-        let cli = CliArgs::parse(["-V"]);
+        let cli = CliArgs::parse_args(["-V"]).unwrap();
         assert!(cli.version && !cli.check);
-        let cli = CliArgs::parse(["--foo", "bar"]);
-        assert_eq!(cli, CliArgs::default(), "tham số lạ bị bỏ qua, không panic");
         // Xoá khoảng trắng thừa (chạy qua shortcut có thể dính khoảng trắng).
-        assert!(CliArgs::parse(["  --check "]).check);
+        assert!(CliArgs::parse_args(["  --check "]).unwrap().check);
+    }
+
+    #[test]
+    fn cli_help_va_h_thoat_khong_khoi_dong() {
+        for arg in ["--help", "-h"] {
+            let cli = CliArgs::parse_args([arg]).unwrap();
+            assert!(cli.help && !cli.version && !cli.check, "{arg}");
+        }
+        // --help thắng cả --check (không bao giờ chạy chẩn đoán khi hỏi trợ giúp).
+        let cli = CliArgs::parse_args(["--check", "--help"]).unwrap();
+        assert!(cli.help && cli.check);
+    }
+
+    #[test]
+    fn cli_tham_so_la_tra_loi() {
+        let err = CliArgs::parse_args(["--foo", "bar"]).unwrap_err();
+        assert!(err.contains("--foo"), "{err}");
+        assert!(CliArgs::parse_args(["--check"]).is_ok());
+    }
+
+    #[test]
+    fn help_text_co_cach_dung() {
+        let h = help_text();
+        assert!(h.contains("--check") && h.contains("--version") && h.contains("--help"));
+        assert!(h.contains("radio-video-merger render"));
     }
 
     #[test]

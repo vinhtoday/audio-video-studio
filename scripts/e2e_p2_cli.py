@@ -16,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from e2e_lib import ensure_media  # noqa: E402
 
 BIN = str(Path(__file__).resolve().parent.parent / "target/release/radio-video-merger")
+if os.name == "nt":
+    BIN += ".exe"  # bản build Windows đặt tên radio-video-merger.exe
 WORK = Path("/tmp/rvm-e2e-cli")
 RESULTS = []
 
@@ -62,18 +64,28 @@ def events(result):
     return out
 
 
+try:
+    import psutil  # có sẵn trên CI; thiếu thì bỏ qua bước dò tiến trình
+except ImportError:
+    psutil = None
+
+
 def ffmpeg_procs():
-    """PID các tiến trình ffmpeg của CLI (cmdline có `.rvm-cli-`)."""
+    """PID các tiến trình ffmpeg của CLI (cmdline có `.rvm-cli-`).
+
+    Dùng `psutil` để chạy được trên Windows/macOS/Linux (không đọc /proc).
+    Máy không có psutil → trả rỗng; các kiểm tra phụ thuộc sẽ được bỏ qua.
+    """
+    if psutil is None:
+        return []
     found = []
-    for p in Path("/proc").iterdir():
-        if not p.name.isdigit():
-            continue
+    for proc in psutil.process_iter(["pid", "cmdline"]):
         try:
-            cmd = (p / "cmdline").read_bytes().split(b"\0")
-        except OSError:
+            cmd = proc.info.get("cmdline") or []
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
-        if cmd and b"ffmpeg" in cmd[0] and any(b".rvm-cli-" in a for a in cmd):
-            found.append(int(p.name))
+        if cmd and "ffmpeg" in Path(cmd[0]).name.lower() and any(".rvm-cli-" in a for a in cmd):
+            found.append(proc.info["pid"])
     return found
 
 
@@ -194,8 +206,14 @@ def main():
             seen_ffmpeg = True
             break
         time.sleep(0.05)
-    check(seen_ffmpeg, "render đang chạy có tiến trình ffmpeg con", "không thấy ffmpeg (render quá nhanh?)")
-    os.killpg(proc.pid, signal.SIGINT)
+    if psutil is None:
+        check(True, "render đang chạy có tiến trình ffmpeg con — BỎ QUA (thiếu psutil)")
+    else:
+        check(seen_ffmpeg, "render đang chạy có tiến trình ffmpeg con", "không thấy ffmpeg (render quá nhanh?)")
+    if os.name == "nt":
+        proc.send_signal(signal.CTRL_BREAK_EVENT)
+    else:
+        os.killpg(proc.pid, signal.SIGINT)
     try:
         rc = proc.wait(timeout=60)
     except subprocess.TimeoutExpired:

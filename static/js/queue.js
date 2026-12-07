@@ -3,7 +3,7 @@
 import { bindAuthDownload } from "./api.js";
 import { $, formatDuration, openVideoModal, toast } from "./ui.js";
 import { state } from "./state.js";
-import { poll } from "./projects.js";
+import { poll } from "./progress.js";
   const STATUS_TEXT = {
     queued: "Chờ…", running: "Đang chạy…", done: "Xong ✓",
     error: "Lỗi", cancelled: "Đã huỷ",

@@ -72,7 +72,7 @@ def main():
     st, _, html = L.get("/")
     check(st == 200 and b'id="opt-viz"' in html and b'id="opt-progress"' in html and b'id="opt-quality"' in html,
           "UI có control visualizer / thanh tiến độ / chất lượng")
-    check(b"github.com/vinhtoday/radio-video-studio" in html, "UI liên kết đúng repo GitHub")
+    check(b"github.com/vinhtoday/audio-video-studio" in html, "UI liên kết đúng repo GitHub")
     check(b'id="sub-size" min="12" max="80" step="2" value="52"' in html, "Cỡ phụ đề mặc định 52 px")
 
     def job(name, options, extra=()):

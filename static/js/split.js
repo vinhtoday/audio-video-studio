@@ -44,11 +44,84 @@ import { scheduleNamePreview, selectedTargets } from "./presets.js";
     return sec < 60 ? `${sec.toFixed(1)}s` : formatDuration(sec);
   }
 
-  // Điểm cắt đang có hiệu lực: tay (còn hợp lệ với audio hiện tại) hoặc tự động.
+  // 0.8: kết quả POST /api/split-preview theo `duration|max` — điểm cắt do
+  // server tính bằng CÙNG plan_splits + silencedetect của job thật. Lỗi mạng
+  // → autoCuts + cờ `estimated` (UI ghi "ước lượng").
+  const splitPreviewCache = new Map();
+  let splitPreviewTimer = null;
+  let splitPreviewBusy = false;
+  let paintingPreview = false;
+  let lastPreviewDuration = null;
+
+  function previewKey(duration, max) {
+    return `${duration}|${max}`;
+  }
+
+  // Điểm cắt đang có hiệu lực: tay (còn hợp lệ với audio hiện tại), kết quả
+  // preview của server, hoặc chia đều (khi chưa có / lỗi mạng → ước lượng).
   function effectiveCuts(id, duration, max) {
     const m = state.manualCuts[id];
-    if (m && m.duration === duration && m.cuts.length) return { cuts: m.cuts, manual: true };
-    return { cuts: autoCuts(duration, max), manual: false };
+    if (m && m.duration === duration && m.cuts.length) return { cuts: m.cuts, manual: true, estimated: false, snapped: [] };
+    const p = splitPreviewCache.get(previewKey(duration, max));
+    if (p) return { cuts: p.cuts, manual: false, estimated: p.estimated, snapped: p.snapped || [] };
+    return { cuts: autoCuts(duration, max), manual: false, estimated: false, snapped: [] };
+  }
+
+  // Gọi endpoint khi đang ở chế độ "Chia phần" (debounce 400ms). Chỉ gọi cho
+  // các preset chưa có điểm kéo tay — điểm tay luôn ưu tiên và vẫn gửi `cuts`.
+  export function scheduleSplitPreview(delay = 400) {
+    if (splitPreviewTimer) clearTimeout(splitPreviewTimer);
+    splitPreviewTimer = setTimeout(runSplitPreview, delay);
+  }
+
+  async function runSplitPreview() {
+    if (state.splitMode !== "split" || !state.audioFiles.length || !state.audioDuration) return;
+    const duration = state.audioDuration;
+    const maxes = [...new Set(
+      overLimitTargets()
+        .filter((t) => !(state.manualCuts[t.id] && state.manualCuts[t.id].duration === duration))
+        .map((t) => t.preset.max_duration_sec),
+    )].filter(Boolean);
+    if (!maxes.length) return;
+    if (maxes.every((max) => splitPreviewCache.has(previewKey(duration, max)))) return;
+    splitPreviewBusy = true;
+    paintingPreview = true;
+    updateDurationWarnings();
+    paintingPreview = false;
+    try {
+      await Promise.all(maxes.map((max) => fetchSplitPreview(duration, max)));
+    } finally {
+      splitPreviewBusy = false;
+      paintingPreview = true;
+      updateDurationWarnings();
+      paintingPreview = false;
+    }
+  }
+
+  async function fetchSplitPreview(duration, max) {
+    const key = previewKey(duration, max);
+    const form = new FormData();
+    for (const a of state.audioFiles) form.append("audio", a.file, a.file.name);
+    form.append("max_duration_sec", String(max));
+    const trims = state.audioFiles.flatMap((a, index) => (a.trim
+      ? [{ index, start: Math.floor(a.trim.start * 1000) / 1000, end: Math.ceil(a.trim.end * 1000) / 1000 }]
+      : []));
+    if (trims.length) form.append("audio_trim", JSON.stringify(trims));
+    try {
+      const res = await fetch("/api/split-preview", { method: "POST", body: form });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+      if (!Array.isArray(d.cuts)) throw new Error("Phản hồi thiếu danh sách điểm cắt");
+      splitPreviewCache.set(key, {
+        cuts: d.cuts.map(Number),
+        parts: Array.isArray(d.parts) ? d.parts : [],
+        snapped: Array.isArray(d.silence_snapped) ? d.silence_snapped : [],
+        estimated: false,
+      });
+    } catch {
+      // Lỗi mạng/server → quay về chia đều và ghi rõ là ước lượng.
+      splitPreviewCache.set(key, { cuts: autoCuts(duration, max), parts: [], snapped: [], estimated: true });
+    }
   }
 
   // Khoảng di động hợp lệ của điểm cắt thứ i: phần trái/phải ∈ [5s, giới hạn].
@@ -93,8 +166,13 @@ import { scheduleNamePreview, selectedTargets } from "./presets.js";
   export function updateDurationWarnings() {
     const box = $("dur-warnings");
     box.innerHTML = "";
-    if (!state.audioDuration) return;
+    if (!state.audioDuration) { lastPreviewDuration = null; return; }
     pruneManualCuts();
+    // Đổi audio / trim → độ dài khác: kết quả preview cũ không còn đúng.
+    if (lastPreviewDuration !== state.audioDuration) {
+      splitPreviewCache.clear();
+      lastPreviewDuration = state.audioDuration;
+    }
     const split = state.splitMode === "split";
     for (const t of overLimitTargets()) {
       const p = t.preset;
@@ -109,6 +187,7 @@ import { scheduleNamePreview, selectedTargets } from "./presets.js";
       box.appendChild(row);
       if (split) box.appendChild(buildSplitPlan(t.id, name, state.audioDuration, p.max_duration_sec));
     }
+    if (split && state.audioFiles.length && !paintingPreview) scheduleSplitPreview();
   }
 
   // Bản xem trước điểm cắt của một preset: số phần, thời lượng từng phần,
@@ -121,6 +200,9 @@ import { scheduleNamePreview, selectedTargets } from "./presets.js";
     const head = document.createElement("div");
     head.className = "sp-head";
     const title = document.createElement("span");
+    const status = document.createElement("span");
+    status.className = "sp-status";
+    status.setAttribute("role", "status");
     const reset = document.createElement("button");
     reset.type = "button";
     reset.className = "sp-reset";
@@ -131,6 +213,7 @@ import { scheduleNamePreview, selectedTargets } from "./presets.js";
       paintSplitPlan(plan, id, duration, max);
     });
     head.appendChild(title);
+    head.appendChild(status);
     head.appendChild(reset);
     plan.appendChild(head);
 
@@ -170,7 +253,7 @@ import { scheduleNamePreview, selectedTargets } from "./presets.js";
 
   // Vẽ lại (tại chỗ, không tạo lại DOM để điểm đang kéo không bị thay thế).
   function paintSplitPlan(plan, id, duration, max) {
-    const { cuts, manual } = effectiveCuts(id, duration, max);
+    const { cuts, manual, estimated, snapped } = effectiveCuts(id, duration, max);
     const parts = plan.querySelectorAll(".sp-part");
     const handles = plan.querySelectorAll(".sp-cut");
     const bounds = [0, ...cuts, duration];
@@ -188,18 +271,21 @@ import { scheduleNamePreview, selectedTargets } from "./presets.js";
       const [lo, hi] = cutRange(cuts, i, duration, max);
       h.style.left = `${(cuts[i] / duration) * 100}%`;
       h.classList.toggle("manual", manual);
+      h.classList.toggle("snapped", !manual && !!(snapped && snapped[i]));
       h.setAttribute("aria-valuemin", String(round2(lo)));
       h.setAttribute("aria-valuemax", String(round2(hi)));
       h.setAttribute("aria-valuenow", String(cuts[i]));
-      h.setAttribute("aria-valuetext", `Điểm cắt ${i + 1} tại ${formatDuration(cuts[i])}`);
-      h.title = `Điểm cắt ${i + 1}: ${formatDuration(cuts[i])} — kéo để đổi, hoặc dùng phím mũi tên (Shift + mũi tên: 5s)`;
+      h.setAttribute("aria-valuetext", `Điểm cắt ${i + 1} tại ${formatDuration(cuts[i])}${snapped && snapped[i] ? " (trong đoạn im lặng)" : ""}`);
+      h.title = `Điểm cắt ${i + 1}: ${formatDuration(cuts[i])}${snapped && snapped[i] ? " — cắt tại đoạn im lặng" : ""} — kéo để đổi, hoặc dùng phím mũi tên (Shift + mũi tên: 5s)`;
     });
     const title = plan.querySelector(".sp-head span");
     title.textContent = "";
     const b = document.createElement("b");
     b.textContent = `${parts.length} phần`;
     title.appendChild(b);
-    title.appendChild(document.createTextNode(` · ${lengths.map(fmtPart).join(" · ")}`));
+    title.appendChild(document.createTextNode(` · ${lengths.map(fmtPart).join(" · ")}${estimated ? " · ước lượng" : ""}`));
+    const status = plan.querySelector(".sp-status");
+    status.textContent = !manual && splitPreviewBusy && !estimated ? "Đang dò im lặng…" : "";
     plan.querySelector(".sp-reset").hidden = !manual;
   }
 
@@ -269,6 +355,7 @@ import { scheduleNamePreview, selectedTargets } from "./presets.js";
     state.splitMode = btn.dataset.split;
     syncSplitControls();
     updateDurationWarnings();
+    if (state.splitMode === "split") scheduleSplitPreview(0);
     scheduleNamePreview();
   });
   $("label-position").addEventListener("click", (e) => {

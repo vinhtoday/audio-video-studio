@@ -4,7 +4,7 @@ import { $, closeVideoModal, hideError, showError, toast } from "./ui.js";
 import { state } from "./state.js";
 import { customPresetError, scheduleNamePreview, selectedTargets } from "./presets.js";
 import { buildOptions, refreshExportButton } from "./export.js";
-import { startPolling } from "./projects.js";
+import { startPolling } from "./progress.js";
 import { pollQueue } from "./queue.js";
 import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
   // ======================================================= preview frame

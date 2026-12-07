@@ -12,6 +12,7 @@ import { loadAsrCapabilities, loadFonts, paintSlider, syncVizControls } from "./
 import { loadCaptionPlatforms } from "./post.js";
 import { renderTplGallery, updateOverlayPreview } from "./fonts.js";
 import { loadLibrary } from "./library.js";
+import "./projects_ui.js";
 
   // --- init dời từ module, giữ thứ tự gốc ---
   scheduleNamePreview(); // hiện gợi ý mặc định ngay lúc mở trang

@@ -6,7 +6,7 @@ import { customPresetError } from "./presets.js";
 import { manualCutsPayload } from "./split.js";
 import { buildJobForm, canPreview, syncPreviewPresetOptions } from "./preview.js";
 import { estimateExportWarning, syncMergeControls } from "./mix.js";
-import { startPolling } from "./projects.js";
+import { startPolling } from "./progress.js";
 import { collectCaptionOptions, collectCredits, collectThumbnailOptions, warnCreditsBeforeExport } from "./post.js";
 import { collectOverlayOptions } from "./fonts.js";
   // ======================================================= export

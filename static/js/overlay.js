@@ -146,13 +146,15 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
   $("sub-auto-note").style.display = "";
   $("sub-engine-block").style.display = "";
 
-  $("sub-file").addEventListener("change", (e) => {
-    state.subFile = e.target.files[0] || null;
+  // 0.8: setter dùng chung cho ô upload và khi nạp phụ đề từ dự án đã lưu.
+  export function setSubFile(file, note = "") {
+    state.subFile = file || null;
     const badge = $("sub-file-badge");
     badge.hidden = !state.subFile;
-    badge.textContent = state.subFile ? `✓ ${state.subFile.name} (${formatBytes(state.subFile.size)})` : "";
+    badge.textContent = state.subFile ? `✓ ${state.subFile.name} (${formatBytes(state.subFile.size)})${note ? ` — ${note}` : ""}` : "";
     updateOverlayPreview();
-  });
+  }
+  $("sub-file").addEventListener("change", (e) => setSubFile(e.target.files[0] || null));
 
   // ================================================== F3: ASR engine + bảng cue
   let cueState = [];          // [{start, end, text}] đang sửa trong bảng
@@ -216,18 +218,19 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
         return el;
       };
       tr.appendChild(td(`${i + 1}`));
-      const mkInput = (value, cls, maxlen) => {
+      const mkInput = (value, cls, maxlen, label) => {
         const inp = document.createElement("input");
         inp.type = "text";
         inp.value = value;
         inp.className = cls;
+        inp.setAttribute("aria-label", label);
         inp.maxLength = maxlen;
         inp.style.cssText = "font-size:.78rem;padding:3px 6px;border:1px solid var(--border);border-radius:6px;background:transparent;color:inherit;";
         return inp;
       };
-      const cStart = mkInput(fmtCueTime(c.start), "cue-start", 9);
-      const cEnd = mkInput(fmtCueTime(c.end), "cue-end", 9);
-      const cText = mkInput(c.text, "cue-text", 500);
+      const cStart = mkInput(fmtCueTime(c.start), "cue-start", 9, `Bắt đầu cue ${i + 1}`);
+      const cEnd = mkInput(fmtCueTime(c.end), "cue-end", 9, `Kết thúc cue ${i + 1}`);
+      const cText = mkInput(c.text, "cue-text", 500, `Nội dung cue ${i + 1}`);
       cText.style.width = "100%";
       const set = (fn) => (e) => { fn(e.target.value, cueState.indexOf(c)); };
       cStart.addEventListener("change", set((v, i) => { const t = parseCueTime(v); if (t !== null) cueState[i].start = t; cStart.value = fmtCueTime(cueState[i].start); }));

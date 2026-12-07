@@ -155,6 +155,8 @@
   .split-plan .sp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px 12px; flex-wrap: wrap;
     font-size: .78rem; color: var(--text); }
   .split-plan .sp-head b { color: var(--accent-2); }
+  .split-plan .sp-status { font-size: .72rem; color: var(--dim); }
+  .split-plan .sp-status:empty { display: none; }
   .split-plan .sp-reset { font: inherit; font-size: .72rem; font-weight: 600; padding: 3px 10px; border-radius: 8px;
     border: 1px solid var(--line-strong); background: var(--panel-2); color: var(--dim); cursor: pointer; }
   .split-plan .sp-reset:hover { border-color: var(--accent-2); color: var(--text); }
@@ -177,6 +179,7 @@
   .sp-cut::before { content: ""; width: 5px; height: 100%; border-radius: 99px; background: var(--accent-2);
     box-shadow: 0 0 0 2px var(--panel), 0 2px 8px rgba(0,0,0,.5); }
   .sp-cut.manual::before { background: var(--teal); }
+  .sp-cut.snapped::before { background: var(--warn); box-shadow: 0 0 0 2px var(--panel), 0 0 10px rgba(251,191,36,.55); }
   .sp-cut:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 1px; }
   .sp-cut.dragging::before { background: #fff; }
   .sp-scale { display: flex; justify-content: space-between; margin-top: 4px; font-size: .66rem; color: var(--dim); font-variant-numeric: tabular-nums; }
@@ -337,6 +340,19 @@
     box-shadow: 0 8px 22px -6px rgba(16,185,129,.5); }
   .btn-success:hover { transform: translateY(-1px); }
   .export-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  /* 0.8: danh sách dự án đã lưu trong phần Xuất */
+  .project-panel { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+    background: rgba(99,102,241,.06); }
+  .project-panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: .82rem; }
+  .project-panel-head b { color: var(--accent-2); }
+  .project-list { display: grid; gap: 6px; }
+  .project-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 7px 9px;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+  .project-row .p-name { font-weight: 650; font-size: .82rem; }
+  .project-row .p-meta { color: var(--dim); font-size: .72rem; }
+  .project-row .p-actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+  .project-row .btn { padding: 5px 10px; font-size: .74rem; }
+  .project-empty { color: var(--dim); font-size: .76rem; padding: 4px 2px; }
   .progress-wrap { margin-top: 18px; display: none; }
   .progress-wrap.show { display: block; animation: fadeIn .25s ease; }
   .progress-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }

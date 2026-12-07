@@ -49,8 +49,23 @@ import { renderCreditRows } from "./post.js";
     }
   });
 
+  // 0.8: xoá toàn bộ nguồn đang chọn (dùng trước khi nạp một dự án).
+  export function clearAllSources() {
+    for (const c of state.clips) URL.revokeObjectURL(c.url);
+    state.clips = [];
+    for (const a of state.audioFiles) URL.revokeObjectURL(a.url);
+    state.audioFiles = [];
+    state.audioDuration = 0;
+    renderClips();
+    renderAudioList();
+    updateLoopNote();
+    updatePreviewFrame();
+    updateStats();
+    refreshExportButton();
+  }
+
   // ======================================================= audio list (nhiều file)
-  function addAudioFile(file) {
+  export function addAudioFile(file) {
     const probeAudio = document.createElement("audio");
     probeAudio.preload = "metadata";
     // B4: entry giữ cả URL object (dùng chung cho probe + nghe thử đoạn) và trim riêng của file.
@@ -178,7 +193,7 @@ import { renderCreditRows } from "./post.js";
   }
 
   // ======================================================= clips
-  function addClip(file) {
+  export function addClip(file) {
     hideError();
     if (file.type && !file.type.startsWith("video/")) {
       showError(`File "${file.name}" không phải định dạng video.`);

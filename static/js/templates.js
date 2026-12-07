@@ -90,9 +90,14 @@ import { updateOverlayPreview } from "./fonts.js";
 
   // Điền lại TOÀN BỘ tuỳ chọn (JobOptions của server) vào các ô điều khiển —
   // không đụng file video/audio/srt/nhạc nền/điểm cắt tay đã chọn.
-  function applyOptionsToControls(o) {
+  export function applyOptionsToControls(o) {
     o = o && typeof o === "object" ? o : {};
     const audio = o.audio && typeof o.audio === "object" ? o.audio : {};
+    // 0.8: các tuỳ chọn ngoài audio (encoder, chế độ ghép, tên sản phẩm).
+    if (typeof o.encoder === "string" && $("opt-encoder")) $("opt-encoder").value = o.encoder;
+    if (typeof o.merge_mode === "string") $("opt-merge-mode").value = o.merge_mode;
+    if (typeof o.merge_names === "string") $("opt-merge-names").value = o.merge_names;
+    if (typeof o.output_name === "string") $("opt-name").value = o.output_name;
     setRange("opt-volume", audio.volume ?? o.volume);
     setRange("opt-fade", audio.fade_out ?? o.fade_out);
     $("opt-fast").checked = !!(audio.fast_mode ?? o.fast_mode);

@@ -56,6 +56,12 @@ ok = False
 for t in (1.0, 2.0, 4.0):
     im = np.asarray(Image.open(L.frame_at(f"{L.MEDIA}/viz_wave.mp4", t, "/tmp/viz_frame.png")).convert("RGB"), dtype=np.int16)
     region = im[1094:1440, :, :]
+    # Nền = màu trung vị của chính dải visualizer (video nền trong bộ test
+    # là màu đặc). Điểm "khác nền" = chênh > 20 ở bất kỳ kênh nào; ngưỡng là
+    # TỈ LỆ điểm ảnh trong dải (≥ 0.5%), không phải số pixel tuyệt đối.
+    bg = np.median(region.reshape(-1, 3), axis=0)
+    diff = np.max(np.abs(region - bg), axis=2)
+    ratio = float((diff > 20).mean())
     g = region[:, :, 1]
     mx = np.maximum(region[:, :, 0], region[:, :, 2])
     cnt20 = int(((g - mx) > 20).sum())
@@ -65,8 +71,9 @@ for t in (1.0, 2.0, 4.0):
     mask = (full_g - full_mx) > 20
     ys, xs = np.nonzero(mask)
     bbox = (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())) if len(xs) else None
-    print(f"t={t}s | pixel xanh vùng viz (G-max(R,B)>20): {cnt20} | G trung bình: {mean_g:.1f} | bbox xanh: {bbox}")
-    if cnt20 > 500:
+    print(f"t={t}s | tỉ lệ pixel khác nền trong dải viz: {ratio:.2%} (ngưỡng 0.5%) | "
+          f"pixel xanh: {cnt20} | G trung bình: {mean_g:.1f} | bbox xanh: {bbox}")
+    if ratio >= 0.005:
         ok = True
 print("KẾT LUẬN:", "PASS — sóng hiển thị rõ" if ok else "FAIL — vẫn không thấy sóng")
 sys.exit(0 if ok else 1)

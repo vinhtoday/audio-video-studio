@@ -47,24 +47,47 @@ pub type Span = (f64, f64);
 /// hạn (hoặc `max_sec` không hợp lệ) → một phần duy nhất; duration không hợp
 /// lệ → rỗng.
 pub fn plan_splits(audio_duration: f64, max_sec: f64, silences: &[Span]) -> Vec<Span> {
+    plan_splits_detailed(audio_duration, max_sec, silences).parts
+}
+
+/// Kết quả chia phần kèm điểm cắt và cờ "cắt trong im lặng" — dùng cho
+/// `POST /api/split-preview` (UI vẽ đúng điểm mà job thật sẽ cắt).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitPlan {
+    /// Điểm cắt nội bộ (giữa hai phần), giây trên audio gốc.
+    pub cuts: Vec<f64>,
+    /// `true` khi điểm cắt tương ứng nằm trong một đoạn im lặng đã dò được.
+    pub silence_snapped: Vec<bool>,
+    /// Các phần `[(start, end), …]` phủ kín `[0, duration]`.
+    pub parts: Vec<Span>,
+}
+
+/// Bản đầy đủ của [`plan_splits`]: cùng thuật toán, trả thêm `cuts` và
+/// `silence_snapped`. Job thật gọi [`plan_splits`] (bọc hàm này) nên điểm
+/// preview không thể lệch với điểm job cắt.
+pub fn plan_splits_detailed(audio_duration: f64, max_sec: f64, silences: &[Span]) -> SplitPlan {
     // NaN (ffprobe trả duration lạ) cũng coi như không hợp lệ.
     if !audio_duration.is_finite() || audio_duration <= 0.0 {
-        return Vec::new();
+        return SplitPlan { cuts: Vec::new(), silence_snapped: Vec::new(), parts: Vec::new() };
     }
     if !max_sec.is_finite() || max_sec <= 0.0 || audio_duration <= max_sec + EPS {
-        return vec![(0.0, audio_duration)];
+        return SplitPlan {
+            cuts: Vec::new(),
+            silence_snapped: Vec::new(),
+            parts: vec![(0.0, audio_duration)],
+        };
     }
 
     let n = ((audio_duration / max_sec) - 1e-9).ceil().max(1.0) as usize;
     let part = audio_duration / n as f64;
     let window = part * SILENCE_WINDOW_FRAC;
 
-    let mut cuts: Vec<f64> = vec![0.0];
+    let mut bounds: Vec<f64> = vec![0.0];
     for k in 1..n {
         let target = part * k as f64;
-        cuts.push(pick_cut(
+        bounds.push(pick_cut(
             target,
-            cuts[k - 1],
+            bounds[k - 1],
             part * (k + 1) as f64,
             audio_duration,
             max_sec,
@@ -73,8 +96,15 @@ pub fn plan_splits(audio_duration: f64, max_sec: f64, silences: &[Span]) -> Vec<
             silences,
         ));
     }
-    cuts.push(audio_duration);
-    merge_short_parts(&cuts, max_sec)
+    bounds.push(audio_duration);
+    let parts = merge_short_parts(&bounds, max_sec);
+    // Điểm cắt = biên giữa hai phần sau khi gộp phần ngắn (đúng thứ tự phần).
+    let cuts: Vec<f64> = parts.windows(2).map(|w| w[0].1).collect();
+    let silence_snapped = cuts
+        .iter()
+        .map(|c| silences.iter().any(|(s, e)| *c > s + EPS && *c < e - EPS))
+        .collect();
+    SplitPlan { cuts, silence_snapped, parts }
 }
 
 /// Chọn điểm cắt thứ `k` quanh `target` (điểm trước là `prev`, mốc kế tiếp là
@@ -455,6 +485,34 @@ mod tests {
         // 6s / 5s → 2 phần 3s: quá ngắn nhưng gộp lại thành 6s > 5s → giữ nguyên.
         let parts = plan_splits(6.0, 5.0, &[]);
         assert_eq!(parts, vec![(0.0, 3.0), (3.0, 6.0)]);
+    }
+
+    // Preview: cùng kết quả với plan_splits + cờ im lặng đúng từng điểm cắt.
+    #[test]
+    fn plan_splits_detailed_khop_plan_splits() {
+        let silences = [(175.0, 176.2), (330.0, 331.0)];
+        let plain = plan_splits(500.0, 180.0, &silences);
+        let detail = plan_splits_detailed(500.0, 180.0, &silences);
+        assert_eq!(detail.parts, plain);
+        assert_eq!(detail.cuts.len(), detail.parts.len() - 1);
+        assert_eq!(detail.cuts.len(), detail.silence_snapped.len());
+        for (cut, snapped) in detail.cuts.iter().zip(&detail.silence_snapped) {
+            let in_silence = silences.iter().any(|(s, e)| *cut > s + EPS && *cut < e - EPS);
+            assert_eq!(*snapped, in_silence, "cut {cut}");
+        }
+        assert!(detail.silence_snapped.iter().all(|s| *s));
+    }
+
+    #[test]
+    fn plan_splits_detailed_khong_co_im_lang_khong_snapped() {
+        let detail = plan_splits_detailed(25.0, 10.0, &[]);
+        assert_eq!(detail.parts.len(), 3);
+        assert_eq!(detail.cuts.len(), 2);
+        assert!(detail.silence_snapped.iter().all(|s| !*s));
+        // Audio không vượt giới hạn → một phần, không điểm cắt.
+        let one = plan_splits_detailed(8.0, 10.0, &[]);
+        assert_eq!(one.parts, vec![(0.0, 8.0)]);
+        assert!(one.cuts.is_empty() && one.silence_snapped.is_empty());
     }
 
     // Audio ngắn hơn giới hạn → không chia (dù có im lặng).

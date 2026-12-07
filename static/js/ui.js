@@ -5,15 +5,17 @@ import { state } from "./state.js";
 import { discardPreviewJob } from "./preview.js";
   export function $(id) { return document.getElementById(id); }
   // ======================================================= tiện ích
-  // M5: tự chọn KB/MB/GB — dưới 10 đơn vị hiện 2 chữ số thập phân cho chính
-  // xác, từ 10 trở lên hiện 1 chữ số cho gọn. Thanh dung lượng kho dùng chung.
-  /** Đổi byte thành chuỗi KB/MB/GB dễ đọc. */
+  // 0.8: dùng hệ 1000 (KB/MB/GB thập phân) — cùng đơn vị với backend
+  // (storage/project tính 1 GB = 1 000 000 000 byte). Dưới 10 đơn vị hiện 2
+  // chữ số thập phân cho chính xác, từ 10 trở lên hiện 1 chữ số cho gọn.
+  /** Đổi byte thành chuỗi KB/MB/GB thập phân (1 KB = 1000 B). */
   export function formatBytes(bytes) {
     if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
     const units = ["B", "KB", "MB", "GB"];
     let i = 0;
-    while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
-    const digits = i === 0 ? 0 : (bytes < 10 ? 2 : 1);
+    while (bytes >= 1000 && i < units.length - 1) { bytes /= 1000; i++; }
+    // Số tròn (5 GB, 1 KB) không cần chữ số thập phân; số lẻ thì giữ 1–2.
+    const digits = i === 0 || Number.isInteger(bytes) ? 0 : (bytes < 10 ? 2 : 1);
     return `${bytes.toFixed(digits)} ${units[i]}`;
   }
   /** Đổi giây thành chuỗi m:ss. */
@@ -150,8 +152,12 @@ import { discardPreviewJob } from "./preview.js";
     $("video-modal").hidden = true;
     discardPreviewJob(); // C3: đóng hộp xem bản xem thử → xoá file tạm ngay
     // Trả focus về phần tử đã mở hộp (nút Xem / item kho) — không mất chỗ.
+    // Phần tử đã bị gỡ khỏi DOM (vd. danh sách kho nạp lại) → về nút Xuất.
     if (videoModalOpener && document.contains(videoModalOpener)) {
       videoModalOpener.focus();
+    } else {
+      const fallback = $("btn-export");
+      if (fallback) fallback.focus();
     }
     videoModalOpener = null;
   }

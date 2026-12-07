@@ -296,8 +296,14 @@
   [data-theme="light"] .lib-storage-bar { background: repeating-linear-gradient(90deg, rgba(20,30,60,.08) 0 calc(10% - 1px), transparent calc(10% - 1px) 10%), var(--line); }
   [data-theme="light"] .btn-primary { background-size: 200% 200%; }
   [data-theme="light"] .aurora i:nth-child(3) { opacity: .12; }
+  /* 0.8: vùng bấm tối thiểu 44px trên thiết bị cảm ứng (chuột/ô chọn). */
+  @media (pointer: coarse) {
+    .to-top { min-width: 44px; min-height: 44px; }
+    button, select, .seg-btn, .lib-head-btn, .icon-btn, .sp-reset, .project-row .btn { min-height: 44px; }
+    .icon-btn, .sp-cut { min-width: 44px; }
+  }
   @media (max-width: 600px) {
-    .to-top { left: 14px; bottom: 14px; width: 42px; height: 42px; }
+    .to-top { left: 14px; bottom: 14px; width: 44px; height: 44px; }
     .hero-step.current .hs-no::before { display: none; }
   }
 

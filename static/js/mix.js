@@ -31,7 +31,7 @@ import { updateOverlayPreview } from "./fonts.js";
   }
   $("opt-name-pattern").addEventListener("input", scheduleNamePreview);
 
-  function setBgmFile(f) {
+  export function setBgmFile(f) {
     state.bgmFile = f || null;
     renderCreditRows();
     const badge = $("bgm-badge");

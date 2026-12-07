@@ -337,7 +337,7 @@
           <div class="field full" id="sub-engine-block" style="display:none;border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
             <label>Engine nhận dạng</label>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px;">
-              <select id="sub-asr-engine" style="max-width:230px;">
+              <select id="sub-asr-engine" aria-label="Engine nhận dạng phụ đề" style="max-width:230px;">
                 <option value="local">Local — whisper.cpp</option>
                 <option value="online">Online — dịch vụ z.ai</option>
               </select>
@@ -384,13 +384,13 @@
             </div>
             <div id="cue-block" hidden>
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0 6px;">
-                <input type="text" id="cue-find" placeholder="Tìm trong phụ đề…" style="max-width:170px;font-size:.78rem;">
-                <input type="text" id="cue-replace" placeholder="Thay bằng…" style="max-width:170px;font-size:.78rem;">
+                <input type="text" id="cue-find" aria-label="Tìm trong phụ đề" placeholder="Tìm trong phụ đề…" style="max-width:170px;font-size:.78rem;">
+                <input type="text" id="cue-replace" aria-label="Thay bằng" placeholder="Thay bằng…" style="max-width:170px;font-size:.78rem;">
                 <button type="button" class="btn" id="btn-cue-replace" style="font-size:.78rem;">Tìm &amp; thay</button>
                 <button type="button" class="btn" id="btn-cue-open-srt" style="font-size:.78rem;">Mở .srt</button>
                 <button type="button" class="btn" id="btn-cue-download" style="font-size:.78rem;">Tải .srt</button>
                 <button type="button" class="btn" id="btn-cue-use" style="font-size:.78rem;">Dùng phụ đề này khi xuất</button>
-                <input type="file" id="cue-srt-input" accept=".srt" hidden>
+                <input type="file" id="cue-srt-input" accept=".srt" aria-label="Chọn tệp .srt" hidden>
               </div>
               <div style="max-height:300px;overflow:auto;border:1px solid var(--border);border-radius:8px;">
                 <table id="cue-table" style="width:100%;border-collapse:collapse;font-size:.78rem;">
@@ -669,6 +669,9 @@
         <a class="btn btn-success" id="btn-download-zip" download style="display:none;">⬇ Tải xuống — zip</a>
         <!-- M3: đặt lại toàn bộ tuỳ chọn về mặc định (file upload không đụng tới). -->
         <button class="btn btn-ghost" id="btn-reset-settings" type="button">↺ Đặt lại mặc định</button>
+        <!-- 0.8: lưu/mở dự án (API /api/projects) — lưu cả tuỳ chọn + file đang chọn. -->
+        <button class="btn btn-ghost" id="btn-project-save" type="button">💾 Lưu dự án</button>
+        <button class="btn btn-ghost" id="btn-project-open" type="button" aria-expanded="false" aria-controls="project-panel">📂 Mở dự án</button>
       </div>
       <div class="progress-wrap" id="progress-wrap" role="status" aria-live="polite">
         <div class="progress-top">
@@ -680,6 +683,14 @@
         <div class="job-encoder" id="job-encoder"></div>
       </div>
       <div class="error-box" id="error-box" role="alert" aria-live="polite"></div>
+      <div class="project-panel" id="project-panel" hidden>
+        <div class="project-panel-head">
+          <b>Dự án đã lưu</b>
+          <span class="p-meta" id="project-usage"></span>
+          <button class="lib-head-btn" id="btn-project-refresh" type="button">↻ Làm mới</button>
+        </div>
+        <div class="project-list" id="project-list"></div>
+      </div>
     </div>
     <div class="card" id="card-queue">
       <div class="sec-head">

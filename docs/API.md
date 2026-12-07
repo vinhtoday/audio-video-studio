@@ -509,7 +509,21 @@ curl -s -X POST $BASE/api/audio-silence \
 
 `silences` là các đoạn im lặng `[bắt đầu, kết thúc]` tính bằng giây; `start`/`end` là đoạn nên giữ sau khi bỏ im lặng đầu/cuối (bằng `0` và `duration` nếu không cần cắt).
 
-### 8.3 `POST /api/output-names` — xem trước tên file
+### 8.3 `POST /api/split-preview` — xem trước điểm chia phần
+
+```bash
+curl -s -X POST $BASE/api/split-preview \
+  -H "Authorization: Bearer $RVM_TOKEN" -F "audio=@radio.mp3" \
+  -F "max_duration_sec=10" \
+  -F 'audio_trim=[{"index":0,"start":5,"end":17}]'
+# {"duration":25.0,"max_duration_sec":10,"cuts":[8.0,16.5],
+#  "silence_snapped":[true,false],
+#  "parts":[{"start":0,"end":8},{"start":8,"end":16.5},{"start":16.5,"end":25}]}
+```
+
+Dùng **cùng** `plan_splits` và bộ dò `silencedetect` mà job xuất dùng, nên `cuts` trùng điểm job thật cắt (sai số ≤ 0.05 giây). `audio` nhận một hoặc nhiều file (đúng thứ tự upload); `audio_trim` là JSON cùng dạng field của `POST /api/jobs` (bỏ qua nếu không trim). `silence_snapped[i]` bằng `true` khi điểm cắt thứ `i` nằm trong một đoạn im lặng đã dò được. File tạm được xoá ngay sau khi dò.
+
+### 8.4 `POST /api/output-names` — xem trước tên file
 
 ```bash
 curl -s -X POST $BASE/api/output-names \
@@ -753,6 +767,7 @@ async function download(url) {
 | `GET` | `/api/jobs/{id}/stream/{preset}` | Phát một file output (Range). |
 | `POST` | `/api/preview` | Tạo bản xem thử 10 giây. |
 | `POST` | `/api/audio-silence` | Dò đoạn im lặng đầu/cuối. |
+| `POST` | `/api/split-preview` | Xem trước điểm chia phần (khớp job thật). |
 | `POST` | `/api/output-names` | Xem trước tên file output. |
 | `GET` | `/api/queue` | Toàn bộ job và số job chạy song song tối đa. |
 | `POST` | `/api/queue/cancel-all` | Huỷ mọi job đang chờ/đang chạy. |

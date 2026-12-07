@@ -110,6 +110,9 @@ pub fn router(state: AppState) -> Router {
         )
         // B4: dò im lặng đầu/cuối một file audio để gợi ý trim.
         .route("/api/audio-silence", post(audio_silence))
+        // 0.8: xem trước điểm chia phần bằng đúng plan_splits + silencedetect
+        // của job thật (UI vẽ điểm cắt trước khi xuất).
+        .route("/api/split-preview", post(split_preview))
         // C2: template kênh — lưu/toàn bộ tuỳ chọn không phải file.
         .route("/api/templates", get(list_templates))
         .route("/api/templates/{slug}", get(get_template).put(put_template).delete(delete_template))
@@ -1647,6 +1650,124 @@ async fn audio_silence(mut multipart: Multipart) -> AppResult<Json<serde_json::V
             "silences": silences.iter().map(|(s, e)| json!([s, e])).collect::<Vec<_>>(),
             "start": start,
             "end": end,
+        })))
+    }
+    .await;
+    cleanup_dir(&tmp_dir).await;
+    result
+}
+
+/// 0.8: POST /api/split-preview — xem trước điểm chia phần bằng ĐÚNG hàm
+/// `plan_splits` + `silencedetect` mà job thật dùng. Multipart nhận `audio`
+/// (một hoặc nhiều file, đúng thứ tự upload), `max_duration_sec` (giây) và
+/// `audio_trim` (JSON, nếu có). Trả `{cuts, silence_snapped, parts}`; file
+/// tạm nằm trong `<data>/tmp/` và được xoá ngay sau khi dò xong (kể cả lỗi).
+async fn split_preview(mut multipart: Multipart) -> AppResult<Json<serde_json::Value>> {
+    let tmp_dir = crate::datadir::data_dir().join("tmp").join(format!("splitprev_{}", Uuid::new_v4()));
+    tokio::fs::create_dir_all(&tmp_dir)
+        .await
+        .map_err(|e| AppError::internal(format!("Không tạo được thư mục tạm: {e}")))?;
+    let mut audio_paths: Vec<PathBuf> = Vec::new();
+    let mut trims: Vec<crate::jobs::AudioTrim> = Vec::new();
+    let mut max_sec: Option<f64> = None;
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(crate::bodylimit::multipart_error)?
+    {
+        match field.name().unwrap_or_default() {
+            "audio" => {
+                let path = tmp_dir.join(format!("audio_{}", audio_paths.len()));
+                stream_to_file(&mut field, &path).await?;
+                audio_paths.push(path);
+            }
+            "audio_trim" => {
+                let text = field
+                    .text()
+                    .await
+                    .map_err(|e| AppError::bad_request(format!("audio_trim không đọc được: {e}")))?;
+                trims = serde_json::from_str(&text)
+                    .map_err(|e| AppError::bad_request(format!("audio_trim phải là JSON hợp lệ: {e}")))?;
+            }
+            "max_duration_sec" => {
+                let text = field
+                    .text()
+                    .await
+                    .map_err(|e| AppError::bad_request(format!("max_duration_sec không đọc được: {e}")))?;
+                max_sec = Some(
+                    text.trim()
+                        .parse::<f64>()
+                        .map_err(|_| AppError::bad_request("max_duration_sec phải là số giây."))?,
+                );
+            }
+            _ => {}
+        }
+    }
+    let result: AppResult<Json<serde_json::Value>> = async {
+        if audio_paths.is_empty() {
+            return Err(AppError::bad_request("Thiếu file audio (field `audio`)."));
+        }
+        let max_sec = max_sec
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .ok_or_else(|| AppError::bad_request("max_duration_sec phải là số giây dương."))?;
+        // Đo từng file để kiểm tra trim (cùng quy tắc với POST /api/jobs).
+        let mut durations: Vec<f64> = Vec::with_capacity(audio_paths.len());
+        for (i, p) in audio_paths.iter().enumerate() {
+            match crate::ffmpeg::probe(p).await {
+                Ok(info) if info.has_audio && info.duration > 0.0 => durations.push(info.duration),
+                Ok(_) => {
+                    return Err(AppError::bad_request(format!(
+                        "File audio thứ {} không chứa stream audio hợp lệ.",
+                        i + 1
+                    )));
+                }
+                Err(e) => {
+                    return Err(AppError::bad_request(format!(
+                        "Không đọc được file audio thứ {}: {e:#}",
+                        i + 1
+                    )));
+                }
+            }
+        }
+        let trims = if trims.is_empty() {
+            Vec::new()
+        } else {
+            crate::ffmpeg::validate_audio_trim(&trims, &durations).map_err(AppError::bad_request)?
+        };
+        // Nhiều file hoặc có trim → ghép bằng đúng lệnh của job thật
+        // (`build_audio_merge_args`), rồi dò im lặng trên bản đã ghép.
+        let audio_path = if audio_paths.len() > 1 || !trims.is_empty() {
+            let out = tmp_dir.join("audio_merged.m4a");
+            let args = crate::ffmpeg::build_audio_merge_args(&audio_paths, &trims, &durations, &out);
+            let outcome = crate::ffmpeg::run_ffmpeg(&args, tokio_util::sync::CancellationToken::new(), |_| {})
+                .await
+                .map_err(|e| AppError::bad_request(format!("Không chạy được ffmpeg ghép audio: {e:#}")))?;
+            if !outcome.success {
+                return Err(AppError::bad_request(format!(
+                    "Ghép audio lỗi: {}",
+                    outcome.stderr_tail.join("\n")
+                )));
+            }
+            out
+        } else {
+            audio_paths[0].clone()
+        };
+        let info = crate::ffmpeg::probe(&audio_path)
+            .await
+            .map_err(|e| AppError::bad_request(format!("Không đọc được file audio: {e:#}")))?;
+        if !info.has_audio || info.duration <= 0.0 {
+            return Err(AppError::bad_request("File không chứa stream audio hợp lệ."));
+        }
+        let silences = crate::split::detect_silences(&audio_path, &tokio_util::sync::CancellationToken::new())
+            .await
+            .map_err(|e| AppError::bad_request(format!("Dò im lặng lỗi: {e:#}")))?;
+        let plan = crate::split::plan_splits_detailed(info.duration, max_sec, &silences);
+        Ok(Json(json!({
+            "duration": info.duration,
+            "max_duration_sec": max_sec,
+            "cuts": plan.cuts,
+            "silence_snapped": plan.silence_snapped,
+            "parts": plan.parts.iter().map(|(s, e)| json!({"start": s, "end": e})).collect::<Vec<_>>(),
         })))
     }
     .await;

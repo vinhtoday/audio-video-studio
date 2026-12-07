@@ -1810,6 +1810,96 @@
           }
         }
       }
+    },
+    "/api/split-preview": {
+      "post": {
+        "tags": [
+          "preview"
+        ],
+        "summary": "Xem trước điểm chia phần bằng đúng kế hoạch của job thật",
+        "description": "Nhận audio (một hoặc nhiều file), `max_duration_sec` và `audio_trim` (JSON, tuỳ chọn). Dò im lặng bằng `silencedetect` rồi chia bằng cùng `plan_splits` mà job xuất dùng — điểm trả về trùng điểm job thật cắt.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "audio",
+                  "max_duration_sec"
+                ],
+                "properties": {
+                  "audio": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Một hoặc nhiều file audio (cùng thứ tự upload)."
+                  },
+                  "max_duration_sec": {
+                    "type": "number",
+                    "description": "Giới hạn thời lượng của preset, giây."
+                  },
+                  "audio_trim": {
+                    "type": "string",
+                    "description": "JSON `[{index,start,end}]` như field `audio_trim` của POST /api/jobs."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Điểm cắt và các phần",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "duration": {
+                      "type": "number"
+                    },
+                    "max_duration_sec": {
+                      "type": "number"
+                    },
+                    "cuts": {
+                      "type": "array",
+                      "items": {
+                        "type": "number"
+                      }
+                    },
+                    "silence_snapped": {
+                      "type": "array",
+                      "items": {
+                        "type": "boolean"
+                      }
+                    },
+                    "parts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "start": {
+                            "type": "number"
+                          },
+                          "end": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
     }
   },
   "components": {
