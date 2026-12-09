@@ -28,6 +28,9 @@ mod asrjob;
 mod caption;
 mod cues;
 mod thumb;
+/// Lưới an toàn: vector lệnh ffmpeg đã ghi (xem `golden/mod.rs`).
+#[cfg(test)]
+mod golden;
 
 use encoder::EncoderChoice;
 use jobs::JobStore;
