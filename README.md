@@ -29,6 +29,7 @@ Web app chạy local (Rust + Axum + FFmpeg): **tải bản chạy sẵn** về (
 | 📼 **Kho video** | Section cuối trang, tự nạp sau mỗi lần xuất: xem trực tiếp (stream hỗ trợ Range/seek), tải xuống, xoá. |
 | 🗄️ **Giới hạn lưu trữ** (A3) | Kho video mặc định **5 GB / 200 file** (sửa trong UI hoặc `settings.json`; env `RVM_LIBRARY_MAX_GB`, `RVM_LIBRARY_MAX_FILES` ghi đè). Vượt ngưỡng → tự xoá file **cũ nhất** (sau mỗi job + lúc khởi động), không bao giờ đụng file job đang chạy; file đơn lớn hơn giới hạn được giữ lại + cảnh báo. Thanh dung lượng cảnh báo màu khi ≥ 80%; nút **Dọn ngay** xoá về 70% có xác nhận. Trước khi render, kiểm tra đĩa còn `tổng input × 3` — thiếu chỗ thì từ chối job với số GB còn/cần (statvfs / Windows API). |
 | 🏷️ **Tên sản phẩm** (A2) | Nhập tên ở bước Xuất → file tải về mang đúng tên đó: 1 preset `<tên>.mp4`, nhiều preset `<tên>_<preset>.mp4` + zip `<tên>.zip`. Làm sạch an toàn (NFC, ≤100 ký tự, xoá ký tự cấm, né tên Windows như `CON`); tuỳ chọn **bỏ dấu tiếng Việt** (`Kem chống nắng` → `Kem-chong-nang`). Trùng tên trong kho tự thành ` (2)`, ` (3)` — không bao giờ ghi đè. Header tải về dùng `filename` + `filename*` RFC 6266 nên trình duyệt hiện đúng dấu tiếng Việt. |
+| 🧠 **Cơ bản / Nâng cao** | Mặc định mở ở chế độ **Cơ bản**: chỉ còn ~11 ô (nguồn, 4 nền tảng hay dùng, hiệu ứng âm thanh, tên sản phẩm, xuất) — mọi quyết định kỹ thuật app tự chọn theo quy tắc (khung theo tỷ lệ nguồn, chia phần khi vượt giới hạn nền tảng, chuẩn hoá âm lượng −14 LUFS, ducking khi có nhạc nền, fade/crossfade, chất lượng Cân bằng) và liệt kê trong thẻ **Tóm tắt tự động** cạnh nút Xuất: mỗi dòng có nút **Đổi** nhảy thẳng tới ô tương ứng ở Nâng cao, **Tự động** trả về chế độ tự. Bật **Nâng cao** mở lại đủ 106 ô như bản cũ (gom nhóm thu gọn được); ô bị ẩn vẫn gửi giá trị mặc định lên server — **không đổi API**. Cài đặt phiên bản 2 tự nâng cấp từ bản cũ. |
 | 🌗 **Giao diện** | Dark/Light theo hệ điều hành, responsive từ 375px, tiếng Việt, **1 luồng tuyến tính 5 bước** (Nguồn → Nền tảng → Xem trước → Tuỳ chọn → Xuất) + kho video ở cuối — chỉ đúng 1 nút Xuất trên toàn trang. |
 | ✨ **Giao diện v2** | Làm mới theo phong cách uiverse.io / lucianlabs UX/UI: nền aurora trôi, card thuỷ tinh viền gradient, nút Xuất có viền sáng quay + ripple, nhóm pill có **con trỏ trượt**, **checkbox → công tắc**, thanh kéo phát sáng, vùng thả file viền gradient, chip preset viền gradient, toast thuỷ tinh có thanh thời gian (dừng khi rê chuột), modal nảy vào. JS thêm: theo dõi **3 bước ở hero** (tick khi xong), nghe thử audio ngay trong thẻ (mini player), nút **về đầu trang**, tooltip, phím tắt **Ctrl/⌘ + Enter** để xuất, nút Xuất chuyển **đang chạy → xong** kèm pháo giấy, đếm ký tự tên sản phẩm, card hiện dần khi cuộn. Mọi hiệu ứng tắt khi hệ chọn giảm chuyển động; theme sáng/tối đều được chỉnh riêng. |
 | ✂️ **Tự chia phần** (B2) | Audio dài hơn `max_duration_sec` của preset: chọn **Cắt cụt** (hành vi cũ, mặc định) hoặc **Chia phần**. Chia thành **số phần tối thiểu**, dài gần đều nhau, **ưu tiên cắt tại đoạn im lặng** (`silencedetect`, trong ±15% độ dài phần), không phần vượt giới hạn, không phần ngắn hơn 5s. Mỗi phần là **một job con riêng** (tiến độ / huỷ / tải riêng), audio lấy đúng đoạn, video lặp từ đầu, fade-in 0.15s / fade-out 0.3s ở điểm cắt. Tên `<tên>_phan1.mp4`… (nhiều preset: `<tên>_<preset>_phan1.mp4`), zip gom vào thư mục từng preset. Tuỳ chọn gắn nhãn **"Phần i/n"** (vị trí, cỡ, màu; mặc định tắt). UI cảnh báo "Audio 8:20 > 3:00 → sẽ chia thành 3 phần", xem trước các điểm cắt trên thanh thời gian, **kéo tay từng điểm** hoặc dùng phím mũi tên (Shift = 5s); chế độ chia và tuỳ chọn nhãn được ghi nhớ. |
@@ -68,6 +69,15 @@ Mỗi gói gồm 1 thư mục cùng tên chứa: file thực thi, `presets_confi
 - **macOS**: Gatekeeper chặn app tải về chưa ký → `xattr -d com.apple.quarantine ./radio-video-merger` (hoặc System Settings → Privacy & Security → **Open anyway**).
 - **Linux**: `chmod +x radio-video-merger` nếu công cụ giải nén không giữ quyền; bản Linux build trên Ubuntu 24.04 nên cần glibc ≥ 2.39 — distro cũ hơn hãy build từ source.
 
+#### Cài trên Windows (từng bước)
+
+1. Tải `radio-video-studio-<phiên bản>-windows-x64.zip` từ trang [Releases](https://github.com/vinhtoday/audio-video-studio/releases/latest) và giải nén ra một thư mục, vd `C:\radio-video-studio`.
+2. Đối chiếu file (tuỳ chọn): PowerShell chạy `Get-FileHash .\radio-video-studio-<phiên bản>-windows-x64.zip -Algorithm SHA256` — so với dòng tương ứng trong `SHA256SUMS.txt` kèm release.
+3. Cửa sổ SmartScreen "Windows đã bảo vệ máy bạn" → bấm **Thêm thông tin → Vẫn chạy** (binary chưa ký số).
+4. Chưa có FFmpeg: `winget install --id Gyan.FFmpeg -e` (hoặc `choco install ffmpeg`) rồi **mở lại PowerShell** để PATH cập nhật. Máy có mạng mà không muốn cài: app tự tải ffmpeg về cạnh file chạy ở lần chạy đầu.
+5. Kiểm tra đủ thứ: `.\radio-video-merger.exe --check` — in phiên bản, ffmpeg/ffprobe, encoder, preset, thư mục dữ liệu; thiếu ffmpeg sẽ in lệnh cài + cách thêm vào PATH và thoát mã 1.
+6. Chạy `.\radio-video-merger.exe` rồi mở http://127.0.0.1:3000 (không muốn tự mở trình duyệt: đặt `RVM_NO_OPEN=1`).
+
 Kiểm tra máy đã sẵn sàng chưa (không tạo thư mục, không mở trình duyệt, thoát ngay):
 
 ```bash
@@ -76,7 +86,7 @@ Kiểm tra máy đã sẵn sàng chưa (không tạo thư mục, không mở tr�
 ```
 
 ```text
-Radio Video Studio 0.8.0 — kiểm tra cài đặt
+Radio Video Studio 0.9.0 — kiểm tra cài đặt
 Hệ điều hành      : linux x86_64
 File chạy         : /opt/radio-video-studio/radio-video-merger
 ffmpeg           : /usr/bin/ffmpeg — ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
@@ -134,6 +144,7 @@ Sau khi cài, **mở cửa sổ terminal mới** để PATH cập nhật rồi c
 | `RVM_PROJECTS_MAX_GB` | `10` | Giới hạn dung lượng kho dự án (`projects/`), 1–1000 GB; ngoài khoảng → dùng mặc định + cảnh báo log. Tối đa 50 dự án. |
 | `RVM_API_TOKEN` | trống = tắt | Bật token cho API: mọi `/api/*` (trừ `/api/health`) yêu cầu `Authorization: Bearer <token>`. UI hỏi token một lần khi nhận 401. Xem [docs/API.md](docs/API.md). |
 | `RVM_CORS_ORIGINS` | trống = tắt | Origin được phép gọi API chéo origin, cách nhau bằng dấu phẩy (vd `http://localhost:5173`). Không dùng `*`. |
+| `RVM_NO_OPEN` | trống = tắt | `1`/`true` → không tự mở trình duyệt lúc khởi động, chỉ in URL lên console — cho script, CI, docker. |
 
 ```bash
 RVM_PORT=8080 ./radio-video-merger            # đổi cổng (mặc định 3000)
@@ -166,6 +177,7 @@ Frontend (index.html + `static/css/` + `static/js/`) nhúng thẳng vào binary 
 | Nhấp đúp rồi cửa sổ đóng ngay, không thấy gì | App thoát vì lỗi khởi động (thường là thiếu ffmpeg). Mở `error.log` cạnh file chạy, hoặc chạy trong terminal `./radio-video-merger --check` để xem hướng dẫn. |
 | Báo `THIẾU CÔNG CỤ: ffmpeg` dù đã cài | Terminal cũ chưa có PATH mới → mở terminal mới. Windows: kiểm `Get-Command ffmpeg`; hoặc chỉ đường dẫn bằng `RVM_FFMPEG_PATH` / `RVM_FFPROBE_PATH`. |
 | Tự tải ffmpeg lâu / thất bại | Lần đầu tải ≈ 50–100 MB từ gyan.dev / GitHub; mạng chặn hoặc thư mục không ghi được → cài ffmpeg theo hệ điều hành, hoặc chép binary cạnh file chạy. |
+| Antivirus / Windows Defender chặn file hoặc cảnh báo | Binary chưa ký số nên một số antivirus cảnh báo heuristics: thêm thư mục chứa `radio-video-merger.exe` vào loại trừ, hoặc khôi phục file từ vùng cách ly. Mã nguồn + workflow build công khai để tự build lại nếu muốn. |
 | `Không bind được 127.0.0.1:3000` | Cổng bị app khác chiếm → `RVM_PORT=3001`. |
 | Trình duyệt không tự mở | Máy không có GUI (server) hoặc trình duyệt mặc định hỏng → tự mở URL in trong console, vd `http://127.0.0.1:3000`. |
 | Điện thoại / máy khác trong LAN không mở được | Mặc định chỉ lắng nghe 127.0.0.1 → chạy với `RVM_HOST=0.0.0.0`, mở cổng trong tường lửa, dùng IP LAN của máy. |
@@ -343,6 +355,7 @@ CI chạy bộ C3+C4+C5 trên ubuntu và C5 trên macOS sau mỗi push/PR — me
 | `verify_release_assets.py` | kiểm 4 gói phát hành: đủ 4 file + bit +x (dùng bởi job verify của release.yml) | python3 |
 | `make_media.py` | sinh media test cho bộ cũ | ffmpeg |
 | `check_index_js.py` | cú pháp từng module ES trong `static/js/` + kiểm đơn vị hàm JS thuần (hiện: `sanitizeSlugCtpl` — "Kênh Radio Đêm" → `kenh-radio-dem`) | `node` |
+| `win_smoke.ps1` | kiểm khói trên Windows với gói đã giải nén: `--version`, `--check` (in rõ ffmpeg có/không), server nền cổng 3011 + `GET /api/health`, tạo job từ media tự sinh bằng ffmpeg, đợi xong, kiểm `.mp4` tồn tại và `ffprobe` đọc được, tắt server; PASS/FAIL từng bước, thoát ≠ 0 khi lỗi (chạy trong job CI `e2e-windows`) | PowerShell 5.1+ · tham số `-Dir` để trỏ thư mục khác chỗ exe |
 
 Biến môi trường cho E2E:
 
@@ -351,9 +364,9 @@ Biến môi trường cho E2E:
 - `RVM_E2E_MEDIA_LEGACY` — thư mục media cho bộ cũ (mặc định `<repo>/e2e_media/legacy`, sinh bằng `make_media.py`).
 - `RVM_E2E_*_PORT` — cổng của server riêng từng bộ (3204, 3205, 3213, 3214…).
 
-Bộ cũ giai đoạn 0.4 (giữ làm lịch sử): `e2e_test.sh`, `e2e_phase2.sh`, `e2e_phase3.sh`, `e2e_ui_v2.sh`, `e2e_b2_ui.sh`, `e2e_ui.py`,
-`e2e_v04.py`, `e2e_viz_wave.py`, `e2e_deep_*.py` dùng `agent-browser`/`ensure_server.sh` và một số
-đường dẫn còn tính theo máy phát triển — có thể cần chỉnh trước khi chạy.
+Bộ cũ giai đoạn 0.4 (giữ làm lịch sử): `e2e_test.sh`, `e2e_phase2.sh`, `e2e_phase3.sh`, `e2e_ui_v2.sh`, `e2e_b2_ui.sh` dùng
+`agent-browser`/`ensure_server.sh` và một số đường dẫn còn tính theo máy phát triển — có thể cần chỉnh trước khi
+chạy. Từ 0.9.0, `e2e_ui.py`, `e2e_v04.py`, `e2e_viz_wave.py`, `e2e_deep_*.py` đã được cập nhật cho giao diện Cơ bản / Nâng cao và chạy được trên máy dev.
 
 ## 🔄 Phát hành bản mới (GitHub Actions)
 
@@ -436,6 +449,7 @@ MIT — xem [LICENSE](LICENSE).
 
 ## Lịch sử phiên bản
 
+- **Bản 0.9.0 (10/12)** — **Giao diện Cơ bản / Nâng cao**: mặc định chỉ ~11 ô (trước 106), app tự quyết khung / chia phần / chuẩn hoá âm lượng −14 LUFS / ducking / fade / crossfade / chất lượng; thẻ **Tóm tắt tự động** kèm nút "Đổi"; chế độ Nâng cao giữ đủ 106 ô cũ, ô ẩn vẫn gửi giá trị mặc định (API không đổi) · **tách mã nguồn** `src/` (ffmpeg.rs 3.470 dòng → module `ffmpeg/{args,audio,probe,progress}` + jobs/routes/project/textover ≤ 800 dòng; test golden 431 lệnh ffmpeg — hành vi, API, OpenAPI không đổi) · `--check` thiếu ffmpeg trên Windows in lệnh `winget install --id Gyan.FFmpeg -e` + cách thêm PATH · biến `RVM_NO_OPEN` tắt tự mở trình duyệt · `scripts/win_smoke.ps1` kiểm khói trên Windows + job CI `e2e-windows`. Chi tiết: `RELEASE-0.9.0.md`.
 - **Bản 0.8.0 (06/12)** — F1 kho dự án + API `project.json` + CLI render headless (`--json`, mã thoát 1/2/130) · F2 điều khiển engine từ ứng dụng khác (`RVM_API_TOKEN`, `RVM_CORS_ORIGINS`, SSE `/api/jobs/{id}/events`, `callback_url` localhost, tài liệu `docs/API.md` + OpenAPI) · F3 **ASR chạy local bằng whisper.cpp** (model tự tải kiểm SHA-256, audio không rời máy; engine online thành tuỳ chọn có nhãn rõ) · F4 tệp đi kèm đăng bài (ảnh bìa `.jpg` tự chọn khung nét nhất, caption `.txt` theo `captions_config.json`, ghi công `.credits.txt`) · F5 tái cấu trúc `static/` thành `static/css/` + `static/js/` 19 module ES nhúng binary qua bảng tài nguyên — **không đổi hành vi/giao diện** (so ảnh 11 cặp, xấu nhất 0.334% ≤ 0.5%) · 460 test, 0 warning. Chi tiết: khối **Bản 0.8.0 — chi tiết** bên dưới.
 - **Bản 0.6.0 (02/12)** — Bản đầu tiên có **binary chạy sẵn** (Windows x64, macOS arm64/x64, Linux x64) qua GitHub Actions Release · `--check` / `--version` · kiểm ffmpeg lúc khởi động in hướng dẫn cài theo hệ điều hành + `error.log` · gói C2 (template kênh, BGM/ducking/loudnorm, mẫu tên), C3 (xem thử 10 giây, encoder GPU), C4 (chế độ ghép + hàng đợi) vào bản chính thức · 351 unit test, 0 warning, clippy `-D warnings` trong CI. Chi tiết: khối **Bản 0.6.0 — chi tiết** bên dưới.
 - **Bản 0.5.0** — A1 Tách âm thanh MP3 · A2 Tên sản phẩm · A3 Giới hạn lưu trữ kho video. Chi tiết: khối **Bản 0.5.0 — chi tiết** bên dưới.

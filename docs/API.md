@@ -145,10 +145,10 @@ Gọi các route này trước khi gửi job để biết engine có đang chạ
 
 ```bash
 curl -s $BASE/api/health
-# {"ok":true,"version":"0.8.0","ffmpeg":true,"encoders":["libx264"],"queue":{"running":0,"queued":0,"max_parallel":1}}
+# {"ok":true,"version":"0.9.0","ffmpeg":true,"encoders":["libx264"],"queue":{"running":0,"queued":0,"max_parallel":1}}
 
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/version
-# {"name":"Radio Video Studio","version":"0.8.0"}
+# {"name":"Radio Video Studio","version":"0.9.0"}
 
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/capabilities
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/openapi.json | python3 -m json.tool > openapi.json

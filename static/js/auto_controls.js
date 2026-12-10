@@ -108,8 +108,11 @@ import { syncVizControls, paintSlider } from "./overlay.js";
       paintAccent();
       pokeAuto("fx");
     });
-    // Âm lượng nhạc nền: ô soa gương của opt-bgm-volume.
-    $("auto-bgm-volume").addEventListener("input", () => {
+    // Âm lượng nhạc nền: ô soi gương của opt-bgm-volume. Chỉ phản ứng thao tác
+    // người dùng — refreshOptionUI() phát sự kiện input tổng hợp lên mọi slider,
+    // không được coi là người dùng kéo ô so gương rồi chép giá trị cũ ngược lại.
+    $("auto-bgm-volume").addEventListener("input", (e) => {
+      if (!e.isTrusted) return;
       $("opt-bgm-volume").value = $("auto-bgm-volume").value;
       $("opt-bgm-volume").dispatchEvent(new Event("input"));
       $("opt-bgm-volume").dispatchEvent(new Event("change"));

@@ -65,6 +65,12 @@ def open_fresh():
     time.sleep(1.5)
 
 
+def to_advanced():
+    """0.9.0: mặc định Cơ bản — B/D cần thao tác trên các ô Nâng cao."""
+    ab_json("document.querySelector('#auto-mode [data-mode=advanced]').click(); 'ok'")
+    time.sleep(0.4)
+
+
 # ================================================================ A. Trang tải
 print("=" * 62)
 print("A. TRANG TẢI — console sạch, cấu trúc đầy đủ")
@@ -76,10 +82,10 @@ check("A1 console không có error", errs == "" or "error" not in errs.lower(), 
 page = ab_json("JSON.stringify({title: document.title, sections: document.querySelectorAll('.main-col > .card').length, order: [...document.querySelectorAll('.main-col > .card')].map(c => c.id), singleExport: document.querySelectorAll('#btn-export').length === 1 && !document.getElementById('mb-export'), libAtBottom: !!document.getElementById('card-library') && !document.getElementById('library-modal') && document.getElementById('card-library').getBoundingClientRect().top > document.getElementById('card-export').getBoundingClientRect().top, libLoaded: !!document.querySelector('#lib-list'), chips: document.querySelectorAll('.preset-chip').length, fonts: document.getElementById('txt-font').options.length, controls: ['btn-export','btn-cancel','btn-download-zip','opt-volume','opt-fade','opt-xfade','opt-transition','opt-fast','opt-safezone','opt-autoplay','custom-w','custom-h','txt-enable','txt-content','txt-font','txt-size','txt-color','txt-color-hex','txt-border','txt-border-color','txt-position','txt-start','txt-end','txt-font-upload','sub-enable','sub-file','sub-size','sub-color','sub-color-hex','sub-font','wm-enable','wm-kind','wm-name','wm-logo-file','wm-position','wm-opacity','wm-size','wm-logo-scale','wm-margin','wm-color','wm-color-hex','wm-border','wm-shadow','wm-moving','wm-move-every','dz-video','dz-audio'].filter(id => !document.getElementById(id)).length, errShown: document.getElementById('error-box').style.display === 'block'})")
 check("A2 tiêu đề trang", page.get("title") == "Ghép audio vào video", str(page))
 # Bố cục mới: 1 cột tuyến tính 6 section, kho video ở cuối, chỉ 1 nút Xuất.
-check("A3 đủ 6 section 1 cột tuyến tính", page.get("sections") == 6, str(page))
-check("A3b thứ tự input→presets→preview→overlay→export→library", page.get("order") == ["card-input","card-presets","card-preview","card-overlay","card-export","card-library"], str(page))
+check("A3 đủ 8 section 1 cột tuyến tính (0.9: thêm Cấu hình + Hàng đợi)", page.get("sections") == 8, str(page))
+check("A3b thứ tự cấu hình→input→presets→preview→overlay→export→hàng đợi→kho", page.get("order") == ["card-ctpl","card-input","card-presets","card-preview","card-overlay","card-export","card-queue","card-library"], str(page))
 check("A3c 1 nút Xuất + kho là section cuối (không modal, không mobile-bar)", page.get("singleExport") and page.get("libAtBottom"), str(page))
-check("A4 9 preset chip", page.get("chips") == 9, str(page))
+check("A4 10 preset chip (audio_only từ 0.5)", page.get("chips") == 10, str(page))
 check("A5 font hệ thống load (≥50)", (page.get("fonts") or 0) >= 50, str(page))
 check("A6 đủ 51 control JS cần (0 thiếu)", page.get("controls") == 0, str(page))
 check("A7 không hiện error-box khi load", page.get("errShown") is False, str(page))
@@ -88,6 +94,7 @@ check("A7 không hiện error-box khi load", page.get("errShown") is False, str(
 print()
 print("=" * 62)
 print("B. TƯƠNG TÁC CONTROL")
+to_advanced()
 print("=" * 62)
 
 t = ab_json("""(function(){
@@ -106,9 +113,9 @@ t = ab_json("""(function(){
   r.tabMixHasFast = !!document.getElementById('opt-fast') && document.getElementById('opt-fast').closest('#tab-mix') !== null;
   document.querySelector('[data-tab=text]').click();
   // Fit
-  document.querySelector('[data-fit=pad]').click();
-  r.fitPad = document.querySelector('[data-fit=pad]').classList.contains('selected');
-  document.querySelector('[data-fit=cover]').click();
+  document.querySelector('#fit-row [data-fit=pad]').click();
+  r.fitPad = document.querySelector('#fit-row [data-fit=pad]').classList.contains('selected');
+  document.querySelector('#fit-row [data-fit=cover]').click();
   // Vị trí chữ
   document.querySelector('[data-pos=top]').click();
   r.posTop = document.querySelector('[data-pos=top]').classList.contains('selected');
@@ -214,6 +221,12 @@ print("D. VÒNG ĐỜI JOB THẬT QUA UI")
 print("=" * 62)
 
 open_fresh()
+to_advanced()
+# 0.9: preset đã chọn được lưu localStorage (app còn ghi lại lúc beforeunload nên
+# xoá localStorage không đủ). Bỏ chọn hết trên chính trang để D bắt đầu đúng
+# như kỳ vọng "chưa chọn nền tảng" của thời 0.4.
+ab_json("[...document.querySelectorAll('#preset-grid .preset-chip.selected')].forEach(c => c.click()); 'ok'")
+time.sleep(0.5)
 ab("upload", "#file-video", f"{MEDIA}/clip1.mp4", f"{MEDIA}/clip2.mp4")
 ab("upload", "#file-audio", f"{MEDIA}/radio8s.mp3")
 # Chờ metadata audio load (loadedmetadata bất đồng bộ — nút xuất chỉ mở khi đủ).
@@ -233,7 +246,7 @@ check("D2 loop note có nội dung", len(d1.get("loop") or "") > 5, str(d1))
 ab_json("document.querySelector('.preset-chip[data-id=tiktok_9x16]').click(); document.querySelector('.preset-chip[data-id=x_16x9]').click(); 'ok'")
 d1c = ab_json("JSON.stringify({enabled: !document.getElementById('btn-export').disabled, sel: [...document.querySelectorAll('.preset-chip.selected')].map(c=>c.dataset.id)})")
 check("D1c chọn 2 preset → nút xuất mở ngay", d1c.get("enabled") and d1c.get("sel") == ["tiktok_9x16", "x_16x9"], str(d1c))
-ab("click", "#btn-export")
+ab_json("document.getElementById('btn-export').click(); 'ok'")
 time.sleep(2)
 # Poll tới done
 deadline = time.time() + 240
@@ -285,7 +298,7 @@ print("F. API TRỰC TIẾP (không UI)")
 print("=" * 62)
 import requests
 r1 = requests.get(f"{BASE}/api/presets", timeout=10)
-check("F1 GET /api/presets 200 + 9 preset", r1.status_code == 200 and len(r1.json()["presets"]) == 9)
+check("F1 GET /api/presets 200 + 10 preset", r1.status_code == 200 and len(r1.json()["presets"]) == 10)
 r2 = requests.get(f"{BASE}/api/fonts", timeout=10)
 check("F2 GET /api/fonts 200 + font", r2.status_code == 200 and len(r2.json()["fonts"]) >= 50)
 r3 = requests.get(f"{BASE}/api/jobs", timeout=10)

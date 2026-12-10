@@ -201,7 +201,7 @@ import {
     if ($("opt-viz-color").value !== d("opt-viz-color") || $("opt-progress-color").value !== d("opt-progress-color")) setLock("vizcolor", true);
   }
 
-  // Sự kiện thật của người dùng: khoá quy tắc corresponding rồi chạy lại các quy tắc còn lại.
+  // Sự kiện thật của người dùng: khoá quy tắc tương ứng rồi chạy lại các quy tắc còn lại.
   function onManual(e) {
     const t = e.target;
     if (t instanceof Element) {

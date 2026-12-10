@@ -92,6 +92,11 @@ def main():
                     continue
                 # Trạng thái có tương tác (desktop): chọn preset + thêm file + tab.
                 set_theme(page, "dark")
+                # 0.9.0: mặc định Cơ bản — phần tương tác cần các ô Nâng cao.
+                page.wait_for_selector("#auto-mode [data-mode='advanced']")
+                if page.get_attribute("html", "data-mode") != "advanced":
+                    page.click("#auto-mode [data-mode='advanced']")
+                page.wait_for_function("document.documentElement.getAttribute('data-mode') === 'advanced'")
                 page.locator(".preset-chip").first.click()
                 page.set_input_files("#file-video", str(MEDIA / "v1.mp4"))
                 # Đợi thẻ clip hiện đủ meta (dung lượng · thời lượng) và

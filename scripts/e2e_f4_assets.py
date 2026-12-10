@@ -266,6 +266,11 @@ def main():
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.goto(f"http://127.0.0.1:{port}")
                 page.wait_for_selector("#file-audio", state="attached")
+                # 0.9.0: mặc định Cơ bản — tab Đăng bài cần Nâng cao cho đủ control.
+                page.wait_for_selector("#auto-mode [data-mode='advanced']")
+                if page.get_attribute("html", "data-mode") != "advanced":
+                    page.click("#auto-mode [data-mode='advanced']")
+                page.wait_for_function("document.documentElement.getAttribute('data-mode') === 'advanced'")
                 page.click('[data-tab="post"]')
                 page.wait_for_selector("#tab-post.show")
                 check("tab Đăng bài: đủ control", page.is_visible("#th-enable") and page.is_visible("#cap-title") and page.is_visible("#cap-tags"))

@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Radio Video Studio",
-    "version": "0.6.0",
+    "version": "0.9.0",
     "description": "Engine ghép audio radio vào video (ffmpeg). Mọi response lỗi của `/api/*` đều có dạng `{\"error\":{\"code\",\"message\"}}` với `code` ổn định. Token API chỉ được yêu cầu khi server khởi động với biến môi trường `RVM_API_TOKEN`; CORS chỉ bật khi đặt `RVM_CORS_ORIGINS`. Tài liệu đầy đủ kèm ví dụ curl: `docs/API.md`."
   },
   "servers": [
@@ -131,7 +131,7 @@
                 },
                 "example": {
                   "ok": true,
-                  "version": "0.6.0",
+                  "version": "0.9.0",
                   "ffmpeg": true,
                   "encoders": [
                     "libx264"
@@ -172,7 +172,7 @@
                 },
                 "example": {
                   "name": "Radio Video Studio",
-                  "version": "0.6.0"
+                  "version": "0.9.0"
                 }
               }
             }

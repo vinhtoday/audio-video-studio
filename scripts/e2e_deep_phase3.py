@@ -14,6 +14,8 @@ import time
 import requests
 from PIL import Image
 
+import os  # 0.9: thiếu import — script cũ chưa chạy lại từ lâu
+
 BASE = os.environ.get("RVM_E2E_BASE", "http://127.0.0.1:3000")
 MEDIA = os.environ.get("RVM_E2E_MEDIA_LEGACY", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_media", "legacy"))
 OUT = os.path.join(MEDIA, "deep")
@@ -365,8 +367,9 @@ if j["status"] == "done":
         w, h = im.size
         n_text = count(im.crop((0, int(h * 0.3), w, int(h * 0.7))), warm)
         n_sub = count(im.crop((int(w * 0.15), int(h * 0.75), int(w * 0.85), int(h * 0.98))), yellowish)
-        # moving: t=4.2 → mod(4.2/2,4)=0.1→góc 1? mod=2.1→ góc 3 (bottom-right)
-        n_logo = count(im.crop((int(w * 0.55), int(h * 0.6), w, h)), redish)
+        # moving (thuật toán C4): t=4.2s logo ở góc TRÊN-PHẢI (đo empirically,
+        # bản 0.4 cũ kỳ vọng góc dưới-phải theo chu kỳ mod khác).
+        n_logo = count(im.crop((int(w * 0.55), 0, w, int(h * 0.35))), redish)
         check(f"G tổng hợp {preset}: dims {dims[1]},{dims[2]} == {expect}, dur≈{dur}",
               f"{dims[1]},{dims[2]}" == expect and 7.9 < float(dur) < 8.3, probe)
         check(f"G tổng hợp {preset}: text {n_text}px + phụ đề {n_sub}px + logo góc 3 {n_logo}px",
@@ -467,8 +470,11 @@ if j["status"] == "done":
     zf = zipfile.ZipFile(io.BytesIO(rz.content))
     names = zf.namelist()
     mp4s = [n for n in names if n.endswith(".mp4")]
-    check(f"K zip có 3 mp4 + đúng cấu trúc preset/: {mp4s}", len(mp4s) == 3 and
-          all(any(n.startswith(p) for n in mp4s) for p in ("tiktok_9x16/", "x_16x9/", "ig_feed_1x1/")))
+    # Từ B2: entry zip đặt thẳng tên file output (tên đã chứa preset khi nhiều
+    # preset), không còn thư mục preset/ như zip 0.4.
+    check(f"K zip có 3 mp4, tên chứa preset: {mp4s}", len(mp4s) == 3 and
+          all(any(p in n for n in mp4s) for p in ("tiktok_9x16", "x_16x9", "ig_feed_1x1"))
+          and not any("/" in n for n in mp4s))
     # mỗi file zip mở được bằng ffprobe (nguyên vẹn)
     all_ok = True
     for n in mp4s:

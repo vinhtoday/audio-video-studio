@@ -86,6 +86,11 @@ def main():
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
             page.goto(BASE, wait_until="networkidle")
+            # 0.9.0: mặc định Cơ bản — test cần kho video + tuỳ chọn chia phần.
+            page.wait_for_selector("#auto-mode [data-mode='advanced']")
+            if page.get_attribute("html", "data-mode") != "advanced":
+                page.click("#auto-mode [data-mode='advanced']")
+            page.wait_for_function("document.documentElement.getAttribute('data-mode') === 'advanced'")
 
             rep = L.Report("0.8 UI")
 

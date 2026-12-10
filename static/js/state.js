@@ -219,6 +219,10 @@ import { sanitizeLocks } from "./auto.js";
     applySettings({ ...DEFAULT_CONTROL_SNAPSHOT, __uiMode: state.uiMode, __introDone: state.introDone });
     saveSettingsNow();
     refreshOptionUI(); // làm mới mọi phần phụ thuộc UI theo giá trị mới
+    // Đồng bộ lại ô so gương Âm lượng nhạc nền (auto-bgm-volume) về giá trị
+    // vừa đặt lại — tránh nó còn giá trị cũ chép ngược lần cập nhật sau.
+    const bgmMirror = $("auto-bgm-volume");
+    if (bgmMirror) bgmMirror.value = $("opt-bgm-volume").value;
     toast("Đã đặt lại mọi tuỳ chọn về mặc định.", "ok");
   }
   $("btn-reset-settings").addEventListener("click", () => {

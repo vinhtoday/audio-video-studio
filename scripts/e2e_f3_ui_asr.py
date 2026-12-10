@@ -138,6 +138,11 @@ def main():
             page.route("**/api/jobs/f3jobui", route_job)
             page.goto(base)
             page.wait_for_selector("#file-audio", state="attached")
+            # 0.9.0: mặc định Cơ bản — khối engine nằm trong nhóm Nâng cao.
+            page.wait_for_selector("#auto-mode [data-mode='advanced']")
+            if page.get_attribute("html", "data-mode") != "advanced":
+                page.click("#auto-mode [data-mode='advanced']")
+            page.wait_for_function("document.documentElement.getAttribute('data-mode') === 'advanced'")
 
             # A. Tab phụ đề + khối engine + nhãn engine đúng lựa chọn.
             page.click('[data-tab="sub"]')

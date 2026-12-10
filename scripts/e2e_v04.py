@@ -127,7 +127,10 @@ def main():
         s_gap = count(frame(full, 3.25), SUB, white)
         check(s_gap < 40, "phụ đề biến mất giữa hai câu (đúng mốc SRT)", f"{s_gap} px")
         v1 = count(f1, VIZ, accent)
-        check(v1 >= 200, "visualizer sóng âm theo audio", f"{v1} px màu nhấn")
+        # Từ bản B3 đường sóng là nét mỏng giữa vùng VIZ (~16–42px tuỳ biên
+        # độ audio), không còn phủ ≥200px như giao diện 0.4. Kiểm sâu hơn về
+        # sóng âm nằm ở e2e_viz_wave.py (dùng trung bình kênh xanh trong vùng).
+        check(v1 >= 10, "visualizer sóng âm vẽ nét sóng trong vùng VIZ", f"{v1} px màu nhấn")
         w1 = count(frame(full, 0.6), TRACK, accent)
         w2 = count(frame(full, 5.4), TRACK, accent)
         check(100 <= w1 <= 2500, "thanh tiến độ lúc 0.6s (~10% chiều ngang)", f"{w1} px")

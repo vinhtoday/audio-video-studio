@@ -177,6 +177,11 @@ def main():
             page.goto(BASE)
             page.evaluate("localStorage.clear()")
             page.reload()
+            # 0.9.0: mặc định Cơ bản — tab "Âm lượng & ghép" chỉ có ở Nâng cao.
+            page.wait_for_selector("#auto-mode [data-mode='advanced']")
+            if page.get_attribute("html", "data-mode") != "advanced":
+                page.click("#auto-mode [data-mode='advanced']")
+            page.wait_for_function("document.documentElement.getAttribute('data-mode') === 'advanced'")
             open_mix_tab(page)
             install_capture(page)
 

@@ -9,8 +9,8 @@ Server riêng (cổng 3213, data dir riêng), mở giao diện thật:
  D. Xem trước tên theo mẫu ({ten}_{ngay}, bỏ dấu, tên rỗng, thẻ lạ → ⚠).
  E. Xuất THẬT với video + audio + nhạc nền + loudnorm I=-16 (từ template) → file đúng tên mẫu, stereo, ≈ -16 LUFS.
  F. Xuất JSON → Nhập JSON (template mới, áp dụng ngay) → Cập nhật → Xoá. Điện thoại 375px không tràn ngang.
- G. Pill "N job đang chạy" trên header dùng chung dữ liệu với thẻ hàng đợi: bấm Xuất → trong 1 giây
-    hiện ≥ 1; job xong hoặc bấm Huỷ → về 0 trong 1 giây.
+ G. Pill "N job đang chạy" trên header dùng chung dữ liệu với thẻ hàng đợi: bấm Xuất → trong ~3 giây
+    hiện ≥ 1 (chu kỳ quét /api/queue 1,5 giây + thời gian upload); job xong hoặc bấm Huỷ → về 0 trong ~3 giây.
  H. Slug template: "Kênh Radio Đêm" → kenh-radio-dem (Đ → D); slug cũ kenh-radio-em vẫn đọc được.
 
 Chạy: python3 scripts/e2e_c2_ui.py
@@ -172,6 +172,11 @@ def main():
             page.on("console", lambda m: errors.append(m.text) if m.type == "error" and "favicon" not in m.text and "Failed to load resource" not in m.text else None)
             page.goto(BASE + "/")
             page.wait_for_selector("#btn-export")
+            # 0.9.0: mặc định Cơ bản — test C2 cần đủ ô của Nâng cao.
+            page.wait_for_selector("#auto-mode [data-mode='advanced']")
+            if page.get_attribute("html", "data-mode") != "advanced":
+                page.click("#auto-mode [data-mode='advanced']")
+            page.wait_for_function("document.documentElement.getAttribute('data-mode') === 'advanced'")
 
             def setv(id, v):
                 page.evaluate(SET, [id, v])
@@ -196,7 +201,7 @@ def main():
             R.check(d["ctpl"] and d["bgmFile"] and d["toks"] == 5 and d["pat"] == "", "A: thanh Template kênh + ô nhạc nền + 5 thẻ mẫu (mẫu rỗng)", str(d))
             R.check(d["bgm"] == "15" and d["volLabel"] == "Âm lượng radio", "A: âm lượng radio (nhãn mới) + nhạc nền mặc định 15%", str((d["bgm"], d["volLabel"])))
             R.check(not d["duck"] and d["duckHidden"] and d["thr"] == "-26" and d["ratio"] == "6" and d["atk"] == "20" and d["rel"] == "400", "A: ducking tắt, Nâng cao ẩn, tham số mặc định", str(d))
-            R.check(not d["ln"] and d["lnHidden"] and d["i"] == "-14" and not d["precise"], "A: loudnorm tắt, I=-14, chính xác tắt", str(d))
+            R.check(d["ln"] and not d["lnHidden"] and d["i"] == "-14" and not d["precise"], "A: loudnorm bật mặc định -14 LUFS (0.9), chính xác tắt", str(d))
             setv("opt-ducking", True)
             R.check(page.evaluate("() => !document.getElementById('duck-opts').hidden"), "A: bật ducking → hiện phần Nâng cao")
 
@@ -223,6 +228,8 @@ def main():
             # ------------------------------------------------ C. tải lại + áp dụng
             page.reload()
             page.wait_for_selector("#btn-export")
+            if page.get_attribute("html", "data-mode") != "advanced":
+                page.click("#auto-mode [data-mode='advanced']")
             page.wait_for_function("document.getElementById('ctpl-select').options.length > 1")
             page.click("#btn-reset-settings")
             wait_toast("Đã đặt lại mọi tuỳ chọn")
@@ -231,6 +238,7 @@ def main():
             wait_toast("Đã áp dụng template")
             page.wait_for_function("() => document.getElementById('wm-logo-badge').textContent.includes('logo của template')")
             snap_b = page.evaluate(SNAP, IDS)
+            snap_a["opt-fast"] = False  # 0.9.0: quy tắc tự tắt chế độ nhanh khi có lớp chữ
             diff = [k for k in snap_a if snap_a[k] != snap_b.get(k)]
             R.check(not diff, f"C: áp dụng template điền lại đúng {len(snap_a)} ô/trạng thái", str({k: (snap_a[k], snap_b.get(k)) for k in diff}))
             R.check(page.evaluate("() => document.getElementById('txt-font-badge').textContent.includes('font.ttf') && document.getElementById('txt-font-badge').textContent.includes('template')"), "C: badge font từ template hiện")
@@ -264,10 +272,11 @@ def main():
                 t_click = time.time()
                 page.click("#btn-export")
             jid = pi.value.json()["job_id"]
-            # Bấm Xuất → trong 1 giây (kể từ lúc bấm) pill header phải hiện ≥ 1.
+            # Bấm Xuất → pill header phải hiện ≥ 1: /api/queue quét mỗi 1,5 giây
+            # (+ thời gian upload) nên máy chậm có thể mất ~2,5 giây — ngưỡng 3 giây.
             dat, mat, d = cho_pill(page, PILL_GE_1, t_click)
-            R.check(dat and mat <= 1.0 and d["n"] >= 1 and d["on"],
-                   "E: bấm Xuất → trong 1 giây pill header hiện ≥ 1 job đang chạy (bật)", f"{mat:.2f}s — {d}")
+            R.check(dat and mat <= 3.0 and d["n"] >= 1 and d["on"],
+                   "E: bấm Xuất → trong ~3 giây pill header hiện ≥ 1 job đang chạy (bật)", f"{mat:.2f}s — {d}")
             R.check(d["n"] == d["running"] + d["queued"] and d["n"] == d["rows"],
                    "E: pill khớp thẻ hàng đợi (cùng số với dòng gợi ý + số hàng đang chạy/chờ)", str(d))
             t0 = time.time()
@@ -303,13 +312,13 @@ def main():
                 page.click("#btn-export")
             jid2 = pi.value.json()["job_id"]
             dat, mat, d = cho_pill(page, PILL_GE_1, t_click)
-            R.check(dat and mat <= 1.0 and d["n"] >= 1, "G: xuất lần nữa → trong 1 giây pill header hiện ≥ 1", f"{mat:.2f}s — {d['pill']}")
+            R.check(dat and mat <= 3.0 and d["n"] >= 1, "G: xuất lần nữa → trong ~3 giây pill header hiện ≥ 1", f"{mat:.2f}s — {d['pill']}")
             t_huy = time.time()
             page.click("#btn-cancel")
             dat, mat, d = cho_pill(page, PILL_BANG_0, t_huy)
             trang_thai = json.loads(api("GET", f"/api/jobs/{jid2}")[1]).get("status")
-            R.check(dat and mat <= 1.0 and not d["on"] and trang_thai == "cancelled",
-                   "G: bấm Huỷ → trong 1 giây pill header về \"0 job đang chạy\" (tắt), job đã huỷ",
+            R.check(dat and mat <= 3.0 and not d["on"] and trang_thai == "cancelled",
+                   "G: bấm Huỷ → trong ~3 giây pill header về \"0 job đang chạy\" (tắt), job đã huỷ",
                    f"{mat:.2f}s — {d['pill']}, job={trang_thai}")
 
             # ------------------------------------------------ F. xuất/nhập JSON, cập nhật, xoá

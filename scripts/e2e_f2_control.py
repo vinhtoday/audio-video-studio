@@ -346,7 +346,7 @@ def part_a(media):
     ops = sum(1 for item in spec.get("paths", {}).values() for m in item if m in http_methods)
     R.check(st == 200 and str(spec.get("openapi", "")).startswith("3.0")
             and "/api/health" in spec.get("paths", {}) and "/api/jobs/{id}/events" in spec.get("paths", {})
-            and spec.get("paths") == on_disk.get("paths") and len(spec.get("paths", {})) == 38 and ops == 45
+            and spec.get("paths") == on_disk.get("paths") and len(spec.get("paths", {})) == 39 and ops == 46
             and "application/json" in hdrs.get("content-type", ""),
             "GET /api/openapi.json → OpenAPI 3.0 parse được, trùng file trong repo, đủ route mới",
             f"HTTP {st} openapi={spec.get('openapi')} paths={len(spec.get('paths', {}))} thao_tác={ops}")
