@@ -7,6 +7,7 @@ import { discardPreviewJob } from "./preview.js";
 import { refreshExportButton } from "./export.js";
 import { childUnit, finishPolling, pollQueue, renderChildren } from "./queue.js";
 import { loadLibrary } from "./library.js";
+import { pokeAuto } from "./ui.js";
   /** Chạy vòng polling tiến độ job đang chọn. */
   export function startPolling() {
     const pw = $("progress-wrap");
@@ -158,6 +159,7 @@ import { loadLibrary } from "./library.js";
               actions,
             );
           }
+          pokeAuto("exported"); // đã xuất thành công → Cơ bản thu gọn giới thiệu 3 bước
           loadLibrary(); // nạp lại kho video ở cuối trang
           state.busy = false;
           refreshExportButton();
@@ -191,4 +193,3 @@ import { loadLibrary } from "./library.js";
       }
     }
   }
-

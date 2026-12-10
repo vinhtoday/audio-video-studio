@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="/static/css/layout.css">
 <link rel="stylesheet" href="/static/css/components.css">
 <link rel="stylesheet" href="/static/css/theme.css">
+<link rel="stylesheet" href="/static/css/auto.css">
+<script src="/static/js/boot.js"></script>
 </head>
 <body>
 <div class="aurora" aria-hidden="true"><i></i><i></i><i></i><span class="grid"></span></div>
@@ -20,6 +22,10 @@
       <div class="sub">Đa nền tảng · FFmpeg · nhiều audio · tự lặp chuỗi</div>
     </div>
     <div class="top-right">
+      <div class="mode-switch" id="auto-mode" role="radiogroup" aria-label="Mức chi tiết của giao diện">
+        <button type="button" class="mode-btn" data-mode="basic" role="radio" aria-checked="true" title="Cơ bản: chỉ các ô cần thiết — phần còn lại app tự quyết định">Cơ bản</button>
+        <button type="button" class="mode-btn" data-mode="advanced" role="radio" aria-checked="false" title="Nâng cao: hiện mọi ô điều khiển, gom theo nhóm thu gọn được">Nâng cao</button>
+      </div>
       <span class="pill" id="pill-queue" title="Số job đang chạy/chờ trong hàng đợi"><span class="dot"></span><span id="pill-queue-text">0 job đang chạy</span></span>
       <span class="pill on" id="pill-server"><span class="dot"></span>Server sẵn sàng</span>
     </div>
@@ -31,6 +37,7 @@
     <div class="hero-head">
       <span class="hero-badge">Radio Video Studio</span>
       <button class="theme-btn" id="btn-theme" type="button" title="Sáng / tối" aria-label="Đổi giao diện sáng tối">🌙</button>
+      <button class="btn btn-ghost" id="auto-intro-toggle" type="button" hidden>Xem lại hướng dẫn 3 bước</button>
     </div>
     <h2 class="hero-title">Ghép nhạc radio vào video — xuất 1 phát, đủ mọi nền tảng</h2>
     <p class="hero-sub">Tải video + audio lên, chọn nơi cần đăng (TikTok, Facebook, YouTube…), bấm Xuất.
@@ -59,12 +66,14 @@
   <!-- ============ 1 CỘT TUYẾN TÍNH: 1→5 + kho ============ -->
   <div class="main-col">
 
-<div class="card" id="card-ctpl">
-      <div class="sec-head">
+<details class="card adv-group cfg-menu" id="card-ctpl">
+      <summary class="cfg-summary">
         <div class="sec-no" style="background:rgba(244,114,182,.12);color:#f472b6;border-color:rgba(244,114,182,.3);">🏷</div>
-        <div class="sec-title">Template kênh</div>
-        <div class="sec-hint">lưu toàn bộ tuỳ chọn (không gồm file) · chọn trong danh sách để áp dụng tức thì</div>
-      </div>
+        <div class="sec-title">Cấu hình</div>
+        <div class="sec-hint">Template kênh · lưu / mở dự án · đặt lại mặc định</div><div class="sec-hint" hidden style="display:none">lưu toàn bộ tuỳ chọn (không gồm file) · chọn trong danh sách để áp dụng tức thì</div>
+      </div></summary>
+      <div class="cfg-body">
+      <div class="cfg-part-head">Template kênh — lưu toàn bộ tuỳ chọn (không gồm file)</div>
       <div class="ctpl-bar">
         <select id="ctpl-select" aria-label="Template kênh"><option value="">— Chọn template kênh để áp dụng —</option></select>
         <button class="btn btn-ghost" id="btn-ctpl-save" type="button">💾 Lưu mới</button>
@@ -74,7 +83,25 @@
         <button class="btn btn-ghost" id="btn-ctpl-import" type="button">Nhập JSON</button>
         <input type="file" id="file-ctpl-import" accept=".json,application/json" hidden aria-label="Nhập file JSON template kênh">
       </div>
-    </div>
+      <div class="cfg-part-head">Dự án — lưu tuỳ chọn cùng các file đang chọn</div>
+      <div class="ctpl-bar">
+        <button class="btn btn-ghost" id="btn-project-save" type="button">💾 Lưu dự án</button>
+        <button class="btn btn-ghost" id="btn-project-open" type="button" aria-expanded="false" aria-controls="project-panel">📂 Mở dự án</button>
+      </div>
+      <div class="project-panel" id="project-panel" hidden>
+        <div class="project-panel-head">
+          <b>Dự án đã lưu</b>
+          <span class="p-meta" id="project-usage"></span>
+          <button class="lib-head-btn" id="btn-project-refresh" type="button">↻ Làm mới</button>
+        </div>
+        <div class="project-list" id="project-list"></div>
+      </div>
+      <div class="cfg-part-head">Đặt lại toàn bộ tuỳ chọn về mặc định (file đã tải không đổi)</div>
+      <div class="ctpl-bar">
+        <button class="btn btn-ghost" id="btn-reset-settings" type="button">↺ Đặt lại mặc định</button>
+      </div>
+      </div>
+    </details>
 
     <div class="card" id="card-input">
       <div class="sec-head">
@@ -89,7 +116,7 @@
           <div class="dz-sub">MP4, MOV, MKV, WebM… kéo thả hoặc bấm chọn — Video quay dọc tự xoay đúng</div>
         </div>
         <div class="drop-zone" id="dz-audio" role="button" tabindex="0" aria-label="Chọn file audio">
-          <div class="dz-icon">🎙️</div>
+          <div class="dz-icon">🎙</div>
           <div class="dz-title">Audio — nhiều tệp</div>
           <div class="dz-sub">MP3, WAV, M4A… ghép nối tiếp theo thứ tự</div>
         </div>
@@ -99,6 +126,7 @@
       <div class="clips-list" id="audio-list" style="margin-top:10px;"></div>
       <div class="clips-list" id="clips-list"></div>
       <!-- C4: cách xử lý nhiều file (chế độ ghép) + bảng đặt tên theo file nguồn. -->
+      <details class="adv-group all-adv" id="ig-merge" open><summary>Cách xử lý nhiều file (chế độ ghép)</summary>
       <div class="field full" id="merge-mode-field" style="margin-top:10px;">
         <label for="opt-merge-mode">Cách xử lý nhiều file</label>
         <select id="opt-merge-mode">
@@ -113,6 +141,7 @@
         <textarea id="opt-merge-names" rows="4" placeholder="tap-1.mp3, Hè 2026&#10;tap-2.mp3, Đông 2026"></textarea>
         <div class="fast-note" style="margin-top:6px;">Bỏ trống → dùng "Tên sản phẩm" chung + số thứ tự (…_1, …_2). Không khớp bảng → dùng tên file nguồn đã làm sạch.</div>
       </div>
+      </details>
       <!-- C2: nhạc nền — 1 file tuỳ chọn, tự lặp nếu ngắn hơn radio, fade-in 1s / fade-out 2s. -->
       <div class="bgm-row" id="bgm-row">
         <div class="bgm-info">
@@ -123,6 +152,10 @@
         <button class="btn btn-ghost" id="btn-bgm-remove" type="button" hidden>Gỡ</button>
         <input type="file" id="file-bgm" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac" hidden aria-label="Chọn file nhạc nền">
         <div class="file-badge" id="bgm-badge" style="flex-basis:100%;" hidden></div>
+        <div class="field basic-only" id="auto-bgm-field" style="flex-basis:100%;" hidden>
+          <label for="auto-bgm-volume">Âm lượng nhạc nền — <span class="value" id="auto-bgm-value">15%</span></label>
+          <input type="range" id="auto-bgm-volume" min="0" max="100" step="5" value="15">
+        </div>
       </div>
       <div class="loop-note" id="loop-note" hidden></div>
     </div>
@@ -134,6 +167,10 @@
         <div class="sec-hint">chọn một hoặc nhiều — xuất song song</div>
       </div>
       <div class="preset-grid" id="preset-grid"></div>
+      <div class="preset-more basic-only" id="auto-more-wrap">
+        <button class="btn btn-ghost" id="auto-more" type="button" aria-expanded="false" aria-controls="auto-more-list">+ Thêm nền tảng khác ▾</button>
+        <div class="preset-grid" id="auto-more-list" hidden></div>
+      </div>
       <div class="custom-size-row" id="custom-size-row" hidden>
         <label for="custom-w">Tuỳ chỉnh W×H</label>
         <input type="number" id="custom-w" min="16" max="7680" step="2" placeholder="1080" aria-label="Chiều rộng tuỳ chỉnh (pixel)">
@@ -141,6 +178,7 @@
         <input type="number" id="custom-h" min="16" max="7680" step="2" placeholder="1920" aria-label="Chiều cao tuỳ chỉnh (pixel)">
       </div>
       <!-- B2: chế độ khi audio dài hơn giới hạn preset — chọn chung cho mọi preset. -->
+      <details class="adv-group all-adv" id="pg-split" open><summary>Cắt cụt / chia phần khi audio dài hơn giới hạn nền tảng</summary>
       <div class="split-opts">
         <div class="field full">
           <label id="split-mode-label">Khi audio dài hơn giới hạn của preset</label>
@@ -173,6 +211,7 @@
           </div>
         </div>
       </div>
+      </details>
       <div class="dur-warnings" id="dur-warnings"></div>
     </div>
 
@@ -196,6 +235,17 @@
         </div>
       </div>
       <div class="safezone-note" id="safezone-note">Chọn video để xem trước</div>
+      <div class="field basic-only" id="auto-fx-field">
+        <label for="auto-sound-fx">Hiệu ứng âm thanh</label>
+        <select id="auto-sound-fx">
+          <option value="off" selected>Tắt</option>
+          <option value="wave">Sóng</option>
+          <option value="bars">Thanh</option>
+          <option value="progress">Thanh tiến độ</option>
+        </select>
+        <div class="fast-note">Sóng / thanh chạy theo nhạc. Màu lấy từ màu nhấn của Template kênh (nếu có).</div>
+      </div>
+      <details class="adv-group all-adv" id="pv-frame" open><summary>Chế độ khung &amp; xem trước — Safe-zone, tự chạy, cách lấp khung</summary>
       <div class="prev-opts">
         <label><input type="checkbox" id="opt-safezone"> Safe-zone</label>
         <label><input type="checkbox" id="opt-autoplay" checked> Tự chạy</label>
@@ -205,6 +255,7 @@
         <button class="seg-btn" data-fit="pad">Khung đen (pad)</button>
         <button class="seg-btn" data-fit="blur">Nền blur</button>
       </div>
+      </details>
       <div class="stats-strip" style="margin-top:14px;">
         <div class="stat"><div class="s-val" id="stat-clips">0</div><div class="s-label">Clip</div></div>
         <div class="stat"><div class="s-val" id="stat-duration">0:00</div><div class="s-label">Tổng chuỗi</div></div>
@@ -223,16 +274,16 @@
         <button class="tab-btn selected" data-tab="text">Chữ overlay</button>
         <button class="tab-btn" data-tab="sub">Phụ đề</button>
         <button class="tab-btn" data-tab="wm">Watermark</button>
-        <button class="tab-btn" data-tab="mix">Âm lượng &amp; ghép</button>
+        <button class="tab-btn adv-only" data-tab="mix">Âm lượng &amp; ghép</button>
         <button class="tab-btn" data-tab="post">Đăng bài</button>
       </div>
 
       <div class="tab-panel show" id="tab-text">
         <div class="fields">
-          <div class="field full">
+          <div class="field full adv-only">
             <label><input type="checkbox" id="txt-enable" style="vertical-align:-2px;margin-right:6px;">Bật chữ overlay (tiêu đề chương trình)</label>
           </div>
-          <div class="field full">
+          <div class="field full adv-only">
             <label>🎨 Thư viện mẫu — bấm để áp dụng ngay</label>
             <div class="tpl-grid" id="tpl-grid"></div>
           </div>
@@ -240,6 +291,14 @@
             <label for="txt-content">Nội dung</label>
             <textarea id="txt-content" rows="2" placeholder="VD: Nghe gì đây — đừng bỏ lỡ"></textarea>
           </div>
+          <div class="field full basic-only" id="auto-style-field">
+            <label for="auto-txt-style">Kiểu chữ — 12 mẫu có sẵn</label>
+            <select id="auto-txt-style" aria-describedby="auto-style-note"></select>
+            <div class="fast-note" id="auto-style-note">Cỡ chữ, font, viền, bóng, nền, giãn chữ chỉnh ở chế độ Nâng cao.</div>
+          </div>
+        </div>
+        <details class="adv-group all-adv" id="tg-font" open><summary>Font &amp; cỡ chữ</summary>
+        <div class="fields">
           <div class="field">
             <label for="txt-font">Font</label>
             <select id="txt-font"><option value="">Mặc định</option></select>
@@ -257,6 +316,10 @@
             <label for="txt-border">Độ dày viền — <span class="value" id="txt-border-value">3</span></label>
             <input type="range" id="txt-border" min="0" max="10" step="1" value="3">
           </div>
+        </div>
+        </details>
+        <details class="adv-group all-adv" id="tg-color" open><summary>Màu, viền, nền chữ, bóng đổ</summary>
+        <div class="fields">
           <div class="field">
             <label for="txt-color">Màu chữ</label>
             <div class="color-pair">
@@ -286,6 +349,10 @@
               <input type="range" id="txt-shadow-offset" min="1" max="12" step="1" value="3" title="Độ lệch bóng (px @1080)">
             </div>
           </div>
+        </div>
+        </details>
+        <details class="adv-group all-adv" id="tg-fine" open><summary>Giãn chữ &amp; viết hoa</summary>
+        <div class="fields">
           <div class="field">
             <label for="txt-spacing">Độ rộng ký tự — <span class="value" id="txt-spacing-value">0</span></label>
             <input type="range" id="txt-spacing" min="0" max="40" step="1" value="0">
@@ -295,6 +362,10 @@
               <input type="checkbox" id="txt-uppercase" style="vertical-align:-2px;"> VIẾT HOA toàn bộ
             </label>
           </div>
+        </div>
+        </details>
+        <details class="adv-group" id="tg-pos" open><summary>Vị trí &amp; thời gian hiện</summary>
+        <div class="fields">
           <div class="field full">
             <label>Vị trí</label>
             <div class="seg-row" id="txt-position">
@@ -303,22 +374,26 @@
               <button class="seg-btn selected" data-pos="bottom">Dưới</button>
             </div>
           </div>
-          <div class="field">
+          <div class="field adv-only">
             <label for="txt-start">Hiện từ giây (0 = từ đầu)</label>
             <input type="number" id="txt-start" min="0" step="0.5" placeholder="0">
           </div>
-          <div class="field">
+          <div class="field adv-only">
             <label for="txt-end">Đến giây (trống = đến hết)</label>
             <input type="number" id="txt-end" min="0" step="0.5" placeholder="">
           </div>
         </div>
+        </details>
       </div>
 
       <div class="tab-panel" id="tab-sub">
         <div class="fields">
           <div class="field full">
-            <label><input type="checkbox" id="sub-enable" style="vertical-align:-2px;margin-right:6px;">Bật phụ đề burn-in</label>
+            <label><input type="checkbox" id="sub-enable" style="vertical-align:-2px;margin-right:6px;"><span class="adv-only">Bật phụ đề burn-in</span><span class="basic-only" id="sub-enable-label">Tự tạo phụ đề — chạy trên máy bạn</span></label>
           </div>
+        </div>
+        <details class="adv-group all-adv" id="sg-source" open><summary>Nguồn phụ đề (tự động / tệp .srt)</summary>
+        <div class="fields">
           <div class="field full">
             <label>Nguồn phụ đề</label>
             <div class="seg-row" id="sub-source-row" style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -326,14 +401,31 @@
               <button type="button" class="seg-btn" data-subsrc="file">📄 Tệp .srt</button>
             </div>
           </div>
+        </div>
+        </details>
+        <div class="fields">
           <div class="field full" id="sub-file-field">
             <label for="sub-file">Tệp .srt</label>
             <input type="file" id="sub-file" accept=".srt" style="font-size:0.8rem;">
             <div class="file-badge" id="sub-file-badge" hidden></div>
           </div>
+          <div class="field full" id="auto-sub-style-field">
+            <label for="auto-sub-style">Kiểu phụ đề</label>
+            <select id="auto-sub-style" aria-describedby="auto-sub-style-note">
+              <option value="classic" selected>Cổ điển — chữ trắng, viền đen</option>
+              <option value="box">Nền mờ sau chữ</option>
+              <option value="neon">Viền màu (neon)</option>
+              <option value="soft">Nhẹ — bóng mờ, hợp nền sáng</option>
+            </select>
+            <div class="fast-note" id="auto-sub-style-note">Cỡ chữ, màu, font phụ đề chỉnh ở chế độ Nâng cao.</div>
+          </div>
+          <button class="btn btn-ghost basic-only" id="auto-sub-auto" type="button" hidden>↺ Quay về tự tạo phụ đề</button>
           <div class="field full" id="sub-auto-note" style="color:var(--dim);font-size:.78rem;">
             ASR tự nghe audio rồi sinh phụ đề khi xuất (không cần tải tệp). Audio nhạc thuần có thể không ra chữ. <b>Mặc định chạy local bằng whisper.cpp — audio không rời máy bạn.</b> Engine online (gửi audio tới máy chủ z.ai) chỉ chạy khi bạn chọn.
           </div>
+        </div>
+        <details class="adv-group all-adv" id="sg-engine" open><summary>Engine nhận dạng &amp; bảng phụ đề</summary>
+        <div class="fields">
           <div class="field full" id="sub-engine-block" style="display:none;border:1px solid var(--border);border-radius:10px;padding:10px 12px;">
             <label>Engine nhận dạng</label>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px;">
@@ -408,6 +500,10 @@
               </div>
             </div>
           </div>
+        </div>
+        </details>
+        <details class="adv-group all-adv" id="sg-detail" open><summary>Cỡ chữ, màu, font phụ đề</summary>
+        <div class="fields">
           <div class="field">
             <label for="sub-size">Cỡ chữ px @1080 — <span class="value" id="sub-size-value">52</span></label>
             <input type="range" id="sub-size" min="12" max="80" step="2" value="52">
@@ -424,14 +520,15 @@
             <select id="sub-font"><option value="">Mặc định</option></select>
           </div>
         </div>
+        </details>
       </div>
 
       <div class="tab-panel" id="tab-wm">
         <div class="fields">
-          <div class="field full">
+          <div class="field full adv-only">
             <label><input type="checkbox" id="wm-enable" style="vertical-align:-2px;margin-right:6px;">Bật watermark</label>
           </div>
-          <div class="field full">
+          <div class="field full" id="wm-kind-field">
             <label>Kiểu watermark</label>
             <div class="seg-row" id="wm-kind">
               <button class="seg-btn selected" data-kind="text">Tên kênh</button>
@@ -457,6 +554,9 @@
               <option value="center">Giữa màn hình</option>
             </select>
           </div>
+        </div>
+        <details class="adv-group all-adv" id="wg-style" open><summary>Độ mờ, cỡ, lề, viền, màu, bóng</summary>
+        <div class="fields">
           <div class="field">
             <label for="wm-opacity">Độ đục — <span class="value" id="wm-opacity-value">70%</span></label>
             <input type="range" id="wm-opacity" min="5" max="100" step="5" value="70">
@@ -487,16 +587,22 @@
           <div class="field">
             <div class="checkbox-row" style="margin-top:18px;"><input type="checkbox" id="wm-shadow"> <label for="wm-shadow">Bóng đổ</label></div>
           </div>
+        </div>
+        </details>
+        <details class="adv-group all-adv" id="wg-moving" open><summary>Watermark di chuyển</summary>
+        <div class="fields">
           <div class="field full">
             <label><input type="checkbox" id="wm-moving" style="vertical-align:-2px;margin-right:6px;">Watermark di chuyển — đổi góc mỗi
               <input type="number" id="wm-move-every" value="5" min="1" max="60" style="width:64px;display:inline-block;padding:3px 8px;" aria-label="Đổi góc watermark mỗi bao nhiêu giây"> giây, chống crop logo</label>
           </div>
         </div>
-        <div class="fast-note" id="wm-safezone-note">
+        </details>
+        <div class="fast-note adv-only" id="wm-safezone-note">
           💡 Watermark tự đặt lề theo safe-zone của từng nền tảng (nếu preset có) để không bị UI của app che.
         </div>
       </div>
       <div class="tab-panel" id="tab-mix">
+        <details class="adv-group all-adv" id="mg-volume" open><summary>Âm lượng radio, nhạc nền, ducking, chuẩn hoá</summary>
         <div class="fields">
           <div class="field">
             <label for="opt-volume">Âm lượng radio — <span class="value" id="volume-value">100%</span></label>
@@ -521,6 +627,10 @@
               <div class="checkbox-row"><input type="checkbox" id="opt-loudnorm-precise"> <label for="opt-loudnorm-precise">Chế độ chính xác (đo rồi áp dụng — 2 lượt, chậm hơn, sát mục tiêu hơn)</label></div>
             </div>
           </div>
+        </div>
+        </details>
+        <details class="adv-group all-adv" id="mg-join" open><summary>Fade-out, chuyển cảnh, lặp chuỗi</summary>
+        <div class="fields">
           <div class="field">
             <label for="opt-fade">Fade-out cuối bài — <span class="value" id="fade-value">0 giây</span></label>
             <input type="range" id="opt-fade" min="0" max="5" step="0.5" value="0">
@@ -542,6 +652,10 @@
               <option value="dissolve">Dissolve</option>
             </select>
           </div>
+        </div>
+        </details>
+        <details class="adv-group all-adv" id="mg-render" open><summary>Hiệu ứng, chất lượng, bộ mã hoá, chế độ nhanh</summary>
+        <div class="fields">
           <div class="field full">
             <div class="checkbox-row"><input type="checkbox" id="opt-fast"> <label for="opt-fast">Chế độ nhanh (giữ codec, điểm cắt theo keyframe)</label></div>
 <div class="checkbox-row"><input type="checkbox" id="opt-progress"> <label for="opt-progress">Thanh tiến độ (chạy theo thời lượng audio)</label></div>
@@ -560,9 +674,11 @@
             <div class="fast-warning" id="fast-warning"></div>
           </div>
         </div>
+        </details>
       </div>
 
       <div class="tab-panel" id="tab-post">
+        <details class="adv-group all-adv" id="pg-thumb" open><summary>Ảnh bìa (thumbnail) cùng tên</summary>
         <div class="fields">
           <div class="field full">
             <label><input type="checkbox" id="th-enable" style="vertical-align:-2px;margin-right:6px;">Sinh ảnh bìa <code>.jpg</code> cùng tên (chọn khung nét nhất)</label>
@@ -601,6 +717,10 @@
               <button type="button" class="seg-btn" data-pos="bottom">Dưới</button>
             </div>
           </div>
+        </div>
+        </details>
+        <details class="adv-group" id="pg-caption"><summary>Tiêu đề, mô tả, hashtag đăng bài</summary>
+        <div class="fields">
           <div class="field full">
             <label for="cap-title">Tiêu đề — biến <code>{ten}</code> <code>{kenh}</code> <code>{ngay}</code> <code>{preset}</code> <code>{phan}</code> <code>{tong_phan}</code></label>
             <input type="text" id="cap-title" maxlength="600" placeholder="{ten} — Buổi sáng thứ hai">
@@ -617,6 +737,10 @@
             <label for="cap-common">Hashtag chung theo kênh (mỗi lần xuất đều kèm)</label>
             <input type="text" id="cap-common" placeholder="#radio #nhacviet" maxlength="400">
           </div>
+        </div>
+        </details>
+        <details class="adv-group all-adv" id="pg-platform" open><summary>Nền tảng áp giới hạn &amp; xem trước</summary>
+        <div class="fields">
           <div class="field">
             <label for="cap-platform">Nền tảng áp giới hạn</label>
             <select id="cap-platform"><option value="tiktok">TikTok</option></select>
@@ -625,12 +749,17 @@
             Xem trước theo từng nền tảng (giới hạn lấy từ <code>captions_config.json</code> — sửa được trong thư mục dữ liệu):
           </div>
           <div class="field full" id="cap-preview"></div>
+        </div>
+        </details>
+        <details class="adv-group all-adv" id="pg-credits" open><summary>Ghi công nguồn audio</summary>
+        <div class="fields">
           <div class="field full">
             <label>Ghi công nguồn audio (tuỳ chọn — sinh <code>CREDITS</code> kèm mỗi video theo audio thực dùng)</label>
             <div id="credits-list"></div>
             <div id="credits-warn" style="color:#f59e0b;font-size:.78rem;margin-top:6px;"></div>
           </div>
         </div>
+        </details>
       </div>
     </div>
 
@@ -643,6 +772,8 @@
       <div class="field full" id="output-name-field" style="margin-bottom:10px;">
         <label for="opt-name">Tên sản phẩm / tên file</label>
         <input type="text" id="opt-name" placeholder="VD: Kem chống nắng — để trống thì đặt tên mặc định" maxlength="120" autocomplete="off">
+        <div class="file-badge" id="name-preview" style="background:rgba(99,102,241,.08);color:var(--accent);white-space:normal;"></div>
+        <details class="adv-group all-adv" id="eg-name" open><summary>Mẫu đặt tên, thẻ, bỏ dấu</summary>
         <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:.8rem;">
           <input type="checkbox" id="opt-name-strip" style="vertical-align:-2px;">Bỏ dấu tiếng Việt (Kem chống nắng → Kem-chong-nang)
         </label>
@@ -650,11 +781,11 @@
         <label for="opt-name-pattern" style="display:block;margin-top:10px;">Mẫu đặt tên file</label>
         <input type="text" id="opt-name-pattern" placeholder="{ten}" maxlength="120" autocomplete="off" aria-describedby="name-pattern-hint" style="font-family:ui-monospace,Menlo,monospace;">
         <div class="name-tokens" id="name-tokens"><span>Thẻ:</span></div>
-        <div class="fast-note" id="name-pattern-hint">Để trống hoặc {ten} = đặt tên như cũ (chỉ Tên sản phẩm). VD {ten}_{ngay} → Kem-chong-nang_2026-12-01.mp4 · {ten}_phan{phan} → Kem-chong-nang_phan1.mp4</div>
-        <div class="file-badge" id="name-preview" style="background:rgba(99,102,241,.08);color:var(--accent);white-space:normal;"></div>
+        <div class="fast-note adv-only" id="name-pattern-hint">Để trống hoặc {ten} = đặt tên như cũ (chỉ Tên sản phẩm). VD {ten}_{ngay} → Kem-chong-nang_2026-12-01.mp4 · {ten}_phan{phan} → Kem-chong-nang_phan1.mp4</div>
+        </details>
       </div>
       <!-- C3: xem thử 10 giây — đúng chuỗi filter bản xuất ở khung 540, preset ultrafast; file tạm không vào kho, tự xoá sau 10 phút. -->
-      <div class="field full" id="preview-field" style="margin-bottom:10px;">
+      <div class="field full adv-only" id="preview-field" style="margin-bottom:10px;">
         <label for="opt-preview-start">Xem thử 10 giây — bắt đầu từ giây</label>
         <div class="preview-row">
           <input type="number" id="opt-preview-start" min="0" step="1" value="0" aria-describedby="preview-hint">
@@ -663,15 +794,18 @@
         </div>
         <div class="fast-note" id="preview-hint">Render đúng chuỗi filter của bản xuất (khung, chữ, phụ đề, watermark, visualizer, thanh tiến độ, nhạc nền) ở độ phân giải thấp. Bản xem thử không vào kho video và tự xoá sau 10 phút.</div>
       </div>
+      <section class="auto-summary" id="auto-summary" aria-labelledby="auto-summary-head">
+        <div class="as-head">
+          <span class="as-ico" aria-hidden="true">✨</span>
+          <h3 id="auto-summary-head">Tóm tắt tự động</h3>
+          <span class="as-sub">app đã tự quyết định những việc này — bấm “Đổi” để chỉnh</span>
+        </div>
+        <ul class="as-list" id="auto-summary-list"></ul>
+      </section>
       <div class="export-actions">
         <button class="btn btn-primary" id="btn-export" disabled>🚀 Xuất video</button>
         <button class="btn btn-ghost" id="btn-cancel" style="display:none;">Huỷ</button>
         <a class="btn btn-success" id="btn-download-zip" download style="display:none;">⬇ Tải xuống — zip</a>
-        <!-- M3: đặt lại toàn bộ tuỳ chọn về mặc định (file upload không đụng tới). -->
-        <button class="btn btn-ghost" id="btn-reset-settings" type="button">↺ Đặt lại mặc định</button>
-        <!-- 0.8: lưu/mở dự án (API /api/projects) — lưu cả tuỳ chọn + file đang chọn. -->
-        <button class="btn btn-ghost" id="btn-project-save" type="button">💾 Lưu dự án</button>
-        <button class="btn btn-ghost" id="btn-project-open" type="button" aria-expanded="false" aria-controls="project-panel">📂 Mở dự án</button>
       </div>
       <div class="progress-wrap" id="progress-wrap" role="status" aria-live="polite">
         <div class="progress-top">
@@ -683,14 +817,6 @@
         <div class="job-encoder" id="job-encoder"></div>
       </div>
       <div class="error-box" id="error-box" role="alert" aria-live="polite"></div>
-      <div class="project-panel" id="project-panel" hidden>
-        <div class="project-panel-head">
-          <b>Dự án đã lưu</b>
-          <span class="p-meta" id="project-usage"></span>
-          <button class="lib-head-btn" id="btn-project-refresh" type="button">↻ Làm mới</button>
-        </div>
-        <div class="project-list" id="project-list"></div>
-      </div>
     </div>
     <div class="card" id="card-queue">
       <div class="sec-head">
@@ -708,7 +834,7 @@
         <div class="sec-title">Kho video đã xuất</div>
         <button class="lib-head-btn" id="lib-refresh" type="button">↻ Làm mới</button>
       </div>
-      <div id="lib-storage" class="lib-storage">
+      <div id="lib-storage" class="lib-storage adv-only">
         <div class="lib-storage-row">
           <span id="lib-usage-text">Đang tải dung lượng kho…</span>
           <span class="lib-storage-tools">
@@ -722,6 +848,7 @@
         <div class="lib-storage-warn" id="lib-usage-warn" hidden></div>
       </div>
       <div class="lib-list" id="lib-list"></div>
+      <button class="btn btn-ghost basic-only" id="auto-lib-all" type="button" hidden aria-expanded="false">Xem tất cả</button>
     </div>
 
   </div>

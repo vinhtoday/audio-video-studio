@@ -1,6 +1,6 @@
 // mix.js — Âm lượng & ghép: nhạc nền/ducking/loudnorm (C2) + chế độ ghép (C4).
 
-import { $, fetchRetry, formatBytes, updateStats } from "./ui.js";
+import { $, fetchRetry, formatBytes, updateStats, pokeAuto } from "./ui.js";
 import { state } from "./state.js";
 import { scheduleNamePreview, selectedTargets, syncPresetUI } from "./presets.js";
 import { splitCount, updateDurationWarnings } from "./split.js";
@@ -38,6 +38,7 @@ import { updateOverlayPreview } from "./fonts.js";
     badge.hidden = !state.bgmFile;
     badge.textContent = state.bgmFile ? `✓ ${state.bgmFile.name} (${formatBytes(state.bgmFile.size)}) — lặp/cắt theo độ dài radio, fade-in 1s / fade-out 2s` : "";
     $("btn-bgm-remove").hidden = !state.bgmFile;
+    pokeAuto("bgm");
   }
   $("btn-bgm-pick").addEventListener("click", () => $("file-bgm").click());
   $("file-bgm").addEventListener("change", (e) => setBgmFile(e.target.files[0] || null));

@@ -17,6 +17,10 @@ os.environ.setdefault("RVM_BASE", "http://127.0.0.1:3100")
 import e2e_lib as L  # noqa: E402
 
 L.MEDIA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_media")
+
+if not L.ensure_server(L.BASE):
+    raise SystemExit("server không chạy được — xem e2e_run/server-<cổng>/server.log")
+
 PRESET = "tiktok_9x16"
 GREEN = (57, 255, 20)
 results = []

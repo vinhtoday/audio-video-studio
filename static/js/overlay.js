@@ -119,6 +119,8 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
 
   // M4: hiện/ẩn + nhãn live cho các điều khiển visualizer / màu thanh tiến độ.
   /** M4: hiện/ẩn + nhãn live cho các điều khiển visualizer / màu thanh tiến độ. */
+  import { pokeAuto } from "./ui.js";
+
   export function syncVizControls() {
     const vizOn = $("opt-viz").value !== "none";
     $("viz-opts").hidden = !vizOn;
@@ -141,6 +143,7 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
     $("sub-auto-note").style.display = state.subSource === "auto" ? "" : "none";
     $("sub-engine-block").style.display = state.subSource === "auto" ? "" : "none";
     updateOverlayPreview();
+    pokeAuto("sub");
   });
   $("sub-file-field").style.display = "none";
   $("sub-auto-note").style.display = "";
@@ -154,7 +157,15 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
     badge.textContent = state.subFile ? `✓ ${state.subFile.name} (${formatBytes(state.subFile.size)})${note ? ` — ${note}` : ""}` : "";
     updateOverlayPreview();
   }
-  $("sub-file").addEventListener("change", (e) => setSubFile(e.target.files[0] || null));
+  $("sub-file").addEventListener("change", (e) => {
+    setSubFile(e.target.files[0] || null);
+    if (!state.subFile) return;
+    // Có file .srt → dùng file này khi xuất (nguồn "Tệp .srt") và bật phụ đề.
+    state.subSource = "file";
+    $("sub-enable").checked = true;
+    $("sub-source-row").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("selected", b.dataset.subsrc === "file"));
+    pokeAuto("sub");
+  });
 
   // ================================================== F3: ASR engine + bảng cue
   let cueState = [];          // [{start, end, text}] đang sửa trong bảng
@@ -190,6 +201,7 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
       state.asrLocalAvailable = null;
     }
     updateAsrEngineUI();
+    pokeAuto("asr");
   }
 
   function fmtCueTime(sec) {
@@ -386,5 +398,3 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
     toast("Đã gắn phụ đề đã sửa — lần xuất sẽ dùng file này.", "ok");
     updateOverlayPreview();
   });
-
-

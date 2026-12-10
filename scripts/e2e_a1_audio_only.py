@@ -11,6 +11,7 @@ Kịch bản (giống e2e_a2/e2e_a3):
 """
 import json
 import os
+import tempfile
 import struct
 import subprocess
 import sys
@@ -21,6 +22,13 @@ import uuid
 
 BASE = os.environ.get("RVM_E2E_BASE", "http://127.0.0.1:3201")
 MEDIA = os.environ.get("RVM_E2E_MEDIA", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_media"))
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import e2e_lib as _lib  # noqa: E402
+
+_lib.ensure_media()  # bộ media chung (v1.mp4, a2.wav…)
+if not _lib.ensure_server(BASE):
+    raise SystemExit("server không chạy được — xem e2e_run/server-<cổng>/server.log")
 
 passed, failed = [], []
 
@@ -113,9 +121,9 @@ def main():
     # filename* RFC 6266 percent-encode giữ đúng dấu tiếng Việt.
     check("tên tải về = 'Buổi phát thanh số 1.mp3'",
           "Bu%E1%BB%95i%20ph%C3%A1t%20thanh%20s%E1%BB%91%201.mp3" in disp, disp)
-    with open("/tmp/e2e_a1_out.mp3", "wb") as f:
+    with open(os.path.join(tempfile.gettempdir(), "e2e_a1_out.mp3"), "wb") as f:
         f.write(data)
-    info = probe("/tmp/e2e_a1_out.mp3")
+    info = probe(os.path.join(tempfile.gettempdir(), "e2e_a1_out.mp3"))
     fmt = info["format"]
     streams = info["streams"]
     check("là MP3 (format mp3, codec libmp3lame)",
@@ -143,7 +151,7 @@ def main():
     check("mp3 có hậu tố _audio_only",
           any(n and n == "Radio sáng_audio_only.mp3" for n in names), str(names))
     zip_data, _ = download(f"{BASE}/api/jobs/{jid2}/download")
-    with open("/tmp/e2e_a1_out.zip", "wb") as f:
+    with open(os.path.join(tempfile.gettempdir(), "e2e_a1_out.zip"), "wb") as f:
         f.write(zip_data)
     # Zip local header: đọc tên entry (signature PK\x03\x04).
     entries = []

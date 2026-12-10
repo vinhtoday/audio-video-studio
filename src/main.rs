@@ -107,6 +107,18 @@ fn listen_host() -> std::net::IpAddr {
         .unwrap_or(std::net::IpAddr::from([127, 0, 0, 1]))
 }
 
+/// Giá trị biến môi trường kiểu "bật": 1 / true / yes / on (không phân biệt
+/// hoa thường, bỏ khoảng trắng thừa). Giá trị khác, kể cả rỗng, = tắt.
+fn env_flag_on(value: &str) -> bool {
+    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+}
+
+/// `RVM_NO_OPEN` bật → không tự mở trình duyệt lúc khởi động (server chạy
+/// nền cho script kiểm tra, CI, docker).
+fn env_no_open() -> bool {
+    std::env::var("RVM_NO_OPEN").is_ok_and(|v| env_flag_on(&v))
+}
+
 #[tokio::main]
 async fn main() {
     // CLI headless: `render` / `validate <project.json>` chạy pipeline rồi
@@ -263,7 +275,11 @@ async fn main() {
     println!("Nhấn Ctrl+C để tắt.");
 
     // Tự mở trình duyệt (không chết nếu thất bại, ví dụ server không có GUI).
-    if let Err(e) = open::that(format!("http://{display_host}:{port}")) {
+    // RVM_NO_OPEN=1 tắt bước này — server chạy nền cho script kiểm tra
+    // (scripts/win_smoke.ps1), CI, docker: không bật tab trình duyệt thừa.
+    if env_no_open() {
+        println!("Mở trình duyệt     : tắt (RVM_NO_OPEN) — tự mở http://{display_host}:{port}");
+    } else if let Err(e) = open::that(format!("http://{display_host}:{port}")) {
         tracing::warn!("Không mở được trình duyệt: {e} — hãy tự mở http://{display_host}:{port}");
     }
 
@@ -318,7 +334,8 @@ fn write_startup_error_log(msg: &str) {
     }
 }
 
-/// `--check`: in chẩn đoán ra stdout rồi trả về exit code (0 = sẵn sàng chạy).
+/// `--check`: in chẩn đoán ra stdout rồi trả về exit code (0 = sẵn sàng chạy;
+/// 1 = thiếu ffmpeg/ffprobe, kèm hướng dẫn cài — script/CI dựa vào mã này).
 /// Không tạo thư mục, không bind cổng, không mở trình duyệt.
 async fn run_check(state: &AppState, data_dir: &std::path::Path) -> i32 {
     let settings = state.settings.get().await;
@@ -330,12 +347,27 @@ async fn run_check(state: &AppState, data_dir: &std::path::Path) -> i32 {
 
     // ffmpeg / ffprobe: đường dẫn đã resolve (tra PATH nếu chỉ có tên) + dòng
     // đầu của `-version`.
+    let mut broken: Vec<(String, std::path::PathBuf)> = Vec::new();
     for (bin, name) in [(ffmpeg::ffmpeg_bin(), "ffmpeg"), (ffmpeg::ffprobe_bin(), "ffprobe")] {
         let shown = ffmpeg::which_in_path(bin).unwrap_or_else(|| bin.to_path_buf());
         match ffmpeg::tool_version(bin) {
             Some(v) => println!("{name:<17}: {} — {}", shown.display(), v),
-            None => println!("{name:<17}: {} — KHÔNG CHẠY ĐƯỢC", shown.display()),
+            None => {
+                println!("{name:<17}: {} — KHÔNG CHẠY ĐƯỢC", shown.display());
+                broken.push((name.to_string(), bin.to_path_buf()));
+            }
         }
+    }
+    if !broken.is_empty() {
+        // 0.9.0: thiếu công cụ thì `--check` phải tự nó nói rõ cách khắc phục
+        // (Windows: lệnh winget + cách thêm vào PATH) và thoát 1 để script
+        // lẫn CI nhận biết được — trước đây chỉ in 1 dòng "KHÔNG CHẠY ĐƯỢC"
+        // rồi vẫn trả 0.
+        for (name, bin) in &broken {
+            println!("{}", ffmpeg::tool_missing_message(name, bin));
+        }
+        println!("App chưa xuất được video cho tới khi cài xong ffmpeg + ffprobe.");
+        return 1;
     }
 
     // Encoder video dò được + encoder chế độ "Tự động" sẽ chọn.
@@ -465,6 +497,25 @@ mod tests {
         let h = help_text();
         assert!(h.contains("--check") && h.contains("--version") && h.contains("--help"));
         assert!(h.contains("radio-video-merger render"));
+    }
+
+    #[test]
+    fn bien_kieu_bat_nhan_1_true_yes_on() {
+        // RVM_NO_OPEN: không phân biệt hoa thường, bỏ khoảng trắng, còn lại = tắt.
+        for v in ["1", "true", "TRUE", " yes ", "On", "on"] {
+            assert!(env_flag_on(v), "{v:?}");
+        }
+        for v in ["", "0", "false", "no", "off", "2", "co"] {
+            assert!(!env_flag_on(v), "{v:?}");
+        }
+        // Đặt bao nhiêu lần thì hai cách đọc cũng cho cùng kết quả (biến này
+        // có thể có sẵn trên máy chạy test — không đặt cứng giá trị môi trường
+        // vì các test chạy song song chung một tiến trình).
+        let same = match std::env::var("RVM_NO_OPEN") {
+            Ok(v) => env_flag_on(&v) == env_no_open(),
+            Err(_) => !env_no_open(),
+        };
+        assert!(same);
     }
 
     #[test]

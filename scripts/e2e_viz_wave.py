@@ -2,12 +2,16 @@
 """E2E visualizer sóng (sau bản sửa 1/5 + bicubic): render lại đúng job
 "full" của e2e_v04.py rồi đo pixel xanh trong vùng viz."""
 import os
-import sys, os
+import sys, os, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("RVM_BASE", "http://127.0.0.1:3100")
 import e2e_lib as L
 
 L.MEDIA = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_media")
+
+if not L.ensure_server(L.BASE):
+    raise SystemExit("server không chạy được — xem e2e_run/server-<cổng>/server.log")
+
 L.ensure_media()
 
 # Tái tạo media nếu sandbox đã xoá (đúng tham số của e2e_v04.py)
@@ -54,7 +58,7 @@ import numpy as np
 from PIL import Image
 ok = False
 for t in (1.0, 2.0, 4.0):
-    im = np.asarray(Image.open(L.frame_at(f"{L.MEDIA}/viz_wave.mp4", t, "/tmp/viz_frame.png")).convert("RGB"), dtype=np.int16)
+    im = np.asarray(Image.open(L.frame_at(f"{L.MEDIA}/viz_wave.mp4", t, os.path.join(tempfile.gettempdir(), "viz_frame.png"))).convert("RGB"), dtype=np.int16)
     region = im[1094:1440, :, :]
     # Nền = màu trung vị của chính dải visualizer (video nền trong bộ test
     # là màu đặc). Điểm "khác nền" = chênh > 20 ở bất kỳ kênh nào; ngưỡng là

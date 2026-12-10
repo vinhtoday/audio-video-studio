@@ -1,0 +1,88 @@
+/* auto.css — giao diện hai chế độ Cơ bản / Nâng cao.
+   Ô mang class .adv-only chỉ hiện ở Nâng cao; .basic-only chỉ hiện ở Cơ bản;
+   nhóm <details class="adv-group all-adv"> ẩn hẳn ở Cơ bản. boot.js đặt
+   data-mode trên <html> trước khi trang vẽ. Ô bị ẩn vẫn giữ nguyên giá trị. */
+
+html[data-mode="advanced"] .basic-only,
+html[data-mode="basic"] .adv-only,
+html[data-mode="basic"] details.adv-group.all-adv { display: none !important; }
+
+/* Cơ bản: ô .srt và hai hàng Tên / Logo luôn hiện (JS cũ bật/tắt bằng style inline). */
+html[data-mode="basic"] #sub-file-field,
+html[data-mode="basic"] #wm-name-row,
+html[data-mode="basic"] #wm-logo-row { display: flex !important; }
+
+/* ==================== Công tắc Cơ bản / Nâng cao ==================== */
+.mode-switch { display: inline-flex; gap: 3px; padding: 3px; flex: none;
+  border: 1px solid var(--line-strong); border-radius: 99px; background: var(--panel-2); }
+.mode-btn { border: none; background: transparent; color: var(--dim); font: inherit;
+  font-size: .76rem; font-weight: 600; padding: 6px 14px; border-radius: 99px; cursor: pointer;
+  min-height: 34px; transition: background .15s, color .15s; }
+.mode-btn:hover { color: var(--text); }
+.mode-btn:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+html[data-mode="basic"] .mode-btn[data-mode="basic"],
+html[data-mode="advanced"] .mode-btn[data-mode="advanced"] { background: var(--accent); color: #fff; }
+@media (max-width: 600px) {
+  .topbar-inner { flex-wrap: wrap; }
+  .top-right { flex: 1 1 100%; justify-content: space-between; }
+  .mode-btn { min-height: 44px; padding: 8px 14px; }
+}
+
+/* ==================== Nhóm thu gọn <details> ==================== */
+details.adv-group { margin: 0 0 12px; border: 1px solid var(--line); border-radius: var(--r, 12px);
+  padding: 8px 12px 12px; background: rgba(255, 255, 255, .012); }
+details.adv-group > summary { cursor: pointer; font-size: .8rem; font-weight: 700; color: var(--dim);
+  list-style: none; display: flex; align-items: center; gap: 8px; min-height: 34px; }
+details.adv-group > summary::-webkit-details-marker { display: none; }
+details.adv-group > summary::before { content: "▸"; color: var(--accent-2); display: inline-block;
+  transition: transform .15s; font-size: .8rem; }
+details.adv-group[open] > summary::before { transform: rotate(90deg); }
+details.adv-group > .fields { margin-top: 10px; }
+details.adv-group > summary:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+@media (max-width: 760px) { details.adv-group > summary { min-height: 44px; } }
+
+/* Menu Cấu hình (template kênh · dự án · đặt lại) */
+details.cfg-menu { padding: 0; overflow: hidden; }
+details.cfg-menu > summary.cfg-summary { display: flex; align-items: center; gap: 12px; cursor: pointer;
+  list-style: none; padding: clamp(16px, 2.5vw, 24px); min-height: 60px; }
+details.cfg-menu > summary.cfg-summary::-webkit-details-marker { display: none; }
+details.cfg-menu > summary.cfg-summary::after { content: "▾"; color: var(--faint); margin-left: auto;
+  transition: transform .15s; }
+details.cfg-menu[open] > summary.cfg-summary::after { transform: rotate(180deg); }
+.cfg-summary .sec-hint { margin-left: 0; }
+.cfg-body { padding: 0 clamp(16px, 2.5vw, 24px) clamp(16px, 2.5vw, 24px); display: grid; gap: 10px; }
+.cfg-part-head { font-size: .76rem; font-weight: 600; color: var(--dim); margin-top: 6px; }
+
+/* ==================== Thẻ "Tóm tắt tự động" ==================== */
+.auto-summary { margin: 0 0 16px; border: 1px solid var(--line); border-radius: var(--r, 12px);
+  background: var(--panel-2); padding: 12px 14px; }
+.as-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.as-head h3 { margin: 0; font-size: .84rem; font-weight: 700; }
+.as-sub { font-size: .72rem; color: var(--faint); }
+.as-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.as-list li { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap;
+  font-size: .8rem; padding: 5px 0; }
+.as-text { font-weight: 600; }
+.as-note { color: var(--dim); font-size: .72rem; }
+.as-btn { margin-left: auto; min-height: 34px; padding: 4px 12px; border-radius: 8px;
+  border: 1px solid var(--line-strong); background: var(--panel); color: var(--text);
+  font: inherit; font-size: .74rem; font-weight: 600; cursor: pointer; flex: none; }
+.as-btn:hover { border-color: var(--accent-2); color: var(--accent-2); }
+.as-btn:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+.as-btn[data-unlock] { color: var(--accent-2); border-color: rgba(99, 102, 241, .5); }
+.as-warn { color: var(--warn); font-weight: 700; }
+@media (max-width: 760px) {
+  .as-btn { min-height: 44px; }
+  .as-list li { border-bottom: 1px dashed var(--line); }
+  .as-list li:last-child { border-bottom: none; }
+}
+
+/* Nháy vào ô khi bấm "Đổi" */
+.auto-flash { animation: autoFlash 1.8s ease; border-radius: 8px; }
+@keyframes autoFlash { 0%, 55% { box-shadow: 0 0 0 3px rgba(99, 102, 241, .55); } }
+
+/* ==================== Ô riêng của Cơ bản ==================== */
+#auto-bgm-field { margin-top: 4px; }
+.preset-more { margin-top: 10px; }
+#auto-more-list { margin-top: 8px; }
+#auto-lib-all { margin-top: 10px; }

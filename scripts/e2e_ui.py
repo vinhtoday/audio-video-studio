@@ -18,8 +18,16 @@ import subprocess
 import sys
 import time
 
-BASE = "http://127.0.0.1:3000"
+BASE = os.environ.get("RVM_E2E_BASE", "http://127.0.0.1:3000")
 MEDIA = os.environ.get("RVM_E2E_MEDIA_LEGACY", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_media", "legacy"))
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import e2e_lib as _lib  # noqa: E402
+
+_lib.ensure_legacy_media()  # bộ media legacy (clip1.mp4, radio8s.mp3…)
+if not _lib.ensure_server(BASE):
+    raise SystemExit("server không chạy được — xem e2e_run/server-<cổng>/server.log")
+
 RESULTS = []
 
 

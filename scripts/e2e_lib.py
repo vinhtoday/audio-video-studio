@@ -2,8 +2,10 @@
 """Thư viện dùng chung cho các script E2E của Radio Video Studio.
 
 Chứa: sinh media test, POST job multipart, chờ job, tải output, trích frame,
-đếm pixel theo điều kiện màu. Mọi script E2E import từ đây.
+đếm pixel theo điều kiện màu, tự khởi động server khi chưa có. Mọi script E2E
+import từ đây.
 """
+import atexit
 import json
 import os
 import subprocess
@@ -33,6 +35,108 @@ def font_src():
         if os.path.exists(p):
             return p
     return None
+
+
+# ---------------------------------------------------------------- server
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BIN = os.environ.get(
+    "RVM_E2E_BIN",
+    os.path.join(ROOT, "target", "release",
+                 "radio-video-merger.exe" if os.name == "nt" else "radio-video-merger"))
+_SERVER = None
+# True khi server đang dùng là do ensure_server() khởi động (thư mục dữ liệu
+# riêng, xoá được); False khi dùng server có sẵn của người dùng.
+SERVER_OWNED = False
+
+
+def _alive(base):
+    try:
+        with urllib.request.urlopen(base + "/api/health", timeout=3) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def default_data_dir(base=None):
+    """Thư mục dữ liệu của server do ensure_server() khởi động cho `base`."""
+    parts = urllib.parse.urlsplit((base or BASE).rstrip("/"))
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    return os.path.join(ROOT, "e2e_run", f"server-{port}")
+
+
+def stop_server():
+    """Tắt server do `ensure_server()` khởi động (nếu có)."""
+    global _SERVER, SERVER_OWNED
+    SERVER_OWNED = False
+    if _SERVER is None:
+        return
+    _SERVER.terminate()
+    try:
+        _SERVER.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        _SERVER.kill()
+        _SERVER.wait()
+    _SERVER = None
+
+
+def ensure_legacy_media():
+    """Sinh bộ media "legacy" (clip1.mp4, radio8s.mp3, gray.mp4, …) mà các bộ
+    A/deep/UI dùng — nội dung `scripts/make_media.py`, cùng biến
+    RVM_E2E_MEDIA_LEGACY. Trả thư mục media."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "make_media.py")
+    spec = importlib.util.spec_from_file_location("make_media", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.MEDIA
+
+
+def ensure_server(base=None, data_dir=None, env_extra=None, wait=60):
+    """Đảm bảo có server ở `base` để script E2E gọi API.
+
+    Đang có server rồi thì dùng luôn (không tắt khi script xong); chưa có thì
+    tự chạy binary release (RVM_E2E_BIN, mặc định `target/release/`) trên cổng
+    của `base`, với thư mục dữ liệu riêng `<repo>/e2e_run/server-<cổng>` để
+    không đụng kho của người dùng, `RVM_NO_OPEN=1` để không mở trình duyệt;
+    server này được tắt khi script kết thúc. Script nhờ đó chạy một mình được,
+    không cần `ensure_server.sh`. Trả True khi `/api/health` trả lời.
+    """
+    global _SERVER, SERVER_OWNED
+    base = (base or BASE).rstrip("/")
+    if _alive(base):
+        SERVER_OWNED = False
+        return True
+    if _SERVER is not None:
+        stop_server()
+    if not os.path.isfile(BIN):
+        raise SystemExit(f"Không thấy binary {BIN} — chạy `cargo build --release` trước")
+    data_dir = data_dir or default_data_dir(base)
+    port = urllib.parse.urlsplit(base).port or 80
+    os.makedirs(data_dir, exist_ok=True)
+    env = dict(os.environ, RVM_PORT=str(port), RVM_DATA_DIR=data_dir, RVM_NO_OPEN="1")
+    env.update(env_extra or {})
+    log = open(os.path.join(data_dir, "server.log"), "ab")
+    proc = subprocess.Popen([BIN], env=env, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT)
+    _SERVER = proc
+    SERVER_OWNED = True
+    atexit.register(stop_server)
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            break
+        if _alive(base):
+            return True
+        time.sleep(0.4)
+    return False
+
+
+def ui_advanced(page):
+    """Đưa giao diện về chế độ Nâng cao (từ 0.9.0 mặc định là Cơ bản nên nhiều
+    ô điều khiển gốc bị ẩn) để script Playwright thao tác được trên các ô đó."""
+    page.wait_for_selector("#auto-mode [data-mode='advanced']")
+    if page.get_attribute("html", "data-mode") != "advanced":
+        page.click("#auto-mode [data-mode='advanced']")
+    page.wait_for_function("document.documentElement.getAttribute('data-mode') === 'advanced'")
 
 
 # ---------------------------------------------------------------- media

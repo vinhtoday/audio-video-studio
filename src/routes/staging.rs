@@ -1,0 +1,432 @@
+//! Đọc multipart vào thư mục job rồi xếp export vào hàng đợi và chạy nền.
+
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use axum::extract::{Multipart};
+
+use axum::{Json};
+use serde_json::json;
+use tokio::io::AsyncWriteExt;
+
+use uuid::Uuid;
+
+use crate::error::{AppError, AppResult};
+
+use crate::jobs::{Job, JobOptions, JobRequest, JobStatus, Uploads, job_dir_abs, run_job};
+
+use super::{
+    AppState,
+    BGM_AUDIO_EXTS,
+    ExportPlan,
+    VariantPlan,
+    check_disk_space,
+    check_request,
+    cleanup_dir,
+    clone_inputs,
+    estimate_export,
+    plan_export,
+    sanitize_filename,
+};
+
+/// Bước cuối: mỗi biến thể một job (job ĐẦU mang đúng `job_id`), đưa vào hàng
+/// đợi rồi chạy nền qua `RVM_MAX_JOBS`. Trả về id các job theo thứ tự biến thể.
+///
+/// Job ĐẦU dùng file đã nằm sẵn trong thư mục của nó (file vừa upload qua
+/// multipart); đầu vào nằm chỗ khác (thư mục `media/` của dự án, đường dẫn
+/// trong project.json) được chép vào thư mục job trước ([`stage_request`]) —
+/// job tự chứa đủ input nên xoá/sửa dự án lúc job chạy không làm hỏng job.
+pub(crate) async fn spawn_export(
+    state: &AppState,
+    job_id: Uuid,
+    req: &JobRequest,
+    plan: ExportPlan,
+) -> AppResult<Vec<Uuid>> {
+    let ExportPlan { options, mode, chosen, children, variants, merge_notes, fast_mode_note: _ } =
+        plan;
+    let dir0 = job_dir_abs(&job_id);
+    let (req0, staged) = if request_in_dir(req, &dir0) {
+        (req.clone(), std::collections::HashMap::new())
+    } else {
+        match stage_request(req, &dir0).await {
+            Ok(pair) => pair,
+            Err(e) => {
+                cleanup_dir(&dir0).await;
+                return Err(AppError::bad_request(format!(
+                    "Không chép được file đầu vào vào thư mục job: {e}"
+                )));
+            }
+        }
+    };
+    let total = children.len();
+    let mut plans: Vec<VariantPlan> = Vec::new();
+    for (i, v) in variants.iter().enumerate() {
+        let mut opts = options.clone();
+        opts.audio_trim = v.audio_trims.clone();
+        opts.output_name = if v.ten.is_empty() { None } else { Some(v.ten.clone()) };
+        // C4: số thứ tự của bộ file (thẻ {stt}) — run_job tính lại name_plan
+        // từ options nên phải gắn ở đây, không chỉ trên job.name_plan. Biến
+        // thể có tên riêng theo bảng đặt tên → không thêm "_<stt>" vào tên.
+        opts.naming_stt = v.naming_stt(variants.len() > 1, opts.output_pattern.as_deref());
+        // Dir của biến thể: job ĐẦU dùng đúng dir của job; job khác
+        // hard-link toàn bộ input sang dir riêng (huỷ/xoá job này không làm
+        // hỏng job kia — hard link cùng inode, không tốn thêm đĩa).
+        let id = if i == 0 { job_id } else { Uuid::new_v4() };
+        let dir = job_dir_abs(&id);
+        let ups = if i == 0 {
+            req0.uploads.clone()
+        } else {
+            clone_inputs(&dir0, &dir, &req0.uploads)
+                .await
+                .map_err(|e| AppError::bad_request(format!("Không nhân bản input cho biến thể thứ {}: {e}", i + 1)))?
+        };
+        // C4: mỗi biến thể CHỈ dùng audio/video của nó (audio i × video i),
+        // trỏ tới file trong dir của chính biến thể đó (i = 0 → trùng dir
+        // cũ). File đã staging giữ tên bản staging (hai file gốc trùng tên
+        // thì bản thứ hai đã được đổi thành `_2`…), file upload giữ tên gốc.
+        let remap = |p: &PathBuf| -> PathBuf {
+            dir.join(staged.get(p).unwrap_or(p).file_name().unwrap_or_default())
+        };
+        let vids: Vec<PathBuf> = v.videos.iter().map(&remap).collect();
+        let auds: Vec<PathBuf> = v.audio.iter().map(&remap).collect();
+        plans.push((id, ups, vids, auds, opts));
+    }
+
+    let mut ids: Vec<Uuid> = Vec::with_capacity(plans.len());
+    for (i, (id, ups, vids, auds, opts)) in plans.into_iter().enumerate() {
+        let v = &variants[i];
+        // A2/C2: kế hoạch đặt tên tính NGAY lúc tạo job (mẫu đã kiểm tra);
+        // C4: nhiều biến thể → gắn số thứ tự {stt} (qua opts.naming_stt).
+        let name_plan = opts.name_plan();
+        let label = if variants.len() > 1 {
+            format!("{} — {}", mode.label(), v.label)
+        } else {
+            "Xuất video".to_string()
+        };
+        let job = Job {
+            id,
+            status: JobStatus::Queued,
+            progress: 0.0,
+            error: None,
+            zip: None,
+            done_count: 0,
+            total_count: total,
+            children: children.clone(),
+            cancel: None,
+            name_plan,
+            finalizing: true,
+            // C3: ghi chú chọn encoder; C4: ghi chú chế độ ghép.
+            notes: chosen
+                .note
+                .clone()
+                .into_iter()
+                .chain(merge_notes.clone())
+                .collect(),
+            encoder: chosen.encoder,
+            preview: false,
+            seq: 0,
+            label,
+            asr: None,
+            // C4: giữ input để "Thử lại" được (fail() không dọn dir của job có retry).
+            retry: Some(Arc::new(crate::jobs::RetryPayload {
+                options: opts.clone(),
+                uploads: ups.clone(),
+                video_paths: vids.clone(),
+                audio_paths: auds.clone(),
+            })),
+            error_kind: crate::jobs::JobErrorKind::Render,
+        };
+        state.store.insert(job).await;
+        ids.push(id);
+        // Chạy nền qua HÀNG ĐỌI (tối đa RVM_MAX_JOBS job cùng lúc, mặc định 1).
+        let store = state.store.clone();
+        let registry = state.registry.clone();
+        tokio::spawn(async move {
+            if let Some(_permit) = store.acquire_job_slot(&id).await {
+                run_job(store.clone(), registry, id, opts, ups, vids, auds).await;
+            }
+        });
+    }
+    Ok(ids)
+}
+
+/// Đường tạo job dùng chung: kiểm tra → chỗ trên đĩa → preset → biến thể →
+/// ước tính/giới hạn kho → xếp hàng. `POST /api/jobs` gọi sau khi nhận
+/// multipart; `POST /api/projects/{slug}/render` gọi với đầu vào dựng từ
+/// project.json. Trả về JSON response của `POST /api/jobs` (giữ nguyên khoá).
+pub(crate) async fn enqueue_export(
+    state: &AppState,
+    job_id: Uuid,
+    req: &JobRequest,
+) -> AppResult<Json<serde_json::Value>> {
+    let checked = check_request(&state.store, req).await?;
+    check_disk_space(req, &checked.options, std::path::Path::new(".")).await?;
+    let plan = plan_export(&state.registry, checked, req)?;
+
+    // Ước tính số file + dung lượng để cảnh báo trước khi vào hàng đợi.
+    // Số file vượt hẳn giới hạn kho → chặn ngay; chỉ chạm giới hạn (dọn kho
+    // còn cứu được) → trả `over_library_limit` để UI cảnh báo.
+    let est = estimate_export(req, &plan).await;
+    let settings = state.settings.get().await;
+    let usage = crate::storage::library_usage().await;
+    let over_library_limit = usage.total_files + est.files > settings.max_files;
+    if est.files > settings.max_files {
+        return Err(AppError::bad_request(format!(
+            "Một lần xuất này tạo khoảng {} file — vượt giới hạn kho ({} file). Hãy giảm số preset hoặc đổi chế độ ghép.",
+            est.files, settings.max_files
+        )));
+    }
+
+    let variant_count = plan.variants.len();
+    let fast_mode_note = plan.fast_mode_note.clone();
+    let ids = spawn_export(state, job_id, req, plan).await?;
+
+    let mut resp = json!({
+        "job_id": job_id.to_string(),
+        // C4: các job anh em (chế độ ghép) + ước tính cho UI cảnh báo.
+        "job_ids": ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+        "variants": variant_count,
+        "files": est.files,
+        "est_bytes": est.bytes,
+        "over_library_limit": over_library_limit,
+    });
+    if let Some(note) = fast_mode_note {
+        resp["fast_mode_note"] = json!(note);
+    }
+    Ok(Json(resp))
+}
+
+/// Đầu vào của request đã nằm sẵn trong thư mục job (file vừa upload) chưa?
+fn request_in_dir(req: &JobRequest, dir: &std::path::Path) -> bool {
+    let paths = req.input_paths();
+    !paths.is_empty() && paths.iter().all(|p| p.parent() == Some(dir))
+}
+
+/// Chép (hard-link, lỗi thì copy) file đầu vào từ vị trí bất kỳ vào thư mục
+/// job. Tên file giữ nguyên; hai file gốc trùng tên (ở hai thư mục khác nhau)
+/// thì bản thứ hai thành `_2`, `_3`… Trả về request đã trỏ vào bản chép và
+/// bảng đường dẫn gốc → đường dẫn trong thư mục job.
+async fn stage_request(
+    req: &JobRequest,
+    dir: &std::path::Path,
+) -> Result<(JobRequest, std::collections::HashMap<PathBuf, PathBuf>), String> {
+    tokio::fs::create_dir_all(dir)
+        .await
+        .map_err(|e| format!("tạo thư mục job: {e}"))?;
+    let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut map: std::collections::HashMap<PathBuf, PathBuf> = std::collections::HashMap::new();
+    let mut out = req.clone();
+    for p in out.video_paths.iter_mut().chain(out.audio_paths.iter_mut()) {
+        let src = p.clone();
+        *p = stage_file(&src, dir, &mut names, &mut map).await?;
+    }
+    for p in out
+        .uploads
+        .subtitle
+        .iter_mut()
+        .chain(out.uploads.logo.iter_mut())
+        .chain(out.uploads.bgm.iter_mut())
+    {
+        let src = p.clone();
+        *p = stage_file(&src, dir, &mut names, &mut map).await?;
+    }
+    for p in out.uploads.fonts.values_mut() {
+        let src = p.clone();
+        *p = stage_file(&src, dir, &mut names, &mut map).await?;
+    }
+    Ok((out, map))
+}
+
+/// Chép một file vào thư mục job. `map` nhớ đường dẫn gốc → bản chép để các
+/// biến thể khớp lại đúng file khi lập job (một file gốc dùng hai lần thì
+/// chỉ chép một lần).
+async fn stage_file(
+    src: &std::path::Path,
+    dir: &std::path::Path,
+    names: &mut std::collections::HashSet<String>,
+    map: &mut std::collections::HashMap<PathBuf, PathBuf>,
+) -> Result<PathBuf, String> {
+    if let Some(done) = map.get(src) {
+        return Ok(done.clone());
+    }
+    let original = src
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "input".to_string());
+    let (stem, ext) = match original.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (original.clone(), String::new()),
+    };
+    let mut name = original;
+    let mut n = 2u32;
+    while names.contains(&name) {
+        name = format!("{stem}_{n}{ext}");
+        n += 1;
+        if n > 10_000 {
+            name = format!("{stem}_{}{ext}", Uuid::new_v4().simple());
+            break;
+        }
+    }
+    let dst = dir.join(&name);
+    if std::fs::hard_link(src, &dst).is_err() {
+        tokio::fs::copy(src, &dst)
+            .await
+            .map_err(|e| format!("copy {}: {e}", src.display()))?;
+    }
+    names.insert(name);
+    map.insert(src.to_path_buf(), dst.clone());
+    Ok(dst)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn read_multipart(
+    multipart: &mut Multipart,
+    job_dir: &std::path::Path,
+    video_paths: &mut Vec<PathBuf>,
+    video_names: &mut Vec<String>,
+    audio_paths: &mut Vec<PathBuf>,
+    audio_names: &mut Vec<String>,
+    options: &mut Option<JobOptions>,
+    uploads: &mut Uploads,
+    // C3: các field text phụ (`start_sec`, `preset` của bản xem thử).
+    extra: &mut Vec<(String, String)>,
+) -> AppResult<()> {
+    let mut video_index = 0usize;
+    let mut audio_index = 0usize;
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(crate::bodylimit::multipart_error)?
+    {
+        match field.name().unwrap_or_default() {
+            // Giai đoạn 1 dùng tên "video" — vẫn chấp nhận để tương thích ngược.
+            "videos" | "video" => {
+                let path = job_dir.join(format!("input_video_{video_index:03}"));
+                // C4: giữ lại TÊN GỐC người dùng upload — chế độ ghép đặt tên
+                // theo tên file nguồn, không phải đường dẫn server.
+                video_names.push(field.file_name().map(str::to_string).unwrap_or_default());
+                stream_to_file(&mut field, &path).await?;
+                video_paths.push(path);
+                video_index += 1;
+            }
+            "audio" => {
+                // Nhiều file audio: giữ đúng thứ tự upload (UI sắp xếp trước),
+                // jobs sẽ ghép nối tiếp thành 1 file chung.
+                // C4: giữ lại tên gốc (đặt tên theo nguồn ở chế độ ghép).
+                audio_names.push(field.file_name().map(str::to_string).unwrap_or_default());
+                let path = job_dir.join(format!("input_audio_{audio_index:03}"));
+                stream_to_file(&mut field, &path).await?;
+                audio_paths.push(path);
+                audio_index += 1;
+            }
+            // Giai đoạn 3: file .srt phụ đề (1 file duy nhất).
+            "subtitle" => {
+                let path = job_dir.join("input_subtitle.srt");
+                stream_to_file(&mut field, &path).await?;
+                uploads.subtitle = Some(path);
+                // API dự án lấy tên gốc làm nhãn hiển thị (handler khác bỏ qua).
+                extra.push((
+                    "subtitle_name".to_string(),
+                    field.file_name().map(|n| n.to_string()).unwrap_or_default(),
+                ));
+            }
+            // Giai đoạn 3: logo ảnh (PNG/JPG/WEBP — giữ đuôi gốc, ffmpeg sniff).
+            "logo" => {
+                let orig = field
+                    .file_name()
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "logo.png".to_string());
+                let ext = orig
+                    .rsplit('.')
+                    .next()
+                    .map(|e| e.to_ascii_lowercase())
+                    .filter(|e| ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(&e.as_str()))
+                    .unwrap_or_else(|| "png".to_string());
+                let path = job_dir.join(format!("input_logo.{ext}"));
+                stream_to_file(&mut field, &path).await?;
+                uploads.logo = Some(path);
+                extra.push(("logo_name".to_string(), orig));
+            }
+            // C2: nhạc nền — đúng 1 file (file thứ 2 → 400). Giữ đuôi gốc
+            // (trong danh sách audio phổ biến) cho dễ đọc; ffmpeg sniff nội
+            // dung nên đuôi lạ vẫn chạy.
+            "bgm" => {
+                if uploads.bgm.is_some() {
+                    return Err(AppError::bad_request("Chỉ được upload 1 file nhạc nền."));
+                }
+                let ext = field
+                    .file_name()
+                    .and_then(|n| n.rsplit('.').next().map(|e| e.to_ascii_lowercase()))
+                    .filter(|e| BGM_AUDIO_EXTS.contains(&e.as_str()))
+                    .unwrap_or_else(|| "mp3".to_string());
+                let path = job_dir.join(format!("input_bgm.{ext}"));
+                stream_to_file(&mut field, &path).await?;
+                uploads.bgm = Some(path);
+                extra.push((
+                    "bgm_name".to_string(),
+                    field.file_name().map(|n| n.to_string()).unwrap_or_default(),
+                ));
+            }
+            // Giai đoạn 3: font upload — field "font" lặp lại, id lấy từ
+            // filename gốc (UI đặt filename = id để đối chiếu FontChoice::Upload).
+            "font" => {
+                let id = field
+                    .file_name()
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| format!("font_{video_index}"));
+                let path = job_dir.join(format!("font_{}", sanitize_filename(&id)));
+                stream_to_file(&mut field, &path).await?;
+                uploads.fonts.insert(id, path);
+            }
+            // C3: field text phụ của bản xem thử (start_sec, preset).
+            // `name` / `remove`: field text của API dự án (project.rs).
+            // `callback_url`: F2 — báo khi job kết thúc.
+            "start_sec" | "preset" | "name" | "remove" | "callback_url" => {
+                let name = field.name().unwrap_or_default().to_string();
+                let text = crate::bodylimit::read_text_field(&mut field, &name).await?;
+                extra.push((name, text.trim().to_string()));
+            }
+            "options" => {
+                let text = crate::bodylimit::read_text_field(&mut field, "options").await?;
+                *options = Some(serde_json::from_str(&text).map_err(|e| {
+                    AppError::bad_request(format!("options JSON không hợp lệ: {e}"))
+                })?);
+            }
+            other => {
+                // Field lạ: drain để parser multipart không lỗi.
+                tracing::debug!(target: "radio_video_merger::routes", "Bỏ qua field multipart lạ: {other}");
+                while field
+                    .chunk()
+                    .await
+                    .map_err(crate::bodylimit::multipart_error)?
+                    .is_some()
+                {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Stream 1 field multipart xuống file theo từng chunk.
+pub(crate) async fn stream_to_file(
+    field: &mut axum::extract::multipart::Field<'_>,
+    path: &std::path::Path,
+) -> Result<(), AppError> {
+    let mut file = tokio::fs::File::create(path)
+        .await
+        .map_err(|e| AppError::internal(format!("Không tạo được file tạm: {e}")))?;
+    while let Some(chunk) = field
+        .chunk()
+        .await
+        .map_err(crate::bodylimit::multipart_error)?
+    {
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| AppError::internal(format!("Ghi file tạm bị lỗi: {e}")))?;
+    }
+    file.flush()
+        .await
+        .map_err(|e| AppError::internal(format!("Flush file tạm bị lỗi: {e}")))?;
+    Ok(())
+}

@@ -2,7 +2,8 @@ name: CI
 
 # Chạy với mọi push lên main và mọi pull request: build + test trên 3 hệ điều
 # hành, FAIL nếu có bất kỳ cảnh báo nào (clippy -D warnings gồm cả cảnh báo
-# rustc), rồi chạy E2E backend thật trên ubuntu (C3/C4/C5) và macOS (C5).
+# rustc), rồi chạy E2E backend thật trên ubuntu (C3/C4/C5), macOS (C5) và
+# smoke test Windows (scripts/win_smoke.ps1).
 # FFmpeg được cài sẵn trên từng runner vì một số test gọi ffmpeg thật.
 on:
   push:
@@ -124,3 +125,90 @@ jobs:
 
       - name: E2E C5 — chép exe sang thư mục khác + gói phát hành
         run: python3 scripts/e2e_c5_relocate.py
+
+  # Smoke test Windows: build rồi chạy đúng script của bản phát hành
+  # (scripts/win_smoke.ps1, Windows PowerShell 5.1 như máy người dùng) trên exe
+  # đã chép vào thư mục riêng theo bố cục gói phát hành: --version, --check
+  # (ffmpeg CÓ / KHÔNG), server nền, /api/health, job từ media tổng hợp, mp4 đọc
+  # được bằng ffprobe. FFmpeg cài bằng lệnh hướng dẫn cho người dùng (winget).
+  e2e-windows:
+    name: E2E Windows (win_smoke.ps1)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: e2e-windows
+
+      - name: Build (release)
+        run: cargo build --release --locked
+        shell: bash
+
+      # Cửa sổ đang chạy không tự thấy PATH mới → nạp lại từ registry sau khi
+      # cài. winget thất bại (thường do nguồn của winget trên runner) thì thử
+      # lại tới 3 lần, vẫn không có thì cài bằng choco.
+      - name: Cài FFmpeg (winget, dự phòng choco)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          function Refresh-Path {
+              $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
+                          [Environment]::GetEnvironmentVariable("Path", "User")
+          }
+          $haveTools = {
+              [bool](Get-Command ffmpeg -ErrorAction SilentlyContinue) -and
+              [bool](Get-Command ffprobe -ErrorAction SilentlyContinue)
+          }
+          for ($i = 1; $i -le 3 -and -not (& $haveTools); $i++) {
+              winget install --id=Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements
+              Write-Host "winget lần $i : mã thoát $LASTEXITCODE"
+              Refresh-Path
+          }
+          if (-not (& $haveTools)) {
+              choco install ffmpeg -y --no-progress
+              Refresh-Path
+          }
+          if (-not (& $haveTools)) {
+              Write-Error "FFmpeg chưa có trên runner sau winget và choco"
+              exit 1
+          }
+          (Get-Command ffmpeg).Source
+          ffmpeg -version | Select-Object -First 1
+
+      # Bố cục đúng như gói phát hành (scripts/package_release.sh): file chạy +
+      # presets_config.json + README.md + LICENSE trong 1 thư mục riêng, để
+      # smoke test chạy khỏi thư mục khác thư mục nguồn.
+      - name: Chuẩn bị thư mục như gói phát hành
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $pkg = "dist/radio-video-studio-$ver-windows-x64"
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          Copy-Item target/release/radio-video-merger.exe, presets_config.json, README.md, LICENSE $pkg
+          Get-ChildItem $pkg | Select-Object Name, Length
+
+      # Thư mục tạm của script đặt trong runner.temp để bước sau gom được log.
+      - name: Smoke test (scripts/win_smoke.ps1)
+        shell: powershell
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: |
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          ./scripts/win_smoke.ps1 -Dir "dist/radio-video-studio-$ver-windows-x64"
+
+      # Script giữ thư mục làm việc (media mẫu, dữ liệu, log server) khi lỗi.
+      - name: Tải log smoke test (khi lỗi)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-smoke-logs
+          path: ${{ runner.temp }}\rvs-smoke-*
+          if-no-files-found: ignore

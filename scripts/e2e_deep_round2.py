@@ -23,10 +23,19 @@ F. UPLOAD GIỚI HẠN: 17 audio → phải bị chặn với thông điệp rõ
 Chạy: python3 scripts/e2e_deep_round2.py
 """
 import os
+import tempfile
 import hashlib, json, subprocess, sys, time, requests
 
-BASE = "http://127.0.0.1:3000"
+BASE = os.environ.get("RVM_E2E_BASE", "http://127.0.0.1:3000")
 M = os.environ.get("RVM_E2E_MEDIA_LEGACY", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_media", "legacy"))
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import e2e_lib as _lib  # noqa: E402
+
+_lib.ensure_legacy_media()  # bộ media legacy (clip1.mp4, radio8s.mp3…)
+if not _lib.ensure_server(BASE):
+    raise SystemExit("server không chạy được — xem e2e_run/server-<cổng>/server.log")
+
 fails = []
 
 def check(name, ok, detail=""):
@@ -163,10 +172,10 @@ for chunk in rs.iter_content(1024 * 256):
 check("B4 stream=True (generator) đủ byte", total_streamed == lenb,
       f"{total_streamed}/{lenb}")
 
-with open("/tmp/big_stream.mp4", "wb") as f:
+with open(os.path.join(tempfile.gettempdir(), "big_stream.mp4"), "wb") as f:
     f.write(rb.content)
 probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                        "-of", "csv=p=0", "/tmp/big_stream.mp4"],
+                        "-of", "csv=p=0", os.path.join(tempfile.gettempdir(), "big_stream.mp4")],
                        capture_output=True, text=True)
 dur = probe.stdout.strip()
 check("B5 stream xuống ffprobe được, ~60s", dur and 55 <= float(dur) <= 65, f"{dur}s")
@@ -214,10 +223,10 @@ job_e = submit([f"{M}/clip1.mp4"],
 de = wait_done(job_e, timeout=420)
 check("E0 render 3-audio done", de["status"] == "done", de.get("error") or "")
 re_ = stream(job_e, "x_16x9")
-with open("/tmp/three_a.mp4", "wb") as f:
+with open(os.path.join(tempfile.gettempdir(), "three_a.mp4"), "wb") as f:
     f.write(re_.content)
 dur3 = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                       "-of", "csv=p=0", "/tmp/three_a.mp4"],
+                       "-of", "csv=p=0", os.path.join(tempfile.gettempdir(), "three_a.mp4")],
                       capture_output=True, text=True).stdout.strip()
 check("E1 duration = 76s (8+60+8)", dur3 and 73 <= float(dur3) <= 79, f"{dur3}s")
 

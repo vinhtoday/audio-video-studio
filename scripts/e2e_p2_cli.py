@@ -5,6 +5,7 @@ Chạy: python3 scripts/e2e_p2_cli.py  (cần bản release đã build).
 """
 import json
 import os
+import tempfile
 import shutil
 import signal
 import subprocess
@@ -18,7 +19,7 @@ from e2e_lib import ensure_media  # noqa: E402
 BIN = str(Path(__file__).resolve().parent.parent / "target/release/radio-video-merger")
 if os.name == "nt":
     BIN += ".exe"  # bản build Windows đặt tên radio-video-merger.exe
-WORK = Path("/tmp/rvm-e2e-cli")
+WORK = Path(tempfile.gettempdir()) / "rvm-e2e-cli"
 RESULTS = []
 
 

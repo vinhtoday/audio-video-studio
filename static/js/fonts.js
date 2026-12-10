@@ -68,6 +68,8 @@ import { segValue } from "./overlay.js";
       css: { color: "#C7D2FE", bg: "#1E1B4B" } },
   ];
 
+  export const TEMPLATES_LIST = () => TEMPLATES.map((t) => ({ id: t.id, name: t.name }));
+
   /** Vẽ bộ sưu tập template kênh. */
   export function renderTplGallery() {
     const grid = $("tpl-grid");
@@ -94,7 +96,7 @@ import { segValue } from "./overlay.js";
     }
   }
 
-  function applyTemplate(id) {
+  export function applyTemplate(id) {
     const tpl = TEMPLATES.find((t) => t.id === id);
     if (!tpl) return;
     const s = tpl.style;
@@ -192,6 +194,8 @@ import { segValue } from "./overlay.js";
       karaoke_read_color: $("sub-karaoke-read").value,
       karaoke_unread_color: $("sub-karaoke-unread").value,
     };
+    // Kiểu phụ đề: "classic" là mặc định của server → chỉ gửi khi chọn kiểu khác.
+    if ($("auto-sub-style").value !== "classic") sub.style = $("auto-sub-style").value;
     const wm = {
       enabled: $("wm-enable").checked,
       kind: segValue("wm-kind")?.kind || "text",
@@ -344,4 +348,3 @@ import { segValue } from "./overlay.js";
     }
     refreshExportButton();
   }
-

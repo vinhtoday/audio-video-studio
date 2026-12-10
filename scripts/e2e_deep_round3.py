@@ -28,10 +28,18 @@ K: KẾT HỢP
    K1 3 clip: 1 dọc rotation 90 + 1 ngang + 1 vuông → chuỗi chung OK.
    K2 8 preset cùng lúc (max) → tất cả done, đúng số children.
 """
-import json, subprocess, sys, time, requests
+import json, os, subprocess, sys, time, requests
+import tempfile
 
-BASE = "http://127.0.0.1:3000"
+BASE = os.environ.get("RVM_E2E_BASE", "http://127.0.0.1:3000")
 D = os.environ.get("RVM_E2E_MEDIA_LEGACY", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_media", "legacy"))  # media đợt này
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import e2e_lib as _lib  # noqa: E402
+
+if not _lib.ensure_server(BASE):
+    raise SystemExit("server không chạy được — xem e2e_run/server-<cổng>/server.log")
+
 fails = []
 
 def check(name, ok, detail=""):
@@ -95,7 +103,7 @@ def download(job, preset):
     r = requests.get(f"{BASE}/api/jobs/{job}/download/{preset}", timeout=180)
     if r.status_code != 200:
         return None
-    path = f"/tmp/out_{preset}.mp4"
+    path = os.path.join(tempfile.gettempdir(), f"out_{preset}.mp4")
     open(path, "wb").write(r.content)
     return path
 

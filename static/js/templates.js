@@ -233,8 +233,18 @@ import { updateOverlayPreview } from "./fonts.js";
     setRange("opt-label-size", sp.label_size_px);
     if (typeof sp.label_color === "string") $("opt-label-color").value = sp.label_color;
     syncSplitControls();
+    pokeAuto("applied");
   }
 
+  import { pokeAuto } from "./ui.js";
+  import { captionFromTemplate } from "./auto.js";
+  function autoFill(name) { // tự điền watermark / tiêu đề + hashtag từ Template kênh khi ô còn trống
+    if (!name) return;
+    const c = captionFromTemplate(name);
+    if (!$("wm-name").value.trim()) $("wm-name").value = name;
+    if (c && !$("cap-title").value.trim()) $("cap-title").value = c.title;
+    if (c && !$("cap-common").value.trim()) $("cap-common").value = c.tags;
+  }
   async function applyChannelTemplate(slug) {
     const enc = encodeURIComponent(slug);
     try {
@@ -270,6 +280,8 @@ import { updateOverlayPreview } from "./fonts.js";
       if (d.options && d.options.watermark && d.options.watermark.enabled && d.options.watermark.kind === "logo" && !d.has_logo) {
         toast("Template dùng watermark logo nhưng không kèm file logo — hãy chọn file logo ở tab Watermark.", "info", 6000);
       }
+      autoFill(d.name);
+      pokeAuto("applied");
       toast(`Đã áp dụng template "${d.name}".`, "ok");
     } catch (e) {
       toast(`Không áp dụng được template: ${e.message}`, "err");
@@ -386,5 +398,3 @@ import { updateOverlayPreview } from "./fonts.js";
       toast(`Không nhập được template: ${err.message}`, "err", 7000);
     }
   });
-
-

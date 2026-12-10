@@ -138,7 +138,7 @@ import { onAudioChanged } from "./clips.js";
   /** ---- dựng hộp trim cho thẻ audio */
   export function buildTrimBox(a) {
     const box = document.createElement("div");
-    box.className = "trim-box";
+    box.className = "trim-box adv-only"; // ô trim từng file chỉ hiện ở chế độ Nâng cao
     box.innerHTML = `
       <div class="trim-wave" data-testid="trim-wave">
         <canvas aria-hidden="true"></canvas>
@@ -362,4 +362,3 @@ import { onAudioChanged } from "./clips.js";
   }
   // Đổi kích thước cửa sổ / cột → vẽ lại sóng theo bề rộng mới.
   if (window.ResizeObserver) new ResizeObserver(() => state.audioFiles.forEach(paintTrimBox)).observe($("audio-list"));
-

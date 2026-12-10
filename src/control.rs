@@ -636,7 +636,7 @@ mod tests {
         assert_eq!(doc["info"]["title"], crate::APP_TITLE);
         let paths = doc["paths"].as_object().expect("openapi.paths phải là object");
 
-        let routes = documented_routes(include_str!("routes.rs"));
+        let routes = documented_routes(include_str!("routes/mod.rs"));
         assert!(routes.len() >= 40, "quá ít route được quét: {}", routes.len());
         let mut missing = Vec::new();
         for (method, path) in &routes {

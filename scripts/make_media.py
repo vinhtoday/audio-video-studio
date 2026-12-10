@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sinh media test chuẩn cho mọi bộ E2E — idempotent (chỉ tạo khi thiếu).
 
-Media: /tmp/rvm3-media/
+Media: e2e_media/legacy/ trong repo (đổi được bằng RVM_E2E_MEDIA_LEGACY)
   - clip1.mp4  640x360  4.0s  (testsrc + màu xanh dương)
   - clip2.mp4  1280x720 4.0s  (smptebars)
   - clip3.mp4  = copy clip1 (clip cùng size cho preset original)

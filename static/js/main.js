@@ -13,6 +13,10 @@ import { loadCaptionPlatforms } from "./post.js";
 import { renderTplGallery, updateOverlayPreview } from "./fonts.js";
 import { loadLibrary } from "./library.js";
 import "./projects_ui.js";
+import { pokeAuto } from "./ui.js";
+import { initAuto } from "./auto_rules.js";
+import { initAutoUi } from "./auto_ui.js";
+import { initAutoControls } from "./auto_controls.js";
 
   // --- init dời từ module, giữ thứ tự gốc ---
   scheduleNamePreview(); // hiện gợi ý mặc định ngay lúc mở trang
@@ -28,7 +32,7 @@ import "./projects_ui.js";
   renderTplGallery();
   // M3: chụp mặc định TRƯỚC khi khôi phục cấu hình đã lưu, rồi áp cấu hình cũ.
   snapshotDefaults();
-  restoreSettings();
+  const savedSettings = restoreSettings(); // null hoặc bản lưu v1/v2 → auto_rules tự nâng cấp
   syncMixControls(); // C2: hiện/ẩn phần Nâng cao theo giá trị đã khôi phục
   syncSplitControls(); // B2: đồng bộ seg-row cắt/chia + ô nhãn theo cấu hình
   loadPresets();
@@ -37,6 +41,10 @@ import "./projects_ui.js";
   syncMergeControls(); // C4: nhãn chế độ ghép khi mới mở trang
   pollQueue(); // C4: hàng đợi — nạp ngay khi mở trang
   loadLibrary();
+  initAuto(savedSettings);
+  initAutoUi();
+  initAutoControls();
+  setTimeout(() => pokeAuto("init"), 1500); // sau khi danh sách bộ mã hoá / kho video tải xong
   // Áp xong cấu hình → làm mới các nhãn slider / visualizer theo giá trị thật.
   syncVizControls();
   document.querySelectorAll('input[type="range"]').forEach((el) => {

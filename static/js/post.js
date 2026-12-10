@@ -246,6 +246,8 @@ import { hexOrPicker, updateOverlayPreview } from "./fonts.js";
 
   // C2: dùng chung cho ô upload và logo tải về từ template kênh (label tuỳ chọn).
   /** C2: dùng chung cho ô upload và logo tải về từ template kênh (label tuỳ chọn). */
+  import { pokeAuto } from "./ui.js";
+
   export function setLogoFile(f, label) {
     if (state.logoURL) URL.revokeObjectURL(state.logoURL);
     state.logoFile = f;
@@ -254,6 +256,7 @@ import { hexOrPicker, updateOverlayPreview } from "./fonts.js";
     badge.hidden = !f;
     badge.textContent = f ? `✓ ${label || `${f.name} (${formatBytes(f.size)})`}` : "";
     updateOverlayPreview();
+    pokeAuto("logo");
   }
   $("wm-logo-file").addEventListener("change", (e) => setLogoFile(e.target.files[0] || null));
   $("txt-font-upload").addEventListener("change", (e) => {
@@ -278,4 +281,3 @@ import { hexOrPicker, updateOverlayPreview } from "./fonts.js";
     $("wm-logo-scale-row").style.display = isLogo ? "" : "none";
   });
   bindSegRow("txt-position", () => {});
-

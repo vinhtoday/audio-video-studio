@@ -4,13 +4,21 @@ sai bị chặn 400, (2) transition lạ bị chặn 400, (3) max_duration cắt
 import os
 import json
 import subprocess
+import sys
 import time
 import urllib.request
 import urllib.error
 import uuid
 
-BASE = "http://127.0.0.1:3000"
+BASE = os.environ.get("RVM_E2E_BASE", "http://127.0.0.1:3000")
 MEDIA = os.environ.get("RVM_E2E_MEDIA", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_media"))
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import e2e_lib as _lib  # noqa: E402
+
+if not _lib.ensure_server(BASE):
+    raise SystemExit("server không chạy được — xem e2e_run/server-<cổng>/server.log")
+
 issues = []
 ok = []
 

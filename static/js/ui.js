@@ -104,11 +104,22 @@ import { discardPreviewJob } from "./preview.js";
     $("stat-presets").textContent = state.selectedPresets.size;
   };
 
+  // ======================================================= auto: bắc cầu cho quy tắc tự động
+  // Mô-đun cũ không import trực tiếp auto_rules.js (tránh vòng import): gọi
+  // pokeAuto khi đầu vào đổi; auto_rules.js nghe sự kiện rồi chạy lại quy tắc.
+  export function pokeAuto(kind) {
+    document.dispatchEvent(new CustomEvent("rvm:auto", { detail: { kind: kind || "change" } }));
+  }
+
   // ======================================================= H1: hero tự co khi đã có việc làm
   function updateHero() {
     const hero = $("hero");
     if (!hero) return;
-    hero.classList.toggle("compact", state.clips.length > 0);
+    // Cơ bản: giới thiệu 3 bước chỉ thu gọn sau lần xuất thành công đầu tiên; Nâng cao: như cũ.
+    const compact = state.clips.length > 0 && !(state.uiMode === "basic" && !state.introDone);
+    hero.classList.toggle("compact", compact);
+    const reIntro = $("auto-intro-toggle");
+    if (reIntro) reIntro.hidden = !(state.uiMode === "basic" && state.introDone);
   }
 
   // Hook vào hàm cập nhật sẵn có mà không sửa logic: bọc updateStats.
@@ -199,4 +210,3 @@ import { discardPreviewJob } from "./preview.js";
       apply(document.documentElement.dataset.theme === "light" ? "dark" : "light");
     });
   })();
-

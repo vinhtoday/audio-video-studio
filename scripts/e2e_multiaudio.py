@@ -2,10 +2,19 @@
 """E2E: N audio (2 file) → 1 preset → done; stream Range; library có file;
 đổi 'radio'→'audio' không còn trong UI (check sau)."""
 import os
+import tempfile
 import json, sys, time, requests
 
-BASE = "http://127.0.0.1:3000"
+BASE = os.environ.get("RVM_E2E_BASE", "http://127.0.0.1:3000")
 MEDIA = os.environ.get("RVM_E2E_MEDIA_LEGACY", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_media", "legacy"))
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import e2e_lib as _lib  # noqa: E402
+
+_lib.ensure_legacy_media()  # bộ media legacy (clip1.mp4, radio8s.mp3…)
+if not _lib.ensure_server(BASE):
+    raise SystemExit("server không chạy được — xem e2e_run/server-<cổng>/server.log")
+
 OPTS = {
     "volume": 100, "fade_out": 0, "fast_mode": False, "fit_mode": "cover",
     "xfade_duration": 0, "xfade_transition": "fade",
@@ -53,10 +62,10 @@ url = f"{BASE}/api/jobs/{job}/stream/tiktok_9x16"
 r = requests.get(url, timeout=30)
 check("stream 200", r.status_code == 200)
 import subprocess
-with open("/tmp/streamed.mp4", "wb") as f:
+with open(os.path.join(tempfile.gettempdir(), "streamed.mp4"), "wb") as f:
     f.write(r.content)
 dur = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                      "-of", "csv=p=0", "/tmp/streamed.mp4"], capture_output=True, text=True).stdout.strip()
+                      "-of", "csv=p=0", os.path.join(tempfile.gettempdir(), "streamed.mp4")], capture_output=True, text=True).stdout.strip()
 check("duration ~68s (8+60 ghép nối)", 65 <= float(dur) <= 72, f"thực tế {dur}s")
 
 # 3. Range request

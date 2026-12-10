@@ -22,6 +22,13 @@ import urllib.error
 BASE = os.environ.get("RVM_E2E_BASE", "http://127.0.0.1:3200")
 MEDIA = os.environ.get("RVM_E2E_MEDIA", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "e2e_media"))
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import e2e_lib as _lib  # noqa: E402
+
+_lib.ensure_media()  # bộ media chung (v1.mp4, a30s.wav)
+if not _lib.ensure_server(BASE):
+    raise SystemExit("server không chạy được — xem e2e_run/server-<cổng>/server.log")
+
 
 def req(method, path, data=None, headers=None, raw=False):
     r = urllib.request.Request(BASE + path, data=data, method=method)
@@ -81,13 +88,16 @@ def check(label, ok, detail=""):
     print(f"{'✅' if ok else '❌'} {label}" + (f" — {detail}" if detail else ""))
 
 
-import os
 import shutil
 # M8: settings.json + library/ theo thư mục dữ liệu của server (RVM_DATA_DIR
-# hoặc cạnh file exe) — không còn là CWD của script.
-DATA_DIR = os.environ.get(
-    "RVM_DATA_DIR",
-    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "target", "release"))
+# của server, hoặc thư mục riêng của server E2E tự khởi động) — không còn là
+# CWD của script. Script XOÁ kho để dựng kho giả nên chỉ được làm trên server
+# E2E riêng hoặc khi người chạy chỉ rõ RVM_DATA_DIR — không đụng kho của app.
+DATA_DIR = (_lib.default_data_dir(BASE) if _lib.SERVER_OWNED
+            else os.environ.get("RVM_DATA_DIR", ""))
+if not DATA_DIR:
+    raise SystemExit("e2e_a3_storage xoá kho để dựng kho giả: chạy với server E2E riêng "
+                     "(bỏ RVM_E2E_BASE) hoặc đặt RVM_DATA_DIR chỉ thư mục dữ liệu test")
 LIB = os.path.join(DATA_DIR, "library")
 SETTINGS = os.path.join(DATA_DIR, "settings.json")
 shutil.rmtree(LIB, ignore_errors=True)

@@ -349,9 +349,18 @@ import { scheduleNamePreview, selectedTargets } from "./presets.js";
     $("label-size-value").textContent = `${$("opt-label-size").value} px`;
   }
 
+  import { needsCutConfirm, cutLostRatio } from "./auto.js";
+
   $("split-mode").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-split]");
     if (!btn) return;
+    if (btn.dataset.split === "cut" && state.splitMode !== "cut") {
+      // Chọn "Cắt cụt" khi mất quá 20% audio phải xác nhận (tránh cắt mất hàng chục phút).
+      const lims = [...state.selectedPresets].map((id) => ((state.presets.find((p) => p.id === id) || {}).max_duration_sec || 0)).filter(Boolean);
+      const max = lims.length ? Math.min(...lims) : 0;
+      if (max > 0 && needsCutConfirm(state.audioDuration, max)
+        && !window.confirm(`Chọn "Cắt cụt": audio dài ${Math.round(state.audioDuration / 60)} phút, nền tảng chỉ nhận tối đa ${Math.round(max / 60)} phút — sẽ MẤT ${Math.round(cutLostRatio(state.audioDuration, max) * 100)}% audio. Nên chọn "Chia phần" để không mất. Bấm OK nếu vẫn muốn cắt cụt.`)) return;
+    }
     state.splitMode = btn.dataset.split;
     syncSplitControls();
     updateDurationWarnings();
@@ -368,4 +377,3 @@ import { scheduleNamePreview, selectedTargets } from "./presets.js";
     $(id).addEventListener("input", syncSplitControls);
     $(id).addEventListener("change", syncSplitControls);
   }
-

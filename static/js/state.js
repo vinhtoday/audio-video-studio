@@ -4,6 +4,7 @@ import { $, toast } from "./ui.js";
 import { syncSplitControls } from "./split.js";
 import { refreshOptionUI } from "./mix.js";
 import { segValue } from "./overlay.js";
+import { sanitizeLocks } from "./auto.js";
   export const state = {
     clips: [],
     // F4: ghi công theo file audio (thứ tự) + BGM riêng; cảnh báo giấy phép.
@@ -44,6 +45,13 @@ import { segValue } from "./overlay.js";
     // C3: encoder server dò được (GET /api/encoders) + job đang chạy là bản xem thử.
     encoders: [],
     jobIsPreview: false,
+    // Giao diện hai chế độ: "basic" | "advanced"; quy tắc bị người dùng chỉnh tay (không tự ghi đè);
+    // đã xuất thành công lần đầu (thu gọn giới thiệu); kho video đang mở hết ở Cơ bản.
+    uiMode: "basic",
+    autoLocks: new Set(),
+    introDone: false,
+    showAllLib: false,
+    fastWanted: false,
   };
 
   // ======================================================= M3: nhớ cấu hình (localStorage)
@@ -52,7 +60,7 @@ import { segValue } from "./overlay.js";
   // sản phẩm + bỏ dấu. File upload (video/audio/srt/logo/font) KHÔNG lưu.
   /** sản phẩm + bỏ dấu. File upload (video/audio/srt/logo/font) KHÔNG lưu. */
   export const SETTINGS_KEY = "rvm-settings";
-  const SETTINGS_VERSION = 1;
+  const SETTINGS_VERSION = 2;
   // Điều khiển mặc định theo HTML — dùng cho "Đặt lại mặc định" (clone từ
   // DOM lúc mới tải để luôn đúng nguồn sự thật, kể cả khi HTML đổi sau này).
   let DEFAULT_CONTROL_SNAPSHOT = null;
@@ -84,6 +92,7 @@ import { segValue } from "./overlay.js";
       "sub-enable", "sub-size", "sub-color", "sub-color-hex", "sub-font",
       "sub-asr-engine", "sub-asr-model", "sub-asr-lang",
       "sub-karaoke", "sub-karaoke-read", "sub-karaoke-unread",
+      "auto-sub-style",
       // F4: đăng bài — ảnh bìa + caption
       "th-enable", "th-at", "th-title", "th-size", "th-color", "th-color-hex",
       "th-outline", "th-outline-hex",
@@ -118,6 +127,9 @@ import { segValue } from "./overlay.js";
     out.__subSource = state.subSource;
     out.__splitMode = state.splitMode;
     out.__labelPosition = state.labelPosition;
+    out.__uiMode = state.uiMode;
+    out.__autoLocks = [...state.autoLocks];
+    out.__introDone = !!state.introDone;
     return out;
   }
 
@@ -154,6 +166,11 @@ import { segValue } from "./overlay.js";
     // B2: chế độ cắt cụt / chia phần + vị trí nhãn (bản lưu cũ chưa có → giữ mặc định).
     if (s.__splitMode === "cut" || s.__splitMode === "split") state.splitMode = s.__splitMode;
     if (["top", "middle", "bottom"].includes(s.__labelPosition)) state.labelPosition = s.__labelPosition;
+    // Giao diện hai chế độ + khoá quy tắc tự động (bản lưu cũ chưa có → Cơ bản, không khoá).
+    state.uiMode = s.__uiMode === "advanced" ? "advanced" : "basic";
+    state.autoLocks = new Set(sanitizeLocks(s.__autoLocks));
+    state.introDone = !!s.__introDone;
+    document.documentElement.setAttribute("data-mode", state.uiMode);
     syncSplitControls();
   }
 
@@ -177,10 +194,17 @@ import { segValue } from "./overlay.js";
     if (!raw) return;
     try {
       const s = JSON.parse(raw);
-      // Sai version / hỏng cấu trúc → bỏ qua, dùng mặc định.
-      if (!s || s.version !== SETTINGS_VERSION) return;
+      // Bản lưu phiên bản 1 (chưa có chế độ giao diện) vẫn được nhận — auto_rules.js tự nâng cấp.
+      if (!s || (s.version !== 1 && s.version !== SETTINGS_VERSION)) return null;
       applySettings(s);
+      return s;
     } catch { /* JSON hỏng — bỏ qua */ }
+    return null;
+  }
+
+  /** Giá trị mặc định gốc của một ô (dùng khi nâng cấp / đặt lại kiểu chữ). */
+  export function defaultControlValue(id) {
+    return DEFAULT_CONTROL_SNAPSHOT ? DEFAULT_CONTROL_SNAPSHOT[id] : undefined;
   }
 
   // Chụp trạng thái mặc định từ DOM (trước khi restore) để nút reset dùng.
@@ -192,7 +216,7 @@ import { segValue } from "./overlay.js";
   function resetSettings() {
     if (!DEFAULT_CONTROL_SNAPSHOT) return;
     state.manualCuts = {}; // điểm kéo tay phụ thuộc audio — không thuộc cấu hình
-    applySettings(DEFAULT_CONTROL_SNAPSHOT);
+    applySettings({ ...DEFAULT_CONTROL_SNAPSHOT, __uiMode: state.uiMode, __introDone: state.introDone });
     saveSettingsNow();
     refreshOptionUI(); // làm mới mọi phần phụ thuộc UI theo giá trị mới
     toast("Đã đặt lại mọi tuỳ chọn về mặc định.", "ok");
@@ -219,4 +243,3 @@ import { segValue } from "./overlay.js";
     }
   });
   window.addEventListener("beforeunload", saveSettingsNow);
-

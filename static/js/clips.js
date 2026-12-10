@@ -343,7 +343,10 @@ import { renderCreditRows } from "./post.js";
     return Math.min(requested, (d - 0.5) / 2);
   }
 
+  import { pokeAuto } from "./ui.js";
+
   export function updateLoopNote() {
+    pokeAuto("clips");
     const note = $("loop-note");
     const total = state.clips.reduce((s, c) => s + (c.duration || 0), 0);
     if (!state.clips.length || !state.audioFiles.length || !total || !state.audioDuration) {
@@ -377,4 +380,3 @@ import { renderCreditRows } from "./post.js";
     }
     note.textContent = parts.join(" — ");
   }
-

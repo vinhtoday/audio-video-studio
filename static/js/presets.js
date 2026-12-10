@@ -57,7 +57,10 @@ import { updateOverlayPreview } from "./fonts.js";
     document.querySelectorAll(".preset-chip").forEach((c) => {
       c.classList.toggle("selected", state.selectedPresets.has(c.dataset.id));
     });
+    pokeAuto("presets");
   }
+
+  import { pokeAuto } from "./ui.js";
 
   function togglePreset(id) {
     if (state.selectedPresets.has(id)) state.selectedPresets.delete(id);
@@ -78,6 +81,7 @@ import { updateOverlayPreview } from "./fonts.js";
     updateStats();
     refreshExportButton();
     scheduleNamePreview(); // A2: đổi preset → đổi quy tắc tên file
+    pokeAuto("presets");
   }
 
   // A2: xem trước tên file output theo "Tên sản phẩm" + preset đang chọn.
