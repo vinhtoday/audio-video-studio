@@ -6,6 +6,15 @@ edition = "2021"
 rust-version = "1.78"
 description = "Ghép audio radio vào video, tắt tiếng video gốc, tự lặp video nếu ngắn hơn audio"
 license = "MIT"
+authors = ["Radio Video Studio contributors"]
+readme = "README.md"
+repository = "https://github.com/vinhtoday/audio-video-studio"
+homepage = "https://github.com/vinhtoday/audio-video-studio"
+documentation = "https://github.com/vinhtoday/audio-video-studio#readme"
+keywords = ["ffmpeg", "video", "audio", "radio", "axum", "tiktok"]
+categories = ["multimedia::video", "multimedia::audio"]
+# Không đóng gói data runtime/E2E vào crate (chỉ cần cho dev, không cần cho build).
+exclude = ["e2e_media/", "e2e_run/", "workspace/", "library/", "dist/", "target/"]
 
 [dependencies]
 axum = { version = "0.8", features = ["multipart"] }
@@ -35,3 +44,6 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [profile.release]
 opt-level = 2
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

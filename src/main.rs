@@ -1,3 +1,8 @@
+//! Radio Video Studio — server local ghép audio radio vào video.
+//!
+//! Toàn bộ crate không dùng `unsafe`: mọi thao tác file/process đi qua std/tokio.
+#![forbid(unsafe_code)]
+
 mod error;
 mod ffmpeg;
 mod fontconfig;

@@ -71,7 +71,7 @@ gửi lên và hành vi render giữ nguyên bản 0.8.0.
 `cargo clippy --all-targets -- -D warnings`: sạch · `actionlint` 1.7.12 sạch ·
 28 test hàm thuần `auto.js` (`scripts/auto_test.mjs`, node) · E2E tự khởi server
 (cả bộ mới lẫn bộ cũ 0.4) đều pass sau khi cập nhật 9 script cho giao diện mới —
-chi tiết trong `download/BAO-CAO-0.9.0.md`.
+chi tiết trong mục **Lịch sử phiên bản** của `README.md` và `docs/REFACTOR_NOTES.md`.
 
 ## Không đổi
 
