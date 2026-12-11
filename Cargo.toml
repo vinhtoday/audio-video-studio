@@ -30,6 +30,11 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 open = "5"
 ffmpeg-sidecar = "2.7.0"
+# Bung zip "từng binary" (martin-riedl gói riêng ffmpeg.zip/ffprobe.zip) khi
+# tự tải ffmpeg cho macOS — sidecar chỉ giải được archive chứa ffmpeg (xem
+# src/ffmpeg/sidecar.rs). Trùng đúng version + feature sidecar đã kéo sẵn
+# (Windows/macOS không thêm gì; Linux thêm 1 crate nhỏ).
+zip = { version = "9", default-features = false, features = ["deflate"] }
 # Chuẩn hoá Unicode NFC/NFD cho tên file tiếng Việt (naming.rs).
 unicode-normalization = "0.1"
 # Đọc dung lượng đĩa còn trống (statvfs / GetDiskFreeSpaceEx) đa nền tảng (storage.rs).

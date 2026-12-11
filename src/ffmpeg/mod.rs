@@ -48,7 +48,7 @@ pub use sidecar::{
 #[allow(unused_imports)]
 pub use sidecar::{ffmpeg_install_hint, missing_ffmpeg_message, bin_search_dirs, FfmpegOutcome};
 #[cfg(test)]
-use sidecar::tai_ffmpeg_url;
+use sidecar::{bung_zip_entry, cac_nguon_tai_ffmpeg, don_dep_hong, tai_theo_nguon};
 pub use video::{
     FitMode,
     build_fit_filter,

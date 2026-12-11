@@ -271,18 +271,16 @@ fn resolve_bins() -> Result<(PathBuf, PathBuf), String> {
         tracing::info!(target: "radio_video_merger::ffmpeg", "ffmpeg (hệ thống/sidecar): {}", f.display());
         return Ok((f, p));
     }
-    // 4. Không có — tự tải bản build chính thức (URL tự duy trì, xem
-    //    `tai_ffmpeg_url`) về CẠNH FILE EXE (sidecar_dir()); lần sau bước 3
-    //    bắt được, không phụ thuộc thư mục chạy.
+    // 4. Không có — tự tải bản build chính thức theo bảng nguồn (tự duy
+    //    trì, xem `cac_nguon_tai_ffmpeg`) về CẠNH FILE EXE (sidecar_dir());
+    //    lần sau bước 3 bắt được, không phụ thuộc thư mục chạy.
     tracing::info!(target: "radio_video_merger::ffmpeg", "Không thấy ffmpeg — tự tải bản build chính thức…");
-    let url = tai_ffmpeg_url()?;
+    let nguon = cac_nguon_tai_ffmpeg(std::env::consts::OS, std::env::consts::ARCH);
+    if nguon.is_empty() {
+        return Err("nền tảng này chưa có nguồn tự tải ffmpeg (cài thủ công hoặc đặt RVM_FFMPEG_PATH)".to_string());
+    }
     let dir = ffmpeg_sidecar::paths::sidecar_dir().map_err(|e| format!("sidecar_dir: {e}"))?;
-    let archive = ffmpeg_sidecar::download::download_ffmpeg_package(url, &dir)
-        .map_err(|e| format!("Tự tải ffmpeg thất bại: {e}"))?;
-    ffmpeg_sidecar::download::unpack_ffmpeg(&archive, &dir)
-        .map_err(|e| format!("Giải nén ffmpeg thất bại: {e}"))?;
-    // Gói nén ~100 MB — xoá sau khi giải nén cho gọn.
-    let _ = std::fs::remove_file(&archive);
+    tai_theo_nguon(nguon, &dir)?;
     let src_f = ffmpeg_sidecar::paths::ffmpeg_path();
     let src_p = ffmpeg_sidecar::ffprobe::ffprobe_path();
     if !src_f.exists() || !src_p.exists() {
@@ -292,29 +290,141 @@ fn resolve_bins() -> Result<(PathBuf, PathBuf), String> {
     Ok((src_f, src_p))
 }
 
-/// URL tải build ffmpeg chính thức theo nền tảng — TỰ DUY TRÌ tại đây.
-/// ffmpeg-sidecar 2.7.x pin URL dễ chết: bản Linux pin
-/// BtbN/FFmpeg-Builds (tổ chức đã đổi tên thành FFmpeg-Builds) với asset
-/// n9.0 đã bị xoá (404) — job "Đóng gói" của release.yml bắt được khi
-/// chạy `--check` trên runner không có ffmpeg. Nên app giữ bảng URL này
-/// thay vì gọi `auto_download()` của sidecar (vẫn dùng các hàm tải/giải
-/// nén public của sidecar). Đã kiểm tra cả 5 URL còn trả HTTP 200
-/// (02/12/2026).
-pub(super) fn tai_ffmpeg_url() -> Result<&'static str, String> {
-    if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        // Bản "essentials" của gyan.dev — link ổn định (đổi theo bản mới).
-        Ok("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip")
-    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        Ok("https://www.osxexperts.net/ffmpeg91arm.zip")
-    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-        Ok("https://ffmpeg.martin-riedl.de/download/macos/amd64/1789931006_9.0.2/ffmpeg.zip")
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        Ok("https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linux64-gpl-9.1.tar.xz")
-    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-        Ok("https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linuxarm64-gpl-9.1.tar.xz")
-    } else {
-        Err("nền tảng này chưa có URL tự tải ffmpeg (cài thủ công hoặc đặt RVM_FFMPEG_PATH)".to_string())
+/// Bảng nguồn tải ffmpeg theo (hệ điều hành, kiến trúc) — TỰ DUY TRÌ tại đây.
+///
+/// Một NGUỒN là danh sách archive tải theo thứ tự:
+/// - archive ĐẦU chứa `ffmpeg` (thường cả ffprobe) đúng layout nền tảng —
+///   giải bằng `unpack_ffmpeg` của sidecar (Windows/Linux: `<thư mục>/bin/…`;
+///   macOS: binary nằm ngay gốc archive);
+/// - archive SAU (nếu có) là zip "từng binary" (martin-riedl gói riêng từng
+///   file: ffmpeg.zip, ffprobe.zip) — `unpack_ffmpeg` không dùng được vì nó
+///   luôn di chuyển ffmpeg trước; app tự bung đúng entry (`bung_zip_entry`).
+///
+/// Thử nguồn theo thứ tự; nguồn chết (404/503/DNS) thì nguồn sau thế chân.
+/// Bài học đã lặp lại 2 lần:
+/// - sidecar 2.7.x pin URL Linux BtbN (tổ chức đổi tên + asset n9.0 bị xoá)
+///   → 404, job "Đóng gói" của release.yml bắt được khi `--check`;
+/// - 11/12/2026 gyan.dev trả 503 cả ngày làm job CI "Build + Test (windows)"
+///   đỏ vì Windows khi đó chỉ có đúng 1 nguồn.
+///
+/// Kiểm nguồn còn sống: `curl -sIL -o /dev/null -w "%{http_code}\n" <url>`.
+/// Tình trạng 11/12/2026: mọi URL bảng này trả 200 — riêng gyan.dev từng
+/// 503 trong ngày (giữ làm dự phòng vì hay hồi) và osxexperts.net từng chết
+/// DNS lúc kiểm (giữ vì từng là nguồn chính; nguồn 2 thế chân được).
+pub(super) fn cac_nguon_tai_ffmpeg(os: &str, arch: &str) -> &'static [&'static [&'static str]] {
+    match (os, arch) {
+        ("windows", "x86_64") => &[
+            // GitHub Releases: CDN ổn định nhất, cùng nguồn bên Linux.
+            &["https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-gpl-9.1.zip"],
+            // Bản "essentials" gọn hơn nhưng gyan.dev hay quá tải (503).
+            &["https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"],
+        ],
+        ("macos", "aarch64") => &[
+            &["https://www.osxexperts.net/ffmpeg91arm.zip"],
+            &[
+                "https://ffmpeg.martin-riedl.de/download/macos/arm64/1796396154_N-129481-gfd77d02270/ffmpeg.zip",
+                "https://ffmpeg.martin-riedl.de/download/macos/arm64/1796396154_N-129481-gfd77d02270/ffprobe.zip",
+            ],
+        ],
+        ("macos", "x86_64") => &[&[
+            // martin-riedl gói TỪNG binary riêng: cần đủ cả 2 archive
+            // (URL cũ chỉ có ffmpeg.zip → thiếu ffprobe, hỏng từ trước).
+            "https://ffmpeg.martin-riedl.de/download/macos/amd64/1789931006_9.0.2/ffmpeg.zip",
+            "https://ffmpeg.martin-riedl.de/download/macos/amd64/1789931006_9.0.2/ffprobe.zip",
+        ]],
+        ("linux", "x86_64") => &[&[
+            "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linux64-gpl-9.1.tar.xz",
+        ]],
+        ("linux", "aarch64") => &[&[
+            "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linuxarm64-gpl-9.1.tar.xz",
+        ]],
+        _ => &[],
     }
+}
+
+/// Thử từng nguồn theo thứ tự tới khi một nguồn tải và giải nén xong; mọi
+/// nguồn đều chết thì gộp lỗi từng nguồn vào một thông báo. Trước mỗi lần
+/// thử dọn rác từ lần thử hỏng (`don_dep_hong`) — để lại sẽ làm lần sau hỏng
+/// oan (rename đè file cũ bị Windows từ chối; thư mục tạm của sidecar giữ
+/// rác khiến nó lấy nhầm thư mục con đầu tiên).
+pub(super) fn tai_theo_nguon(nguon: &[&[&str]], dir: &Path) -> Result<(), String> {
+    let mut loi = Vec::with_capacity(nguon.len());
+    for (i, archives) in nguon.iter().enumerate() {
+        let stt = i + 1;
+        don_dep_hong(dir);
+        match tai_mot_nguon(archives, dir) {
+            Ok(()) => {
+                tracing::info!(target: "radio_video_merger::ffmpeg", "Đã tải ffmpeg (nguồn #{stt}, {} archive)", archives.len());
+                return Ok(());
+            }
+            Err(e) => {
+                tracing::warn!(target: "radio_video_merger::ffmpeg", "Nguồn tải #{stt} ({} archive) thất bại: {e} — thử nguồn kế tiếp", archives.len());
+                loi.push(format!("nguồn #{stt}: {e}"));
+            }
+        }
+    }
+    Err(format!("Tự tải ffmpeg thất bại sau {} nguồn: {}", nguon.len(), loi.join("; ")))
+}
+
+/// Tải và giải nén đủ archive của 1 nguồn: archive đầu (chứa ffmpeg) qua
+/// `unpack_ffmpeg` của sidecar; archive sau (zip từng binary) qua
+/// `bung_zip_entry`. `unpack_ffmpeg` tự xoá archive sau khi giải; xoá lại
+/// cho chắc ở cả hai nhánh.
+fn tai_mot_nguon(archives: &[&str], dir: &Path) -> Result<(), String> {
+    for (i, url) in archives.iter().enumerate() {
+        let archive = ffmpeg_sidecar::download::download_ffmpeg_package(url, dir)
+            .map_err(|e| format!("tải {url}: {e}"))?;
+        let giai_nen = if i == 0 {
+            ffmpeg_sidecar::download::unpack_ffmpeg(&archive, dir).map_err(|e| format!("giải nén {url}: {e}"))
+        } else {
+            bung_zip_entry(&archive, dir).map_err(|e| format!("bung {url}: {e}"))
+        };
+        let _ = std::fs::remove_file(&archive);
+        giai_nen?;
+    }
+    Ok(())
+}
+
+/// Bung 1 entry khỏi zip "từng binary": tên entry = tên file zip bỏ đuôi
+/// (ffprobe.zip → `ffprobe`), ghi thẳng vào `dir`, gán bit chạy trên unix.
+/// Dùng cho martin-riedl (gói từng binary riêng) — `unpack_ffmpeg` không dùng
+/// được vì nó di chuyển `ffmpeg` trước, entry này không có.
+pub(super) fn bung_zip_entry(zip_path: &Path, dir: &Path) -> Result<()> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(zip_path)?;
+    let mut zip = zip::ZipArchive::new(file)?;
+    let Some(ten) = zip_path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".zip"))
+    else {
+        anyhow::bail!("archive phụ phải là zip từng binary (.zip): {}", zip_path.display());
+    };
+    let mut entry = zip
+        .by_name(ten)
+        .with_context(|| format!("không thấy entry '{ten}' trong {}", zip_path.display()))?;
+    let mut bytes = Vec::with_capacity(entry.size() as usize);
+    entry.read_to_end(&mut bytes)?;
+    let dest = dir.join(ten);
+    std::fs::write(&dest, &bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
+/// Dọn binary lẻ + thư mục tạm sidecar sót lại từ lần tải dở: tới bước tự
+/// tải chắc chắn chưa có CẢ CẶP ffmpeg+ffprobe dùng được (bước 2–3 đã tìm
+/// hết), các file lẻ chỉ có thể là rác của lần thử nguồn trước.
+pub(super) fn don_dep_hong(dir: &Path) {
+    for ten in ["ffmpeg", "ffprobe", "ffplay"] {
+        let mut p = dir.join(ten);
+        if cfg!(windows) {
+            p.set_extension("exe");
+        }
+        let _ = std::fs::remove_file(p);
+    }
+    let _ = std::fs::remove_dir_all(dir.join(ffmpeg_sidecar::download::UNPACK_DIRNAME));
 }
 
 // ---------------------------------------------------------------------------

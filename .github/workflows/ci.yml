@@ -38,12 +38,44 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install ffmpeg
 
-      # Windows: app tự tải sidecar khi thiếu ffmpeg (ffmpeg::ensure_bins);
-      # winget chỉ để test có ffmpeg sẵn như máy người dùng — lỗi cũng không chặn.
-      - name: Cài FFmpeg (Windows)
+      # Windows: runner không có sẵn ffmpeg và bước smoke `--check` bên dưới
+      # cần ffmpeg thật (nhiều test cũng gọi ffmpeg). KHÔNG dựa vào việc app
+      # tự tải sidecar lúc --check: nguồn tải là dịch vụ ngoài — gyan.dev từng
+      # trả 503 cả ngày 11/12/2026 làm job này đỏ. Cài bằng winget (thử 3 lần
+      # — nguồn winget trên runner hay lỗi), dự phòng choco; ghi vào
+      # GITHUB_PATH vì PATH registry đổi lúc cài không tới kịp tiến trình
+      # của các bước sau (đã làm e2e-windows đỏ trước đây).
+      - name: Cài FFmpeg Windows (winget, dự phòng choco)
         if: runner.os == 'Windows'
-        run: winget install --id=Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements
-        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          function Refresh-Path {
+              $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" +
+                          [Environment]::GetEnvironmentVariable("Path", "User")
+          }
+          $haveTools = {
+              [bool](Get-Command ffmpeg -ErrorAction SilentlyContinue) -and
+              [bool](Get-Command ffprobe -ErrorAction SilentlyContinue)
+          }
+          for ($i = 1; $i -le 3 -and -not (& $haveTools); $i++) {
+              winget install --id=Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements
+              Write-Host "winget lần $i : mã thoát $LASTEXITCODE"
+              Refresh-Path
+          }
+          if (-not (& $haveTools)) {
+              choco install ffmpeg -y --no-progress
+              Refresh-Path
+          }
+          if (-not (& $haveTools)) {
+              Write-Error "FFmpeg chưa có trên runner sau winget và choco"
+              exit 1
+          }
+          (Get-Command ffmpeg).Source
+          ffmpeg -version | Select-Object -First 1
+          $ffDir = Split-Path -Parent (Get-Command ffmpeg).Source
+          Add-Content -Path $env:GITHUB_PATH -Value $ffDir
+          Write-Host "Đã thêm vào GITHUB_PATH: $ffDir"
 
       - uses: dtolnay/rust-toolchain@master
         with:
