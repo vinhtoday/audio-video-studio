@@ -11,7 +11,8 @@
       2. --check     : ffmpeg + ffprobe chạy được (in rõ CÓ / KHÔNG CÓ);
                        thiếu thì in luôn hướng dẫn cài (winget) của app.
       3. công cụ     : ffmpeg + ffprobe để tạo media mẫu: lấy từ PATH, không
-                       có thì dùng đúng file app đang dùng (in ở bước 2).
+                       có thì dùng binary cạnh file chạy (app tự tải sidecar
+                       khi --check ở bước 2) hoặc file app đang dùng (in ở bước 2).
       4. media       : ffmpeg tự sinh 1 video + 1 audio mẫu.
       5. server      : chạy nền ở cổng 3011 (RVM_PORT), dữ liệu tạm riêng,
                        không tự mở trình duyệt (RVM_NO_OPEN).
@@ -110,6 +111,25 @@ function Invoke-Native([string]$filePath, [string[]]$arguments) {
             if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { [string]$_ }
         }) -join "`n"
     return [pscustomobject]@{ Code = $code; Text = $text.Trim() }
+}
+
+# Tìm binary ffmpeg/ffprobe để tạo media mẫu / đọc output: ưu tiên PATH,
+# không có thì lần lượt thử (a) đường dẫn in ở bước 2 từ `--check`, (b) cạnh
+# file chạy — khi `--check` chạy, app tự tải sidecar ffmpeg.exe/ffprobe.exe
+# về cùng thư mục exe (xem src/ffmpeg/sidecar.rs), (c) `bin\` cạnh file exe.
+# Trả về đường dẫn đầu tiên tồn tại, hoặc $null.
+function Find-Tool([string]$name, [string]$fromCheck, [string]$exeDir) {
+    $exeName = if ($PSVersionTable.PSVersion.Major -le 5 -or $IsWindows) { "$name.exe" } else { $name }
+    $candidates = @()
+    $cmd = Get-Command $name -ErrorAction SilentlyContinue
+    if ($cmd) { $candidates += $cmd.Source }
+    if ($fromCheck) { $candidates += $fromCheck }
+    $candidates += (Join-Path $exeDir $exeName)
+    $candidates += (Join-Path (Join-Path $exeDir "bin") $exeName)
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) { return $c }
+    }
+    return $null
 }
 
 function Find-Exe([string]$wantExe, [string]$wantDir) {
@@ -237,10 +257,14 @@ try {
         $lines = @($r.Text -split "`n")
         $ff = $lines | Where-Object { $_ -match '^ffmpeg\s+:' } | Select-Object -First 1
         $fp = $lines | Where-Object { $_ -match '^ffprobe\s+:' } | Select-Object -First 1
-        # Dòng dạng `ffmpeg : <đường dẫn> — ffmpeg version N`: lấy đường dẫn
-        # (chỉ dùng ký tự ASCII để so, không phụ thuộc cách tiếng Việt hiển thị).
-        if ($ff -match '^ffmpeg\s+:\s*(.+?)\s+\S+\s+version\s+\S') { $checkFfmpeg = $Matches[1] }
-        if ($fp -match '^ffprobe\s+:\s*(.+?)\s+\S+\s+version\s+\S') { $checkFfprobe = $Matches[1] }
+        # Dòng dạng `ffmpeg : <đường dẫn> — ffmpeg version N`: lấy đường dẫn.
+        # Regex cũ `(.+?)\s+\S+\s+version` bắt nhầm cả dấu "—" vào cuối
+        # đường dẫn → Test-Path sai, fallback không chạy được — đã làm job CI
+        # e2e-windows đỏ (ffmpeg chỉ có cạnh exe do sidecar tự tải, không
+        # trong PATH). Neo vào chính dấu "—": đường dẫn Windows/Linux không
+        # chứa ký tự này nên an toàn.
+        if ($ff -match '^ffmpeg\s+:\s*(.+?)\s*—') { $checkFfmpeg = $Matches[1].Trim() }
+        if ($fp -match '^ffprobe\s+:\s*(.+?)\s*—') { $checkFfprobe = $Matches[1].Trim() }
         # `--check` thoát 0 = sẵn sàng, khác 0 = thiếu công cụ (0.9.0).
         if ($r.Code -eq 0 -and $checkFfmpeg -and $checkFfprobe) {
             $checkOk = $true
@@ -261,13 +285,20 @@ try {
 
     # ---- 3. ffmpeg/ffprobe để tạo media mẫu -------------------------------
     Head "3. ffmpeg / ffprobe cho bước tạo media mẫu"
-    $ffmpegCmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
-    $ffprobeCmd = Get-Command ffprobe -ErrorAction SilentlyContinue
-    $ffmpegPath = if ($ffmpegCmd) { $ffmpegCmd.Source } else { $checkFfmpeg }
-    $ffprobePath = if ($ffprobeCmd) { $ffprobeCmd.Source } else { $checkFfprobe }
-    if ($ffmpegPath -and $ffprobePath -and (Test-Path -LiteralPath $ffmpegPath) -and
-        (Test-Path -LiteralPath $ffprobePath)) {
-        $where = if ($ffmpegCmd) { "trong PATH" } else { "cạnh file chạy, KHÔNG có trong PATH" }
+    # CI Windows: winget cài ffmpeg ở BƯỚC TRƯỚC nhưng PATH mới chỉ có trong
+    # tiến trình của bước đó — bước này là tiến trình mới nên PATH vẫn thiếu.
+    # App đã tự tải sidecar ffmpeg.exe/ffprobe.exe CẠNH FILE CHẠY khi chạy
+    # --check ở bước 2, nên Find-Tool (quét cả thư mục exe) vẫn tìm được.
+    $exeDir = Split-Path -Parent $exePath
+    $ffmpegPath = Find-Tool "ffmpeg" $checkFfmpeg $exeDir
+    $ffprobePath = Find-Tool "ffprobe" $checkFfprobe $exeDir
+    if ($ffmpegPath -and $ffprobePath) {
+        $cmdFfmpeg = Get-Command ffmpeg -ErrorAction SilentlyContinue
+        $where = if ($cmdFfmpeg -and $cmdFfmpeg.Source -eq $ffmpegPath) {
+            "trong PATH"
+        } else {
+            "không trong PATH — dùng binary cạnh file chạy (app tự tải khi --check)"
+        }
         Pass "ffmpeg: $ffmpegPath ($where)"
         Pass "ffprobe: $ffprobePath"
     } else {

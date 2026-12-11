@@ -180,6 +180,14 @@ jobs:
           }
           (Get-Command ffmpeg).Source
           ffmpeg -version | Select-Object -First 1
+          # winget/choco đổi PATH trong REGISTRY — runner (tiến trình cha của
+          # mọi bước) không tự cập nhật env của nó, nên BƯỚC SAU (smoke test,
+          # tiến trình mới) vẫn không thấy ffmpeg qua PATH và đã rơi vào nhánh
+          # "không có ffmpeg để tạo media mẫu". Ghi vào GITHUB_PATH để runner
+          # thêm thư mục ffmpeg vào PATH của mọi bước sau.
+          $ffDir = Split-Path -Parent (Get-Command ffmpeg).Source
+          Add-Content -Path $env:GITHUB_PATH -Value $ffDir
+          Write-Host "Đã thêm vào GITHUB_PATH: $ffDir"
 
       # Bố cục đúng như gói phát hành (scripts/package_release.sh): file chạy +
       # presets_config.json + README.md + LICENSE trong 1 thư mục riêng, để
