@@ -240,7 +240,7 @@ Hệ điều hành      : linux x86_64
 ffmpeg           : /usr/bin/ffmpeg — ...
 ffprobe          : /usr/bin/ffprobe — ...
 Encoder           : CPU (libx264)
-Preset            : 12 (presets_config.json: ...)
+Preset            : 13 (presets_config.json: ...)
 Thư mục dữ liệu   : /path/to/data — đã có
 Cổng / máy chủ    : 127.0.0.1:3000 (RVM_HOST, RVM_PORT)
 ```
