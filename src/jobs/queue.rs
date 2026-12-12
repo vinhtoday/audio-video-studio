@@ -635,7 +635,7 @@ fn recompute_parent(job: &mut Job) {
 
 /// Số preset render song song tối đa. Mỗi ffmpeg x264 tự dùng nhiều luồng CPU
 /// nên K quá lớn chỉ giành CPU nhau: mặc định `ncpu/2`, chặn trong 1..=4.
-/// Ép số cụ thể bằng biến môi trường `RVM_MAX_PARALLEL` (1–8).
+/// Ép số cụ thể bằng biến môi trường `RVM_PART_PARALLEL` (1–4).
 /// K3: số PHẦN của một job render song song (`RVM_PART_PARALLEL`). Mặc định
 /// max(1, số lõi / 4), tối đa 4 — mỗi ffmpeg x264 tự dùng nhiều luồng CPU và
 /// RAM (filter graph + buffer) tăng theo số tiến trình, nên mặc định thấp để

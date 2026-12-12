@@ -274,7 +274,7 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
 
     // 4b. Render từng preset cố định SONG SONG từ chuỗi dùng chung — giới
     //     hạn đồng thời bằng Semaphore (mặc định ncpu/2, tối đa 4; ép bằng
-    //     biến môi trường RVM_MAX_PARALLEL). Mỗi ffmpeg x264 tự dùng nhiều
+    //     biến môi trường RVM_PART_PARALLEL). Mỗi ffmpeg x264 tự dùng nhiều
     //     luồng CPU nên K quá lớn chỉ giành CPU nhau, không nhanh hơn.
     //     B2: preset được chia thì MỖI PHẦN là một task riêng (job con riêng,
     //     cùng semaphore) — video lặp từ đầu chuỗi, audio lấy đúng đoạn.

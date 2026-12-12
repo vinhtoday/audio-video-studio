@@ -155,7 +155,7 @@ RVM_PORT=8080 ./radio-video-merger            # đổi cổng (mặc định 300
 RVM_HOST=0.0.0.0 ./radio-video-merger         # mở cho máy khác trong LAN
                                               # (mặc định 127.0.0.1 — chỉ máy mình)
 RVM_MAX_JOBS=2 ./radio-video-merger           # 2 job chạy cùng lúc (hàng đợi)
-RVM_MAX_PARALLEL=2 ./radio-video-merger       # giới hạn render song song trong 1 job
+RVM_PART_PARALLEL=2 ./radio-video-merger       # số phần render song song trong 1 job
 RVM_FFMPEG_PATH=/path/ffmpeg \
 RVM_FFPROBE_PATH=/path/ffprobe ./radio-video-merger   # ffmpeg đặt chỗ khác
 RVM_DATA_DIR=/path/to/data ./radio-video-merger       # đặt chỗ lưu dữ liệu
@@ -400,7 +400,7 @@ chạy. Từ 0.9.0, `e2e_ui.py`, `e2e_v04.py`, `e2e_viz_wave.py`, `e2e_deep_*.py
 
 **Phát hành** (`.github/workflows/release.yml`) — quy trình:
 
-1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), cập nhật badge + ghi chú bản mới vào mục **Lịch sử phiên bản** trong README (repo chỉ có 1 file tài liệu duy nhất).
+1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), cập nhật badge + ghi chú bản mới vào mục **Lịch sử phiên bản** trong README (tài liệu dự án gồm README.md + SETUP.md; docs/API.md là tham chiếu API).
 2. Commit rồi đẩy tag trùng version: `git tag v0.9.1 && git push origin v0.9.1`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
 3. Workflow build `--release --locked` cho `linux-x64` (ubuntu-24.04), `windows-x64` (windows-2025), `macos-arm64` (macos-15), `macos-x64` (macos-15-intel); mỗi binary qua `--version` + `--check`. `scripts/package_release.sh` đóng gói zip/tar.gz (file chạy + `presets_config.json` + `README.md` + `LICENSE`); gói Linux được giải nén sang thư mục khác và chạy thử (`--check`, `GET /` so khớp `static/index.html`).
 4. GitHub Release `v<version>` tạo với 4 gói + `SHA256SUMS.txt`; nội dung = lời dẫn tới mục *Lịch sử phiên bản* trong README + danh sách commit tự sinh.

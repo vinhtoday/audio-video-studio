@@ -8,7 +8,7 @@
 //!
 //! Job cha chạy nền bằng `tokio::spawn`, các job con render SONG SONG với
 //! giới hạn đồng thời (Semaphore — mặc định ncpu/2, tối đa 4; ép bằng biến
-//! môi trường `RVM_MAX_PARALLEL`) để các ffmpeg không giành CPU lẫn nhau.
+//! môi trường `RVM_PART_PARALLEL`) để các ffmpeg không giành CPU lẫn nhau.
 //! Cancel job cha huỷ token cha → mọi ffmpeg con đang chạy bị kill đồng loạt.
 
 mod cleanup;
