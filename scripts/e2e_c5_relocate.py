@@ -122,7 +122,7 @@ def main():
     rep.check(f"Thư mục dữ liệu   : {exe_dir}" in out, "--check: thư mục dữ liệu = thư mục exe (không phải CWD)", out)
     rep.check(f"presets_config.json: {exe_dir / 'presets_config.json'}" in out,
               "--check: nạp presets_config.json cạnh exe (không phải CWD)", out)
-    rep.check("Preset            : 10" in out, "preset từ file mẫu cạnh exe: 10 (9 builtin + Kênh riêng)")
+    rep.check("Preset            : 13" in out, "preset từ file mẫu cạnh exe: 13 (12 builtin + Kênh riêng)")
     rep.check(not (exe_dir / "library").exists() and not (elsewhere / "library").exists(),
               "--check không tạo thư mục dữ liệu")
     rep.check(r.stderr.strip() == "", "--check không in log info ra (chỉ kết quả)", r.stderr.strip()[:200])
@@ -172,11 +172,11 @@ def main():
     cfg = (exe_dir / "presets_config.json").read_text()
     (exe_dir / "presets_config.json").unlink()
     r = run([str(exe), "--check"], cwd=str(elsewhere))
-    rep.check("Preset            : 9" in r.stdout and "không có — dùng preset mặc định" in r.stdout,
-              "không có file cấu hình → 9 preset builtin", r.stdout)
+    rep.check("Preset            : 12" in r.stdout and "không có — dùng preset mặc định" in r.stdout,
+              "không có file cấu hình → 12 preset builtin", r.stdout)
     (elsewhere / "presets_config.json").write_text(cfg)
     r = run([str(exe), "--check"], cwd=str(elsewhere))
-    rep.check("Preset            : 10" in r.stdout and str(elsewhere / "presets_config.json") in r.stdout,
+    rep.check("Preset            : 13" in r.stdout and str(elsewhere / "presets_config.json") in r.stdout,
               "file cấu hình ở CWD được nạp (hành vi cũ giữ nguyên)", r.stdout)
     (elsewhere / "presets_config.json").unlink()
 
