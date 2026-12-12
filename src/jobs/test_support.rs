@@ -47,6 +47,8 @@ pub(super) fn job_with_children() -> Job {
         seq: 0,
         label: "Xuất video".into(),
         retry: None,
+        resume_skip: None,
+        resume_outputs: None,
         error_kind: JobErrorKind::Render,
     }
 }

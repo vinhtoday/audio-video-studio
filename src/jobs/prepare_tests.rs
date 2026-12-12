@@ -38,11 +38,15 @@ async fn expand_children_moi_phan_mot_job_con() {
 
 #[test]
 fn needs_split_theo_gioi_han_va_audio_only() {
-    assert!(needs_split(&target("reels", Some(90)), 500.0));
-    assert!(!needs_split(&target("reels", Some(90)), 90.0), "vừa giới hạn không chia");
-    assert!(!needs_split(&target("tiktok", Some(0)), 500.0), "0 = không giới hạn");
-    assert!(!needs_split(&target("tiktok", None), 500.0));
-    assert!(!needs_split(&target("audio_only", Some(60)), 500.0), "MP3 không chia");
+    assert!(needs_split(&target("reels", Some(90)), 500.0, 90.0));
+    assert!(!needs_split(&target("reels", Some(90)), 90.0, 90.0), "vừa giới hạn không chia");
+    assert!(!needs_split(&target("tiktok", Some(0)), 500.0, 0.0), "0 = không giới hạn");
+    assert!(!needs_split(&target("tiktok", None), 500.0, 0.0));
+    assert!(!needs_split(&target("audio_only", Some(60)), 500.0, 60.0), "MP3 không chia");
+    // K1: vượt không quá 0.5s (dung sai) → không chia; hơn 0.5s → chia.
+    assert!(!needs_split(&target("reels", Some(90)), 90.4, 90.0), "vượt 0.4s vẫn trong dung sai");
+    assert!(!needs_split(&target("reels", Some(90)), 90.5, 90.0), "đúng giới hạn + 0.5s");
+    assert!(needs_split(&target("reels", Some(90)), 90.6, 90.0), "vượt 0.6s thì chia");
 }
 
 #[test]

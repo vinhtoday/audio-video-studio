@@ -45,17 +45,17 @@
     <div class="hero-steps">
       <a class="hero-step" href="#card-input">
         <span class="hs-no">1</span>
-        <span><span class="hs-t">Tải video &amp; nhạc lên</span>
+        <span><span class="hs-t">Tải video &amp; nhạc lên</span><span class="hs-s">Tải lên</span>
         <span class="hs-d" style="display:block">Kéo–thả file vào ô, sắp xếp thứ tự từng clip và bài nhạc.</span></span>
       </a>
       <a class="hero-step" href="#card-presets">
         <span class="hs-no">2</span>
-        <span><span class="hs-t">Chọn nền tảng cần xuất</span>
+        <span><span class="hs-t">Chọn nền tảng cần xuất</span><span class="hs-s">Nền tảng</span>
         <span class="hs-d" style="display:block">TikTok, Reels, Facebook, YouTube… chọn nhiều cũng được, xuất song song.</span></span>
       </a>
       <a class="hero-step" href="#card-export">
         <span class="hs-no">3</span>
-        <span><span class="hs-t">Bấm “Xuất video”</span>
+        <span><span class="hs-t">Bấm “Xuất video”</span><span class="hs-s">Xuất</span>
         <span class="hs-d" style="display:block">Xem tiến độ, tải từng file hoặc cả zip — xong sẽ vào kho ở cuối trang.</span></span>
       </a>
     </div>
@@ -63,7 +63,9 @@
 </section>
 
 <div class="layout">
-  <!-- ============ 1 CỘT TUYẾN TÍNH: 1→5 + kho ============ -->
+  <!-- ============ 1 cột dưới 1200px; từ 1200px chia 2 cột (K1) ============
+       Trái: Nguồn, Nền tảng, Kiểu. Phải (.side, sticky): Xem trước + Tóm tắt tự động + Xuất.
+       Thứ tự DOM = thứ tự nhìn thấy ở mọi bề rộng. Hàng đợi / Kho: <details> thu gọn mặc định. -->
   <div class="main-col">
 
 <details class="card adv-group cfg-menu" id="card-ctpl">
@@ -171,6 +173,8 @@
         <button class="btn btn-ghost" id="auto-more" type="button" aria-expanded="false" aria-controls="auto-more-list">+ Thêm nền tảng khác ▾</button>
         <div class="preset-grid" id="auto-more-list" hidden></div>
       </div>
+      <!-- K2 (Cơ bản): mỗi nền tảng đang chọn hiện đúng 1 dòng nhỏ "Giới hạn: … [Đổi]". -->
+      <div class="limit-lines basic-only" id="limit-lines"></div>
       <div class="custom-size-row" id="custom-size-row" hidden>
         <label for="custom-w">Tuỳ chỉnh W×H</label>
         <input type="number" id="custom-w" min="16" max="7680" step="2" placeholder="1080" aria-label="Chiều rộng tuỳ chỉnh (pixel)">
@@ -188,6 +192,20 @@
           </div>
           <div class="fast-note split-note" id="split-note-cut">Cắt cụt: bản xuất dừng đúng ở giới hạn của nền tảng (phần sau bị bỏ).</div>
           <div class="fast-note split-note" id="split-note-split" hidden>Chia phần: xuất thành nhiều video nối tiếp, mỗi video ≤ giới hạn. Ưu tiên cắt tại đoạn im lặng gần mốc; xem trước và kéo điểm cắt ở dưới.</div>
+        </div>
+        <!-- K3: chiến lược chia phần — chọn chung cho mọi preset (nhớ trong localStorage). -->
+        <div class="field">
+          <label for="split-strategy">Chiến lược chia phần</label>
+          <select id="split-strategy" aria-label="Chiến lược chia phần">
+            <option value="platform_max" selected>Theo giới hạn từng nền tảng</option>
+            <option value="recommended">Theo mức khuyến nghị (vd Reels 3 phút)</option>
+            <option value="target_minutes">Chia mỗi N phút</option>
+            <option value="none">Không chia — cắt ở giới hạn nền tảng</option>
+          </select>
+        </div>
+        <div class="field" id="split-minutes-row" hidden>
+          <label for="split-target-minutes">Mỗi phần dài (phút, 1–600)</label>
+          <input type="number" id="split-target-minutes" min="1" max="600" step="1" value="5" aria-label="Số phút mỗi phần">
         </div>
         <div id="split-label-opts" hidden>
           <div class="checkbox-row"><input type="checkbox" id="opt-label-enable"> <label for="opt-label-enable">Gắn nhãn “Phần i/n” lên mỗi video</label></div>
@@ -213,62 +231,19 @@
       </div>
       </details>
       <div class="dur-warnings" id="dur-warnings"></div>
-    </div>
-
-    <div class="card" id="card-preview">
-      <div class="sec-head">
-        <div class="sec-no">3</div>
-        <div class="sec-title">Xem trước</div>
-        <div class="sec-hint" id="frame-size-label"></div>
-      </div>
-      <div class="frame-wrap" id="frame-wrap">
-        <video id="preview-video-bg" class="bg" muted playsinline></video>
-        <video id="preview-video" class="main" muted playsinline></video>
-        <div class="ovl ovl-title pos-bottom" id="ovl-title"></div>
-        <div class="ovl ovl-wm pos-bottom_right" id="ovl-wm"></div>
-        <div class="wm-logo-prev pos-bottom_right" id="wm-logo-prev"><img alt=""></div>
-        <div class="safezone-rect" id="safezone-rect"></div>
-        <div class="frame-empty" id="frame-empty">
-          <div class="fe-icon">🎬</div>
-          <div class="fe-title">Chưa có video</div>
-          <div class="fe-sub">Upload clip ở mục 1 — xem trước khung + chữ + watermark tại đây</div>
-        </div>
-      </div>
-      <div class="safezone-note" id="safezone-note">Chọn video để xem trước</div>
-      <div class="field basic-only" id="auto-fx-field">
-        <label for="auto-sound-fx">Hiệu ứng âm thanh</label>
-        <select id="auto-sound-fx">
-          <option value="off" selected>Tắt</option>
-          <option value="wave">Sóng</option>
-          <option value="bars">Thanh</option>
-          <option value="progress">Thanh tiến độ</option>
-        </select>
-        <div class="fast-note">Sóng / thanh chạy theo nhạc. Màu lấy từ màu nhấn của Template kênh (nếu có).</div>
-      </div>
-      <details class="adv-group all-adv" id="pv-frame" open><summary>Chế độ khung &amp; xem trước — Safe-zone, tự chạy, cách lấp khung</summary>
-      <div class="prev-opts">
-        <label><input type="checkbox" id="opt-safezone"> Safe-zone</label>
-        <label><input type="checkbox" id="opt-autoplay" checked> Tự chạy</label>
-      </div>
-      <div class="fit-row" id="fit-row" style="margin-top:12px;">
-        <button class="seg-btn selected" data-fit="cover">Che lấp (crop)</button>
-        <button class="seg-btn" data-fit="pad">Khung đen (pad)</button>
-        <button class="seg-btn" data-fit="blur">Nền blur</button>
-      </div>
+      <!-- K2 (Nâng cao): bảng "Giới hạn nền tảng" — dropdown tier, số phút tuỳ chỉnh, về mặc định. -->
+      <details class="adv-group all-adv" id="pg-limits">
+        <summary>Giới hạn nền tảng</summary>
+        <p class="fast-note">Giới hạn cứng theo loại tài khoản của từng nền tảng. Chọn mức (tier) hoặc nhập số phút riêng (0 = không giới hạn) — lưu vào settings.json của máy, áp cho mọi lần xuất sau.</p>
+        <div class="limits-table" id="limits-table"></div>
       </details>
-      <div class="stats-strip" style="margin-top:14px;">
-        <div class="stat"><div class="s-val" id="stat-clips">0</div><div class="s-label">Clip</div></div>
-        <div class="stat"><div class="s-val" id="stat-duration">0:00</div><div class="s-label">Tổng chuỗi</div></div>
-        <div class="stat"><div class="s-val" id="stat-audio">0:00</div><div class="s-label">Audio</div></div>
-        <div class="stat"><div class="s-val" id="stat-presets">0</div><div class="s-label">Preset chọn</div></div>
-      </div>
     </div>
 
     <div class="card" id="card-overlay">
       <div class="sec-head">
-        <div class="sec-no">4</div>
+        <div class="sec-no">3</div>
         <div class="sec-title">Lớp chữ &amp; âm thanh — tuỳ chọn</div>
-        <div class="sec-hint">mặc định tắt · xem trước trực tiếp ở bước 3</div>
+        <div class="sec-hint">mặc định tắt · xem trước trực tiếp ở bước 4</div>
       </div>
       <div class="tab-row" id="ovl-tabs">
         <button class="tab-btn selected" data-tab="text">Chữ overlay</button>
@@ -763,93 +738,159 @@
       </div>
     </div>
 
-    <div class="card export-card" id="card-export">
-      <div class="sec-head">
-        <div class="sec-no">5</div>
-        <div class="sec-title">Xuất video</div>
-        <div class="sec-hint" id="export-hint">cần ít nhất 1 video + audio + 1 preset</div>
-      </div>
-      <div class="field full" id="output-name-field" style="margin-bottom:10px;">
-        <label for="opt-name">Tên sản phẩm / tên file</label>
-        <input type="text" id="opt-name" placeholder="VD: Kem chống nắng — để trống thì đặt tên mặc định" maxlength="120" autocomplete="off">
-        <div class="file-badge" id="name-preview" style="background:rgba(99,102,241,.08);color:var(--accent);white-space:normal;"></div>
-        <details class="adv-group all-adv" id="eg-name" open><summary>Mẫu đặt tên, thẻ, bỏ dấu</summary>
-        <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:.8rem;">
-          <input type="checkbox" id="opt-name-strip" style="vertical-align:-2px;">Bỏ dấu tiếng Việt (Kem chống nắng → Kem-chong-nang)
-        </label>
-        <!-- C2: mẫu đặt tên {ten} {preset} {ngay} {phan} — trống hoặc {ten} = đặt tên như cũ. -->
-        <label for="opt-name-pattern" style="display:block;margin-top:10px;">Mẫu đặt tên file</label>
-        <input type="text" id="opt-name-pattern" placeholder="{ten}" maxlength="120" autocomplete="off" aria-describedby="name-pattern-hint" style="font-family:ui-monospace,Menlo,monospace;">
-        <div class="name-tokens" id="name-tokens"><span>Thẻ:</span></div>
-        <div class="fast-note adv-only" id="name-pattern-hint">Để trống hoặc {ten} = đặt tên như cũ (chỉ Tên sản phẩm). VD {ten}_{ngay} → Kem-chong-nang_2026-12-01.mp4 · {ten}_phan{phan} → Kem-chong-nang_phan1.mp4</div>
+    <div class="side">
+      <!-- .side-in dính theo cuộn nhưng CHỈ trong vùng grid của .side (kết
+           thúc trước hàng Hàng đợi / Kho) — thẻ dưới không bị cột phải đè. -->
+      <div class="side-in">
+      <div class="card" id="card-preview">
+        <div class="sec-head">
+          <div class="sec-no">4</div>
+          <div class="sec-title">Xem trước</div>
+          <div class="sec-hint" id="frame-size-label"></div>
+        </div>
+        <div class="frame-wrap" id="frame-wrap">
+          <video id="preview-video-bg" class="bg" muted playsinline></video>
+          <video id="preview-video" class="main" muted playsinline></video>
+          <div class="ovl ovl-title pos-bottom" id="ovl-title"></div>
+          <div class="ovl ovl-wm pos-bottom_right" id="ovl-wm"></div>
+          <div class="wm-logo-prev pos-bottom_right" id="wm-logo-prev"><img alt=""></div>
+          <div class="safezone-rect" id="safezone-rect"></div>
+          <div class="frame-empty" id="frame-empty">
+            <div class="fe-icon">🎬</div>
+            <div class="fe-title">Chưa có video</div>
+            <div class="fe-sub">Upload clip ở mục 1 — xem trước khung + chữ + watermark tại đây</div>
+          </div>
+        </div>
+        <div class="safezone-note" id="safezone-note">Chọn video để xem trước</div>
+        <div class="field basic-only" id="auto-fx-field">
+          <label for="auto-sound-fx">Hiệu ứng âm thanh</label>
+          <select id="auto-sound-fx">
+            <option value="off" selected>Tắt</option>
+            <option value="wave">Sóng</option>
+            <option value="bars">Thanh</option>
+            <option value="progress">Thanh tiến độ</option>
+          </select>
+          <div class="fast-note">Sóng / thanh chạy theo nhạc. Màu lấy từ màu nhấn của Template kênh (nếu có).</div>
+        </div>
+        <details class="adv-group all-adv" id="pv-frame" open><summary>Chế độ khung &amp; xem trước — Safe-zone, tự chạy, cách lấp khung</summary>
+        <div class="prev-opts">
+          <label><input type="checkbox" id="opt-safezone"> Safe-zone</label>
+          <label><input type="checkbox" id="opt-autoplay" checked> Tự chạy</label>
+        </div>
+        <div class="fit-row" id="fit-row" style="margin-top:12px;">
+          <button class="seg-btn selected" data-fit="cover">Che lấp (crop)</button>
+          <button class="seg-btn" data-fit="pad">Khung đen (pad)</button>
+          <button class="seg-btn" data-fit="blur">Nền blur</button>
+        </div>
         </details>
-      </div>
-      <!-- C3: xem thử 10 giây — đúng chuỗi filter bản xuất ở khung 540, preset ultrafast; file tạm không vào kho, tự xoá sau 10 phút. -->
-      <div class="field full adv-only" id="preview-field" style="margin-bottom:10px;">
-        <label for="opt-preview-start">Xem thử 10 giây — bắt đầu từ giây</label>
-        <div class="preview-row">
-          <input type="number" id="opt-preview-start" min="0" step="1" value="0" aria-describedby="preview-hint">
-          <select id="opt-preview-preset" aria-label="Preset dùng cho bản xem thử"></select>
-          <button class="btn btn-ghost" id="btn-preview" type="button" disabled>👁 Xem thử 10 giây</button>
+        <div class="stats-strip" style="margin-top:14px;">
+          <div class="stat"><div class="s-val" id="stat-clips">0</div><div class="s-label">Clip</div></div>
+          <div class="stat"><div class="s-val" id="stat-duration">0:00</div><div class="s-label">Tổng chuỗi</div></div>
+          <div class="stat"><div class="s-val" id="stat-audio">0:00</div><div class="s-label">Audio</div></div>
+          <div class="stat"><div class="s-val" id="stat-presets">0</div><div class="s-label">Preset chọn</div></div>
         </div>
-        <div class="fast-note" id="preview-hint">Render đúng chuỗi filter của bản xuất (khung, chữ, phụ đề, watermark, visualizer, thanh tiến độ, nhạc nền) ở độ phân giải thấp. Bản xem thử không vào kho video và tự xoá sau 10 phút.</div>
       </div>
-      <section class="auto-summary" id="auto-summary" aria-labelledby="auto-summary-head">
-        <div class="as-head">
-          <span class="as-ico" aria-hidden="true">✨</span>
-          <h3 id="auto-summary-head">Tóm tắt tự động</h3>
-          <span class="as-sub">app đã tự quyết định những việc này — bấm “Đổi” để chỉnh</span>
+
+      <div class="card export-card" id="card-export">
+        <div class="sec-head">
+          <div class="sec-no">5</div>
+          <div class="sec-title">Xuất video</div>
+          <div class="sec-hint" id="export-hint">cần ít nhất 1 video + audio + 1 preset</div>
         </div>
-        <ul class="as-list" id="auto-summary-list"></ul>
-      </section>
-      <div class="export-actions">
-        <button class="btn btn-primary" id="btn-export" disabled>🚀 Xuất video</button>
-        <button class="btn btn-ghost" id="btn-cancel" style="display:none;">Huỷ</button>
-        <a class="btn btn-success" id="btn-download-zip" download style="display:none;">⬇ Tải xuống — zip</a>
-      </div>
-      <div class="progress-wrap" id="progress-wrap" role="status" aria-live="polite">
-        <div class="progress-top">
-          <div class="progress-label" id="progress-label">Đang xử lý… 0%</div>
-          <div class="progress-pct" id="progress-pct">0%</div>
+        <div class="field full" id="output-name-field" style="margin-bottom:10px;">
+          <label for="opt-name">Tên sản phẩm / tên file</label>
+          <input type="text" id="opt-name" placeholder="VD: Kem chống nắng — để trống thì đặt tên mặc định" maxlength="120" autocomplete="off">
+          <div class="file-badge" id="name-preview" style="background:rgba(99,102,241,.08);color:var(--accent);white-space:normal;"></div>
+          <details class="adv-group all-adv" id="eg-name" open><summary>Mẫu đặt tên, thẻ, bỏ dấu</summary>
+          <label style="display:flex;align-items:center;gap:6px;margin-top:6px;font-size:.8rem;">
+            <input type="checkbox" id="opt-name-strip" style="vertical-align:-2px;">Bỏ dấu tiếng Việt (Kem chống nắng → Kem-chong-nang)
+          </label>
+          <!-- C2: mẫu đặt tên {ten} {preset} {ngay} {phan} — trống hoặc {ten} = đặt tên như cũ. -->
+          <label for="opt-name-pattern" style="display:block;margin-top:10px;">Mẫu đặt tên file</label>
+          <input type="text" id="opt-name-pattern" placeholder="{ten}" maxlength="120" autocomplete="off" aria-describedby="name-pattern-hint" style="font-family:ui-monospace,Menlo,monospace;">
+          <div class="name-tokens" id="name-tokens"><span>Thẻ:</span></div>
+          <div class="fast-note adv-only" id="name-pattern-hint">Để trống hoặc {ten} = đặt tên như cũ (chỉ Tên sản phẩm). VD {ten}_{ngay} → Kem-chong-nang_2026-12-01.mp4 · {ten}_phan{phan} → Kem-chong-nang_phan1.mp4</div>
+          </details>
         </div>
-        <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
-        <div class="child-list" id="child-list"></div>
-        <div class="job-encoder" id="job-encoder"></div>
+        <!-- C3: xem thử 10 giây — đúng chuỗi filter bản xuất ở khung 540, preset ultrafast; file tạm không vào kho, tự xoá sau 10 phút. -->
+        <div class="field full adv-only" id="preview-field" style="margin-bottom:10px;">
+          <label for="opt-preview-start">Xem thử 10 giây — bắt đầu từ giây</label>
+          <div class="preview-row">
+            <input type="number" id="opt-preview-start" min="0" step="1" value="0" aria-describedby="preview-hint">
+            <select id="opt-preview-preset" aria-label="Preset dùng cho bản xem thử"></select>
+            <button class="btn btn-ghost" id="btn-preview" type="button" disabled>👁 Xem thử 10 giây</button>
+          </div>
+          <div class="fast-note" id="preview-hint">Render đúng chuỗi filter của bản xuất (khung, chữ, phụ đề, watermark, visualizer, thanh tiến độ, nhạc nền) ở độ phân giải thấp. Bản xem thử không vào kho video và tự xoá sau 10 phút.</div>
+        </div>
+        <section class="auto-summary" id="auto-summary" aria-labelledby="auto-summary-head">
+          <div class="as-head">
+            <span class="as-ico" aria-hidden="true">✨</span>
+            <h3 id="auto-summary-head">Tóm tắt tự động</h3>
+            <span class="as-sub">app đã tự quyết định những việc này — bấm “Đổi” để chỉnh</span>
+          </div>
+          <ul class="as-list" id="auto-summary-list"></ul>
+        </section>
+        <!-- K3: hộp ước tính trước khi xuất — số phần, dung lượng, thời gian, đĩa trống. -->
+        <div class="estimate-box" id="export-estimate" hidden></div>
+        <div class="export-actions">
+          <button class="btn btn-primary" id="btn-export" disabled>🚀 Xuất video</button>
+          <button class="btn btn-ghost" id="btn-cancel" style="display:none;">Huỷ</button>
+          <a class="btn btn-success" id="btn-download-zip" download style="display:none;">⬇ Tải xuống — zip</a>
+        </div>
+        <div class="progress-wrap" id="progress-wrap" role="status" aria-live="polite">
+          <div class="progress-top">
+            <div class="progress-label" id="progress-label">Đang xử lý… 0%</div>
+            <div class="progress-pct" id="progress-pct">0%</div>
+          </div>
+          <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+          <div class="child-list" id="child-list"></div>
+          <div class="job-encoder" id="job-encoder"></div>
+        </div>
+        <div class="error-box" id="error-box" role="alert" aria-live="polite"></div>
       </div>
-      <div class="error-box" id="error-box" role="alert" aria-live="polite"></div>
-    </div>
-    <div class="card" id="card-queue">
-      <div class="sec-head">
-        <div class="sec-no" style="background:rgba(251,191,36,.12);color:var(--warn);border-color:rgba(251,191,36,.3);">⏳</div>
-        <div class="sec-title">Hàng đợi</div>
-        <button class="lib-head-btn" id="queue-cancel-all" type="button" style="display:none;">✖ Huỷ tất cả</button>
       </div>
-      <div class="queue-hint" id="queue-hint">Đang tải hàng đợi…</div>
-      <div class="queue-list" id="queue-list"></div>
     </div>
 
-    <div class="card" id="card-library">
-      <div class="sec-head">
+    <details class="card fold-card" id="card-queue">
+      <summary class="sec-head">
+        <div class="sec-no" style="background:rgba(251,191,36,.12);color:var(--warn);border-color:rgba(251,191,36,.3);">⏳</div>
+        <div class="sec-title">Hàng đợi</div>
+        <span class="sec-count" id="queue-count"></span>
+        <button class="lib-head-btn" id="queue-cancel-all" type="button" style="display:none;">✖ Huỷ tất cả</button>
+        <span class="flex-spacer" aria-hidden="true"></span>
+      </summary>
+        <div class="fold-body">
+          <div class="queue-hint" id="queue-hint">Đang tải hàng đợi…</div>
+          <div class="queue-list" id="queue-list"></div>
+        </div>
+    </details>
+
+    <details class="card fold-card" id="card-library">
+      <summary class="sec-head">
         <div class="sec-no" style="background:rgba(45,212,191,.12);color:var(--teal);border-color:rgba(45,212,191,.3);">📼</div>
         <div class="sec-title">Kho video đã xuất</div>
+        <span class="sec-count" id="lib-count"></span>
         <button class="lib-head-btn" id="lib-refresh" type="button">↻ Làm mới</button>
-      </div>
-      <div id="lib-storage" class="lib-storage adv-only">
-        <div class="lib-storage-row">
-          <span id="lib-usage-text">Đang tải dung lượng kho…</span>
-          <span class="lib-storage-tools">
-            <label for="lib-max-gb" style="white-space:nowrap;">Giới hạn</label>
-            <input type="number" id="lib-max-gb" min="1" max="500" step="1" style="width:64px;"> GB
-            <button class="lib-head-btn" id="lib-save-limit" type="button">Lưu</button>
-            <button class="lib-head-btn" id="lib-cleanup" type="button">🧹 Dọn ngay</button>
-          </span>
+        <span class="flex-spacer" aria-hidden="true"></span>
+      </summary>
+        <div class="fold-body">
+          <div id="lib-storage" class="lib-storage adv-only">
+            <div class="lib-storage-row">
+              <span id="lib-usage-text">Đang tải dung lượng kho…</span>
+              <span class="lib-storage-tools">
+                <label for="lib-max-gb" style="white-space:nowrap;">Giới hạn</label>
+                <input type="number" id="lib-max-gb" min="1" max="500" step="1" style="width:64px;"> GB
+                <button class="lib-head-btn" id="lib-save-limit" type="button">Lưu</button>
+                <button class="lib-head-btn" id="lib-cleanup" type="button">🧹 Dọn ngay</button>
+              </span>
+            </div>
+            <div class="lib-storage-bar"><div class="lib-storage-fill" id="lib-usage-fill"></div></div>
+            <div class="lib-storage-warn" id="lib-usage-warn" hidden></div>
+          </div>
+          <div class="lib-list" id="lib-list"></div>
+          <button class="btn btn-ghost basic-only" id="auto-lib-all" type="button" hidden aria-expanded="false">Xem tất cả</button>
         </div>
-        <div class="lib-storage-bar"><div class="lib-storage-fill" id="lib-usage-fill"></div></div>
-        <div class="lib-storage-warn" id="lib-usage-warn" hidden></div>
-      </div>
-      <div class="lib-list" id="lib-list"></div>
-      <button class="btn btn-ghost basic-only" id="auto-lib-all" type="button" hidden aria-expanded="false">Xem tất cả</button>
-    </div>
+    </details>
 
   </div>
 </div>

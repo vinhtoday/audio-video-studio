@@ -3,7 +3,7 @@
 **Ghép audio radio vào video và xuất đồng loạt cho mọi nền tảng — TikTok, Reels, YouTube Shorts, Facebook, Instagram, Threads, X — chỉ bằng 1 cú bấm.**
 
 [![CI](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-0.9.0-6366f1)](https://github.com/vinhtoday/audio-video-studio/releases)
+[![Release](https://img.shields.io/badge/release-0.9.1-6366f1)](https://github.com/vinhtoday/audio-video-studio/releases)
 [![Downloads](https://img.shields.io/badge/tải-Windows%20%7C%20macOS%20%7C%20Linux-0ea5e9)](https://github.com/vinhtoday/audio-video-studio/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-334155)](LICENSE)
 
@@ -16,7 +16,7 @@ Web app chạy local (Rust + Axum + FFmpeg): **tải bản chạy sẵn** về (
 | Nhóm | Chi tiết |
 | --- | --- |
 | 🎬 **Ghép video + audio** | Nhiều clip, kéo–thả sắp thứ tự. Nhiều file audio nối tiếp. Chuỗi video **tự lặp** cho hết bài nhạc, cắt đúng thời lượng audio, bỏ tiếng gốc. |
-| 📱 **9 preset nền tảng** | TikTok 9:16, Facebook Feed 4:5, Facebook/YouTube 16:9, Instagram 1:1, Threads 4:5, X 16:9, giữ nguyên gốc, tuỳ chỉnh W×H, **tách âm thanh MP3**. Chọn nhiều → **render song song**. |
+| 📱 **12 preset builtin** (+ preset thêm từ `presets_config.json`) | TikTok 9:16, Facebook Feed 4:5, Facebook/YouTube 16:9, Instagram 1:1, Threads 4:5, X 16:9, **Instagram Reels / YouTube Shorts / Facebook Reels 9:16 (mới)**, giữ nguyên gốc, tuỳ chỉnh W×H, **tách âm thanh MP3**. Chọn nhiều → **render song song**. Mỗi preset có **tier giới hạn theo tài khoản** (TikTok 3–60 phút, X miễn phí/Premium…) và **mức khuyến nghị** (Reels 3 phút) — chọn ở bảng "Giới hạn nền tảng", lưu trong `settings.json`. |
 | 🎵 **Tách âm thanh (MP3)** | Preset cuối trong danh sách: xuất **MP3 320 kbps / 44,1 kHz stereo** từ audio đã ghép (áp dụng âm lượng + fade-out), không kèm video. Chỉ chọn mỗi preset này thì **không cần upload video**. Kết hợp với preset video → zip chứa cả `.mp3` + `.mp4`; tên file `<tên>_audio_only.mp3` theo quy tắc "Tên sản phẩm". |
 | 🔀 **Chuyển cảnh** | xfade giữa các clip: fade / smoothleft / circleopen / dissolve, thời lượng 0–1s. |
 | 🎞️ **3 chế độ khớp khung** | Che lấp (crop) · viền đen (pad) · nền mờ (blur). |
@@ -33,6 +33,7 @@ Web app chạy local (Rust + Axum + FFmpeg): **tải bản chạy sẵn** về (
 | 🌗 **Giao diện** | Dark/Light theo hệ điều hành, responsive từ 375px, tiếng Việt, **1 luồng tuyến tính 5 bước** (Nguồn → Nền tảng → Xem trước → Tuỳ chọn → Xuất) + kho video ở cuối — chỉ đúng 1 nút Xuất trên toàn trang. |
 | ✨ **Giao diện v2** | Làm mới theo phong cách uiverse.io / lucianlabs UX/UI: nền aurora trôi, card thuỷ tinh viền gradient, nút Xuất có viền sáng quay + ripple, nhóm pill có **con trỏ trượt**, **checkbox → công tắc**, thanh kéo phát sáng, vùng thả file viền gradient, chip preset viền gradient, toast thuỷ tinh có thanh thời gian (dừng khi rê chuột), modal nảy vào. JS thêm: theo dõi **3 bước ở hero** (tick khi xong), nghe thử audio ngay trong thẻ (mini player), nút **về đầu trang**, tooltip, phím tắt **Ctrl/⌘ + Enter** để xuất, nút Xuất chuyển **đang chạy → xong** kèm pháo giấy, đếm ký tự tên sản phẩm, card hiện dần khi cuộn. Mọi hiệu ứng tắt khi hệ chọn giảm chuyển động; theme sáng/tối đều được chỉnh riêng. |
 | ✂️ **Tự chia phần** (B2) | Audio dài hơn `max_duration_sec` của preset: chọn **Cắt cụt** (hành vi cũ, mặc định) hoặc **Chia phần**. Chia thành **số phần tối thiểu**, dài gần đều nhau, **ưu tiên cắt tại đoạn im lặng** (`silencedetect`, trong ±15% độ dài phần), không phần vượt giới hạn, không phần ngắn hơn 5s. Mỗi phần là **một job con riêng** (tiến độ / huỷ / tải riêng), audio lấy đúng đoạn, video lặp từ đầu, fade-in 0.15s / fade-out 0.3s ở điểm cắt. Tên `<tên>_phan1.mp4`… (nhiều preset: `<tên>_<preset>_phan1.mp4`), zip gom vào thư mục từng preset. Tuỳ chọn gắn nhãn **"Phần i/n"** (vị trí, cỡ, màu; mặc định tắt). UI cảnh báo "Audio 8:20 > 3:00 → sẽ chia thành 3 phần", xem trước các điểm cắt trên thanh thời gian, **kéo tay từng điểm** hoặc dùng phím mũi tên (Shift = 5s); chế độ chia và tuỳ chọn nhãn được ghi nhớ. |
+| ⏱️ **Audio vài giây tới vài giờ** (K3) | **4 chiến lược chia**: theo giới hạn từng nền tảng (mặc định) · theo mức khuyến nghị · mục tiêu N phút (1–600) · **không chia** (xác nhận nền tảng bị vượt). **Hộp ước tính trước khi xuất**: số phần + dung lượng + thời gian theo tốc độ đã đo + đĩa trống; chưa có số đo (job đầu) thì nút **Đo nhanh 3s** render mẫu đúng thông số phổ biến để có ước tính ngay (`POST /api/render-stats/probe`). Cảnh báo > 20 phần / > 2 giờ; **từ chối** khi đĩa trống < 1,3× ước tính. Job chia phần ghi `parts.json` — sau huỷ/lỗi bấm **"Tiếp tục các phần chưa xong"** chỉ render phần dở (phần xong kiểm bằng ffprobe rồi bỏ qua; input đổi → 400). Zip tải nhiều file **nén stream từ đĩa** + ZIP64, không dựng trong RAM; ≥ 10 phần tên đệm số 0 (`_phan01`…). Phần render **song song** (`RVM_PART_PARALLEL`); dò im lặng **cache theo hash nội dung** nên audio dài chỉ dò một lần. |
 | 🔁 **Loop mượt** (B4) | Khi chuỗi video ngắn hơn audio phải lặp: **crossfade tại điểm nối** `loop_crossfade_sec` (0 = tắt, mặc định **0.5s**, thanh kéo 0–2s). Gọi chuỗi đã ghép là C dài D: dựng **đơn vị lặp** `U = xfade(C[f:D], C[0:f], fade, f, offset = D − 2f)` dài `D − f` rồi lặp U (`-stream_loop -1`) cho hết audio — khung cuối của U nối liền khung đầu của U, không còn "nhảy" cảnh. Điều kiện `D ≥ 2f + 0.5`: không đủ thì **tự giảm f**, chuỗi dưới 1s thì **tắt crossfade** và báo trên UI. Đơn vị lặp dựng thành một pass riêng nên mọi chế độ khung (crop/pad/blur) và xfade giữa các clip đều được áp trước, còn chữ / watermark / visualizer **vẽ sau khi lặp** nên không bị crossfade; mỗi phần khi chia phần (B2) tự lặp lại từ đầu. `f` được **làm tròn theo số khung nguyên** (fade kết thúc sớm đúng 1 khung) để điểm nối không còn phần dư blend và không bị trùng/mất khung. |
 | ✂️ **Trim audio** (B4) | Mỗi file audio có **2 tay kéo trên dạng sóng** (`decodeAudioData` vẽ canvas; chuột / cảm ứng / bàn phím ← → ±0.1s, Shift ±1s, Home/End) và 2 ô nhập `mm:ss.s`; **Nghe thử đoạn**, **Đặt lại**, **Cắt im lặng đầu/cuối** (`POST /api/audio-silence`, `silencedetect` chạy trong `spawn_blocking`). Server áp `atrim` + `asetpts` **trước khi nối**, fade-in 0.15s / fade-out 0.3s tại điểm trim (không fade khi trim sát mép file gốc), và **mọi tính toán độ dài** (lặp, chia phần, cảnh báo giới hạn, `-t`) dùng độ dài sau trim. Payload `audio_trim: [{index, start, end}]` theo **thứ tự file**; đổi file là mất trim cũ. Hợp lệ hoá trả 400 rõ ràng: `start < end`, trong `[0, duration]`, tối thiểu 1 giây. File > 200MB (hoặc > 90 phút) bỏ qua vẽ sóng, chỉ nhập số. |
 
@@ -46,6 +47,8 @@ Web app chạy local (Rust + Axum + FFmpeg): **tải bản chạy sẵn** về (
 - Preset thêm/sửa bằng `presets_config.json` — **không cần build lại**.
 
 ![Giao diện sáng](docs/screenshot-light.png)
+
+> 📦 **Cài đặt / triển khai:** hướng dẫn từng bước cho Windows, macOS, Linux, build từ source, cấu hình, kiểm tra và khắc phục sự cố nằm ở [SETUP.md](SETUP.md). README này là tài liệu tổng hợp: tính năng, kiến trúc, API, kiểm thử, lịch sử phiên bản.
 
 ## 🚀 Chạy app
 
@@ -86,14 +89,14 @@ Kiểm tra máy đã sẵn sàng chưa (không tạo thư mục, không mở tr�
 ```
 
 ```text
-Radio Video Studio 0.9.0 — kiểm tra cài đặt
+Radio Video Studio 0.9.1 — kiểm tra cài đặt
 Hệ điều hành      : linux x86_64
 File chạy         : /opt/radio-video-studio/radio-video-merger
 ffmpeg           : /usr/bin/ffmpeg — ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
 ffprobe          : /usr/bin/ffprobe — ffprobe version 7.1.5-0+deb13u1 Copyright (c) 2007-2026 the FFmpeg developers
 Encoder           : CPU (libx264)
 Encoder tự động   : CPU (libx264)
-Preset            : 10 (presets_config.json: /opt/radio-video-studio/presets_config.json)
+Preset            : 13 (presets_config.json: /opt/radio-video-studio/presets_config.json)
 Thư mục dữ liệu   : /opt/radio-video-studio — đã có
 Kho video         : tối đa 5 GB / 200 file (RVM_LIBRARY_MAX_GB, RVM_LIBRARY_MAX_FILES)
 Hàng đợi          : tối đa 1 job chạy cùng lúc (RVM_MAX_JOBS)
@@ -137,7 +140,8 @@ Sau khi cài, **mở cửa sổ terminal mới** để PATH cập nhật rồi c
 | `RVM_LIBRARY_MAX_GB` | `5` (hoặc giá trị đã lưu trong UI) | Giới hạn dung lượng kho video, 1–500 GB; ghi đè UI. Ngoài khoảng → bỏ qua + cảnh báo log. |
 | `RVM_LIBRARY_MAX_FILES` | `200` (hoặc UI) | Giới hạn số file kho, 10–5000. |
 | `RVM_MAX_JOBS` | `1` | Số job chạy cùng lúc, 1–4. Vượt 4 → kẹp về 4; giá trị sai → 1 (kèm cảnh báo log). |
-| `RVM_MAX_PARALLEL` | `ncpu/2`, tối đa 4 | Số job con (preset) render song song trong 1 job. |
+| `RVM_PART_PARALLEL` | `max(1, ncpu/4)`, tối đa 4 | Số PHẦN render song song trong 1 job. Mỗi ffmpeg dùng nhiều luồng CPU + RAM tăng theo tiến trình — mặc định thấp để máy ít RAM không bị swap. |
+| `RVM_MAX_UPLOAD_GB` | `8` | Trần tổng dung lượng upload (multipart). Vượt → 413 với thông báo rõ. 1–512 GB. |
 | `RVM_FFMPEG_PATH` / `RVM_FFPROBE_PATH` | — | Đường dẫn ffmpeg/ffprobe đặt chỗ khác; phải đặt **cả hai** và file phải tồn tại. |
 | `RUST_LOG` | `radio_video_merger=info` | Bộ lọc log, vd `debug`, `radio_video_merger=debug`. |
 | `RVM_FAKE_GPU_ENCODERS` | — | **Chỉ để test** trên máy không GPU: giả bộ dò thấy encoder (vd `h264_nvenc`). |
@@ -238,20 +242,42 @@ clips   →  [1] chuẩn hoá từng clip (áp rotation, W×H, fps, yuv420p, -an
        →  [4] -stream_loop -1 (U hoặc C) + audio radio + volume/fade + -t <audio_dur> + burn overlay (SAU khi lặp)
 ```
 
-| File | Trách nhiệm |
+| File / thư mục | Trách nhiệm |
 | --- | --- |
-| `src/main.rs` | Khởi động, graceful shutdown (kill ffmpeg, dọn workspace). |
-| `src/routes.rs` | HTTP API + stream Range + library + multipart streaming xuống đĩa. |
-| `src/jobs.rs` | Job cha (1 upload) → job con (1 preset), semaphore song song, ASR autosub, cleanup. |
-| `src/ffmpeg.rs` | Xây lệnh ffmpeg/ffprobe — hàm thuần, unit test từng preset × fit mode, đơn vị lặp crossfade (`loop_unit_filter`, `loop_crossfade_sec`), chuỗi trim audio (`trim_filter_chain`, `build_audio_merge_args`). |
-| `src/split.rs` | Chia phần (B2): tính kế hoạch phần, dò điểm im lặng (`silencedetect`, dùng chung cho "Cắt im lặng đầu/cuối"). |
-| `src/textover.rs` | drawtext / subtitles / watermark — biên filter, escape an toàn, safe-zone. |
-| `src/presets.rs` | 9 preset builtin + override/thêm từ `presets_config.json`. |
-| `src/zipwriter.rs` | Zip writer "stored" tự viết (CRC32, local header, central dir). |
-| `src/fontconfig.rs` | Liệt kê font hệ thống + sinh fonts.conf cho ffmpeg. |
+| `src/main.rs` | Khởi động, bind cổng, graceful shutdown (kill ffmpeg, dọn workspace). |
+| `src/cli.rs` | CLI headless: `--check`, `--version`, render từ `project.json`, mã thoát 1/2/130. |
+| `src/jobs/` | Job cha → job con: `model.rs` (schema + validate), `prepare.rs` (ghép/trim/ASR/chia), `run.rs` (chạy + resume), `queue.rs` (hàng đợi, tiến độ, huỷ), `filters.rs` (lệnh render từng preset), `post.rs` (zip + lưu kho), `cleanup.rs`, `srt.rs`, `manifest.rs` (`parts.json`). |
+| `src/routes/` | HTTP API: `jobs.rs`, `staging.rs` (nhận multipart + tạo job), `validate.rs`, `library.rs`, `settings.rs`, `misc.rs`, `projects.rs`, `templates.rs`, `asr.rs`, `project_inputs.rs`. |
+| `src/ffmpeg/` | `args.rs` (lệnh ffmpeg thuần), `audio.rs`, `probe.rs`, `progress.rs`, `sidecar.rs` (tự tải ffmpeg + chạy), `video.rs`. |
+| `src/split.rs` | Chia phần (B2/K3): kế hoạch phần, dò điểm im lặng (`silencedetect`), cache theo hash nội dung. |
+| `src/renderstats.rs` | Đo tốc độ render, ước tính số phần/dung lượng/thời gian, kiểm đĩa trống, phép đo nhanh 3 s. |
+| `src/zipwriter.rs` | Zip "stored" tự viết: stream từ đĩa 64 KiB, CRC32, ZIP64. |
+| `src/presets.rs` | 12 preset builtin (kèm tier giới hạn + mức khuyến nghị) + override/thêm từ `presets_config.json`. |
+| `src/storage.rs` | Kho video, giới hạn dung lượng/số file, dọn cũ nhất, `settings.json`. |
+| `src/textover/` | drawtext / subtitles / watermark — biên filter, escape an toàn, safe-zone, font. |
+| `src/project/` | `project.json`, kho dự án, validate, CLI render. |
 | `static/index.html` | Khung HTML của UI (chỉ markup — không còn CSS/JS nội tuyến). |
-| `static/css/` | 4 file CSS nối tiếp đúng thứ tự gốc (base → layout → components → theme) — ghép lại bằng đúng CSS cũ. |
-| `static/js/` | 20 module ES (api, ui, state, presets, split, clips, trim, preview, mix, templates, export, projects, queue, overlay, post, fonts, library, main, ux…), mỗi module ≤ 400 dòng; nhúng qua bảng tài nguyên trong binary, phục vụ ở `/static/…`. |
+| `static/css/` | 4 file CSS nối tiếp đúng thứ tự gốc (base → layout → components → theme) + `auto.css`. |
+| `static/js/` | 25 module ES (api, ui, state, presets, split, clips, trim, preview, mix, templates, export, projects, queue, overlay, post, fonts, library, main, ux…), mỗi module ≤ 400 dòng; nhúng qua bảng tài nguyên trong binary, phục vụ ở `/static/…`. |
+
+<details>
+<summary><strong>Ghi chú tách module <code>src/</code> (0.9.0) — trước → sau</strong></summary>
+
+Bản 0.9.0 tách các file nguồn lớn thành module nhỏ để dễ bảo trì, **không đổi hành vi**: API, tên trường `project.json`, lệnh ffmpeg và giao diện giữ nguyên như 0.8.0. Mọi module con có test đi kèm; test golden chốt 431 lệnh ffmpeg.
+
+| File cũ (0.8.0) | Dòng | Sau tách (0.9.0) | File | Dòng (gồm test) |
+| --- | ---: | --- | --- | ---: |
+| `src/ffmpeg.rs` | 3.471 | `src/ffmpeg/{mod,args,audio,probe,progress,sidecar,video}.rs` + test | 12 | 3.667 |
+| `src/jobs.rs` | 4.775 | `src/jobs/{mod,model,prepare,queue,run,filters,post,cleanup,srt}.rs` + test | 16 | 5.247 |
+| `src/routes.rs` | 2.682 | `src/routes/{mod,jobs,projects,library,misc,settings,staging,templates,validate,project_inputs,asr}.rs` + test | 14 | 4.204 |
+| `src/project.rs` | 2.321 | `src/project/{mod,schema,store,validate}.rs` + test | 7 | 1.365 |
+| `src/textover.rs` | 2.307 | `src/textover/{mod,compose,escape,font,layout,options,subtitle,text,watermark}.rs` + test | 17 | 2.515 |
+
+Tổng `src/` sau tách: **33.274 dòng** (gồm test trong file). Số dòng tăng so với bản cũ một phần do test tách ra file riêng và boilerplate module; logic sản phẩm không tăng.
+
+**Nguyên tắc:** mỗi module sản phẩm ≤ 800 dòng; test đặt cạnh module (`*_tests.rs`) hoặc trong module nếu ngắn; API public của module giữ nguyên để `main.rs` và các route không phải đổi; không đổi tên trường JSON, đường dẫn API, hay thứ tự tham số ffmpeg — test golden `tests/golden/*.json` (431 case) và OpenAPI `docs/openapi.json` chốt hành vi trước/sau.
+
+</details>
 
 Ví dụ filter `pad` cho TikTok 1080×1920:
 
@@ -317,7 +343,7 @@ Mọi lỗi API trả JSON `{error: {code, message}}` với `code` ổn định 
 ## 🧪 Kiểm thử
 
 ```bash
-cargo test --release   # 460 test (0 warning)
+cargo test --release   # 509 test (508 pass, 1 ignored; 0 warning)
 cargo clippy --all-targets -- -D warnings   # CI: mọi cảnh báo = lỗi
 ```
 
@@ -375,12 +401,12 @@ chạy. Từ 0.9.0, `e2e_ui.py`, `e2e_v04.py`, `e2e_viz_wave.py`, `e2e_deep_*.py
 **Phát hành** (`.github/workflows/release.yml`) — quy trình:
 
 1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), cập nhật badge + ghi chú bản mới vào mục **Lịch sử phiên bản** trong README (repo chỉ có 1 file tài liệu duy nhất).
-2. Commit rồi đẩy tag trùng version: `git tag v0.9.0 && git push origin v0.9.0`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
+2. Commit rồi đẩy tag trùng version: `git tag v0.9.1 && git push origin v0.9.1`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
 3. Workflow build `--release --locked` cho `linux-x64` (ubuntu-24.04), `windows-x64` (windows-2025), `macos-arm64` (macos-15), `macos-x64` (macos-15-intel); mỗi binary qua `--version` + `--check`. `scripts/package_release.sh` đóng gói zip/tar.gz (file chạy + `presets_config.json` + `README.md` + `LICENSE`); gói Linux được giải nén sang thư mục khác và chạy thử (`--check`, `GET /` so khớp `static/index.html`).
 4. GitHub Release `v<version>` tạo với 4 gói + `SHA256SUMS.txt`; nội dung = lời dẫn tới mục *Lịch sử phiên bản* trong README + danh sách commit tự sinh.
 5. **Kiểm chứng chéo** (job `verify`): tải đúng 4 gói từ Release vừa tạo (không phải artifact nội bộ), đối chiếu SHA256 từng gói, kiểm mỗi gói đủ 4 file (`scripts/verify_release_assets.py`), rồi giải nén và chạy `--check` trên runner đúng nền tảng của từng gói — 4 nền tảng độc lập, fail sớm nếu gói hỏng.
 
-Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.9.0 linux-x64 tar.gz dist`.
+Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.9.1 linux-x64 tar.gz dist`.
 
 ## 🤝 Đóng góp
 
@@ -449,7 +475,12 @@ MIT — xem [LICENSE](LICENSE).
 
 ## Lịch sử phiên bản
 
-- **Bản 0.9.0 (10/12)** — **Giao diện Cơ bản / Nâng cao**: mặc định chỉ ~11 ô (trước 106), app tự quyết khung / chia phần / chuẩn hoá âm lượng −14 LUFS / ducking / fade / crossfade / chất lượng; thẻ **Tóm tắt tự động** kèm nút "Đổi"; chế độ Nâng cao giữ đủ 106 ô cũ, ô ẩn vẫn gửi giá trị mặc định (API không đổi) · **tách mã nguồn** `src/` (ffmpeg.rs 3.470 dòng → module `ffmpeg/{args,audio,probe,progress}` + jobs/routes/project/textover ≤ 800 dòng; test golden 431 lệnh ffmpeg — hành vi, API, OpenAPI không đổi) · `--check` thiếu ffmpeg trên Windows in lệnh `winget install --id Gyan.FFmpeg -e` + cách thêm PATH · biến `RVM_NO_OPEN` tắt tự mở trình duyệt · `scripts/win_smoke.ps1` kiểm khói trên Windows + job CI `e2e-windows`. Chi tiết: `RELEASE-0.9.0.md`.
+- **Bản 0.9.1 (12/12) — K1 · K2 · K3**:
+  - **K1 — Tóm tắt tự động một nguồn:** hàm `autoPlan()` dựng cùng lúc `{context, summary, options}`; thẻ "Tóm tắt tự động" và request xuất không thể lệch nhau. Chỉ sự kiện **thật** của người dùng (`isTrusted`) mới khoá quy tắc; nạp trang/áp template/dự án không tự khoá. Số phần nhất quán mọi nơi (UI, tên file, server) với **dung sai 0,5 s**; bố cục 2 cột ≥ 1200 px, trang Cơ bản ≤ 2600 px @ 1366×900.
+  - **K2 — Giới hạn theo cấu hình:** 12 preset builtin (thêm **Instagram Reels** 20 phút/khuyến nghị 3 phút, **YouTube Shorts** 3 phút, **Facebook Reels** không giới hạn), id cũ giữ nguyên. TikTok 5 tier (3/5/10/30/60 phút, mặc định 10 phút); X miễn phí/Premium; Facebook/YouTube theo xác minh. `GET/PUT /api/preset-limits` lưu `settings.json`; job mang giới hạn đã chốt nên project/template/CLI cho kết quả giống UI. Bảng "Giới hạn nền tảng" (Nâng cao) + dòng "Giới hạn: … [Đổi]" (Cơ bản).
+  - **K3 — Audio vài giây tới vài giờ:** 4 chiến lược `options.split.strategy` (`platform_max` / `recommended` / `target_minutes` 1–600 / `none` + xác nhận nền tảng bị vượt). Đệm số 0 `_phan01`/`_phan001` (kể cả jpg/txt/credits). **Ước tính trước khi xuất**: số phần + dung lượng + thời gian theo tốc độ đã đo + đĩa trống; job đầu có nút **Đo nhanh 3 s** (`POST /api/render-stats/probe`); cảnh báo > 20 phần / > 2 giờ; **từ chối** khi đĩa trống < 1,3× ước tính. Zip **stream từ đĩa** 64 KiB + ZIP64 (không dựng RAM). `parts.json` + `POST /api/jobs/{id}/resume` chỉ render phần dở (ffprobe xác thực; input đổi → 400). Phần render song song (`RVM_PART_PARALLEL`, mặc định max(1, lõi/4), tối đa 4); dò im lặng **cache theo hash nội dung** + nút Huỷ; dọn kho không đụng file job còn phần chưa xong.
+  - **Sửa lỗi trong đợt rà soát:** huỷ tất cả giữ thư mục job chia phần (trước xoá mất khả năng Tiếp tục); resume luôn ghi đè file dở dang cũ; lỗi không nghiêm trọng (ASR/điểm cắt tay) chuyển thành ghi chú thay vì báo job lỗi; khoá song song cho phép đo nhanh; hash audio dài chạy ngoài worker tokio; ghi `settings.json` nguyên tử + serialise hai nhánh ghi; ước tính dung lượng nhân theo số preset; cache dò im lặng tính cả file/cửa sổ trim; tóm tắt dùng đúng giới hạn chiến lược; khôi phục chiến lược chia từ project/template; Esc không xoá job xem thử đang chạy; nút Tải có token đọc URL hiện tại; không giải mã dạng sóng ở Cơ bản (tiết kiệm RAM); polling không chồng request và không phá focus bàn phím.
+- **Bản 0.9.0 (10/12)** — **Giao diện Cơ bản / Nâng cao**: mặc định chỉ ~11 ô (trước 106), app tự quyết khung / chia phần / chuẩn hoá âm lượng −14 LUFS / ducking / fade / crossfade / chất lượng; thẻ **Tóm tắt tự động** kèm nút "Đổi"; chế độ Nâng cao giữ đủ 106 ô cũ, ô ẩn vẫn gửi giá trị mặc định (API không đổi) · **tách mã nguồn** `src/` (ffmpeg.rs 3.470 dòng → module `ffmpeg/{args,audio,probe,progress}` + jobs/routes/project/textover ≤ 800 dòng; test golden 431 lệnh ffmpeg — hành vi, API, OpenAPI không đổi) · `--check` thiếu ffmpeg trên Windows in lệnh `winget install --id Gyan.FFmpeg -e` + cách thêm PATH · biến `RVM_NO_OPEN` tắt tự mở trình duyệt · `scripts/win_smoke.ps1` kiểm khói trên Windows + job CI `e2e-windows`. Chi tiết: khối **Bản 0.9.0 — chi tiết** bên dưới.
 - **Bản 0.8.0 (06/12)** — F1 kho dự án + API `project.json` + CLI render headless (`--json`, mã thoát 1/2/130) · F2 điều khiển engine từ ứng dụng khác (`RVM_API_TOKEN`, `RVM_CORS_ORIGINS`, SSE `/api/jobs/{id}/events`, `callback_url` localhost, tài liệu `docs/API.md` + OpenAPI) · F3 **ASR chạy local bằng whisper.cpp** (model tự tải kiểm SHA-256, audio không rời máy; engine online thành tuỳ chọn có nhãn rõ) · F4 tệp đi kèm đăng bài (ảnh bìa `.jpg` tự chọn khung nét nhất, caption `.txt` theo `captions_config.json`, ghi công `.credits.txt`) · F5 tái cấu trúc `static/` thành `static/css/` + `static/js/` 19 module ES nhúng binary qua bảng tài nguyên — **không đổi hành vi/giao diện** (so ảnh 11 cặp, xấu nhất 0.334% ≤ 0.5%) · 460 test, 0 warning. Chi tiết: khối **Bản 0.8.0 — chi tiết** bên dưới.
 - **Bản 0.6.0 (02/12)** — Bản đầu tiên có **binary chạy sẵn** (Windows x64, macOS arm64/x64, Linux x64) qua GitHub Actions Release · `--check` / `--version` · kiểm ffmpeg lúc khởi động in hướng dẫn cài theo hệ điều hành + `error.log` · gói C2 (template kênh, BGM/ducking/loudnorm, mẫu tên), C3 (xem thử 10 giây, encoder GPU), C4 (chế độ ghép + hàng đợi) vào bản chính thức · 351 unit test, 0 warning, clippy `-D warnings` trong CI. Chi tiết: khối **Bản 0.6.0 — chi tiết** bên dưới.
 - **Bản 0.5.0** — A1 Tách âm thanh MP3 · A2 Tên sản phẩm · A3 Giới hạn lưu trữ kho video. Chi tiết: khối **Bản 0.5.0 — chi tiết** bên dưới.
@@ -460,7 +491,53 @@ MIT — xem [LICENSE](LICENSE).
 - **Bản 0.3 (24/11)** — Thư viện **12 mẫu chữ chuyên nghiệp** (Cổ điển · Tin nóng · Neon · Karaoke · Podcast · Chat radio · Thể thao · Retro 3D · Trích dẫn · Tối giản · Cảnh báo · Đêm muộn) + nền chữ, bóng đổ, letter-spacing, VIẾT HOA, lớp accent 2 màu; xem trước CSS đồng bộ 100%.
 - **Bản 0.2 (24/11)** — Cắt đúng `max_duration_sec` của preset (fade-out tính lại để kết thúc tại điểm cắt), UI cảnh báo trước khi render, API nhận cả dạng flat + lồng, validate âm lượng/fade sớm, whitelist 18 transition xfade.
 
-Ghi chú đầy đủ từng bản (gộp từ các file `RELEASE-*.md` cũ):
+Ghi chú đầy đủ từng bản:
+
+<details>
+<summary><strong>Bản 0.9.0 — chi tiết (Cơ bản / Nâng cao · tách module · Windows)</strong></summary>
+
+## Bản 0.9.0 — Giao diện Cơ bản / Nâng cao · Tách mã nguồn · Kiểm khói Windows
+
+Bản này tập trung vào **dễ dùng hơn** và **dễ bảo trì hơn**: người dùng thường chỉ cần tải file → chọn nền tảng → bấm Xuất; mọi tính năng cũ vẫn còn nguyên, chỉ gọn lại sau công tắc "Nâng cao". Phần server gần như không đổi — API, `project.json`, tên trường gửi lên và hành vi render giữ nguyên bản 0.8.0.
+
+### 🧠 Giao diện hai chế độ
+
+- Công tắc **Cơ bản / Nâng cao** trên thanh trên, ghi nhớ vào localStorage (cài đặt phiên bản 2, tự nâng cấp từ phiên bản 1 — không mất tuỳ chọn đã lưu).
+- **Cơ bản (mặc định)**: chỉ còn ~11 ô nhập/chọn (trước đây 106): nguồn, 4 nền tảng hay dùng + nút "Thêm nền tảng", hiệu ứng âm thanh, tên sản phẩm, xuất.
+- **Nâng cao**: hiện lại đủ 106 ô như bản cũ, gom thành nhóm mở/được (`<details>`). Ô điều khiển bị ẩn ở Cơ bản **vẫn gửi giá trị mặc định/tự động** lên server như thường.
+- **Thẻ "Tóm tắt tự động"** ngay trên nút Xuất: liệt kê các quyết định app tự đưa ra ("Chia 3 phần (audio 30:00 > 10:00)", "Khung: nền mờ (video 16:9 → 9:16)", "Chuẩn hoá âm lượng −14 LUFS"…). Mỗi dòng có nút **Đổi** (nhảy thẳng tới đúng ô trong Nâng cao) và **Tự động** (trả ô đó về chế độ tự). Cập nhật ngay khi đổi file / nền tảng.
+- **Quy tắc tự động** (áp dụng ở cả hai chế độ trừ khi người dùng tự chỉnh ô đó): khung nền mờ/che lấp theo độ lệch tỷ lệ > 10%; tự chia phần khi audio vượt giới hạn nền tảng ("Cắt cụt" chỉ còn ở Nâng cao, kèm hộp xác nhận khi mất > 20% audio); chuẩn hoá âm lượng −14 LUFS bật mặc định; ducking tự bật khi có nhạc nền; fade-out 1s / chuyển cảnh `fade` 0.5s / crossfade lặp 0.5s; chất lượng Cân bằng + bộ mã hoá Tự động; chế độ nhanh tự tắt khi có lớp chữ / watermark / khung; phụ đề tự bật khi tải `.srt`; watermark + tiêu đề đăng bài tự điền từ Template kênh.
+- Thư viện thu gọn còn 5 mục mới nhất + "Xem tất cả", giới thiệu 3 bước tự thu gọn sau lần xuất thành công đầu tiên, các ô cấu hình gom vào menu **Cấu hình**.
+- Logic quyết định tách riêng ở `static/js/auto.js` (hàm thuần) — test bằng `node scripts/auto_test.mjs`, không cần npm.
+
+### 🧹 Tách mã nguồn `src/` (không đổi hành vi)
+
+- `src/ffmpeg.rs` (3.471 dòng) tách thành `src/ffmpeg/{mod,args,audio,probe,progress,sidecar,video}.rs` + test; `jobs.rs` / `routes.rs` / `project.rs` / `textover.rs` tách tiếp thành module ≤ 800 dòng. Xem bảng file + dòng trong khối **Ghi chú tách module** bên dưới.
+- Nghiệm thu: build 0 warning; `cargo test --release` 469 pass; **test golden 431 lệnh ffmpeg** (4 file vector) so trước/sau giống hệt; OpenAPI trước/sau trùng từng byte; E2E c3/c4/c5_relocate pass.
+
+### 🪟 Windows: kiểm khói + hướng dẫn rõ hơn
+
+- `scripts/win_smoke.ps1` — kiểm khói tự động trên máy Windows đã giải nén gói phát hành: `--version`, `--check`, chạy server nền cổng 3011, `GET /api/health`, tạo job từ media tự sinh, đợi xong, kiểm `.mp4` và `ffprobe`, tắt server — in PASS/FAIL từng bước.
+- CI thêm job **`e2e-windows`** chạy `win_smoke.ps1` sau khi build; YAML đã qua `actionlint`.
+- `--check` khi thiếu ffmpeg trên Windows in lệnh `winget install --id Gyan.FFmpeg -e` (hoặc choco/gyan.dev) **kèm cách thêm thư mục `bin` vào PATH**, rồi thoát 1.
+- Biến `RVM_NO_OPEN=1` tắt tự mở trình duyệt lúc khởi động — cho script, CI, docker.
+- README thêm mục **Cài trên Windows** (tải gói, `Get-FileHash`, winget, SmartScreen, `--check`) và bổ sung **Khắc phục sự cố**.
+
+### Số kiểm (máy dev Linux, Playwright 1366×900)
+
+- Cơ bản: 11 ô hiển thị (2 input/select + 6 nút nhóm + 3 công tắc) — trước 106; Nâng cao: 106 ID gốc còn đủ, không mất ô.
+- `POST /api/jobs` ở Cơ bản với audio 30:00 + TikTok: `fit_mode=blur`, `split=split`, `loudnorm=true (-14, không chính xác)`, `fade_out=1`, `quality=balanced`, `encoder=auto`, crossfade lặp 0.5s — đúng quy tắc.
+- Mobile 375px: không tràn ngang; 0 lỗi console (desktop + mobile).
+
+### Kiểm thử
+
+`cargo test --release`: **469 pass / 0 fail** (1 ignored) · `cargo clippy --all-targets -- -D warnings`: sạch · `actionlint` sạch · 28 test hàm thuần `auto.js` · E2E tự khởi server đều pass sau khi cập nhật 9 script cho giao diện mới.
+
+### Không đổi
+
+API và tên trường (`/api/jobs`, `project.json`), hành vi render (test golden), tên file output, template kênh, mọi tính năng 0.8.0 và cũ hơn.
+
+</details>
 
 <details>
 <summary><strong>Bản 0.8.0 — chi tiết (F1–F5)</strong></summary>

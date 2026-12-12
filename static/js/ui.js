@@ -110,6 +110,18 @@ import { discardPreviewJob } from "./preview.js";
   export function pokeAuto(kind) {
     document.dispatchEvent(new CustomEvent("rvm:auto", { detail: { kind: kind || "change" } }));
   }
+  // autoPlan() của auto_rules.js là MỘT nguồn dựng cả thẻ "Tóm tắt tự động" lẫn
+  // options gửi server. export.js / preview.js nạp TRƯỚC auto_rules.js nên không
+  // import ngược được (vòng import): auto_rules.js ghi hàm vào đây, các nơi dựng
+  // request (xuất, xem thử, lưu template / dự án) lấy qua autoPlanNow().
+  let autoPlanFn = null;
+  export function registerAutoPlan(fn) {
+    autoPlanFn = fn;
+  }
+  export function autoPlanNow() {
+    if (!autoPlanFn) throw new Error("autoPlan chưa sẵn sàng — auto_rules.js chưa nạp xong");
+    return autoPlanFn();
+  }
 
   // ======================================================= H1: hero tự co khi đã có việc làm
   function updateHero() {

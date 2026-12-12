@@ -49,8 +49,16 @@ pub(super) async fn serve_static(Path(path): Path<String>, headers: HeaderMap) -
     b.body(Body::from(asset.body)).unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
-/// Giới hạn upload: 4GB (tổng multipart).
-pub(crate) const MAX_BODY_SIZE: usize = 4 * 1024 * 1024 * 1024;
+/// K3: trần upload tổng của multipart (`RVM_MAX_UPLOAD_GB`, mặc định 8 GB,
+/// kẹp 1–512) — đọc lúc dựng router nên đổi bằng biến môi trường không cần
+/// build lại. Vượt trần → 413 với thông báo rõ (xem bodylimit.rs).
+pub(crate) fn max_upload_bytes() -> usize {
+    let gb: u64 = std::env::var("RVM_MAX_UPLOAD_GB")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(8);
+    gb.clamp(1, 512) as usize * 1024 * 1024 * 1024
+}
 /// Quy tắc số lượng file (F2: nêu ở `/api/capabilities` để ứng dụng gọi API
 /// tự kiểm tra trước khi upload).
 pub(crate) const MAX_AUDIO_FILES: usize = 16;
@@ -85,6 +93,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/queue", get(list_queue))
         .route("/api/queue/cancel-all", post(cancel_all_jobs))
         .route("/api/jobs/{id}/retry", post(retry_job))
+        // K3: tiếp tục các phần chưa xong của job bị huỷ/lỗi.
+        .route("/api/jobs/{id}/resume", post(resume_job))
         .route("/api/jobs/{id}", get(get_job).delete(delete_job))
         .route("/api/jobs/{id}/download", get(download_job))
         .route("/api/jobs/{id}/download/{preset}", get(download_child))
@@ -116,6 +126,12 @@ pub fn router(state: AppState) -> Router {
                 .put(put_settings)
                 .layer(DefaultBodyLimit::max(crate::bodylimit::MAX_JSON_BODY_BYTES)),
         )
+        // K2: tier / số phút tuỳ chỉnh giới hạn theo từng nền tảng.
+        .route("/api/preset-limits", get(get_preset_limits).put(put_preset_limits))
+        // K3: tốc độ render đã đo — hộp ước tính trước khi xuất.
+        .route("/api/render-stats", get(get_render_stats))
+        // K3: phép đo nhanh 3 giây khi chưa có số đo (job đầu tiên).
+        .route("/api/render-stats/probe", post(post_render_stats_probe))
         .route("/api/library/cleanup", post(cleanup_library))
         // Kho lưu trữ output đã xuất.
         .route("/api/library", get(list_library))
@@ -145,7 +161,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/asr", post(crate::asrjob::create_asr_job))
         // F2: 404 dưới /api/ trả JSON đúng dạng lỗi API.
         .fallback(control::not_found_api)
-        .layer(DefaultBodyLimit::max(MAX_BODY_SIZE))
+        .layer(DefaultBodyLimit::max(max_upload_bytes()))
         // Trần phần đầu multipart (xem bodylimit.rs) — nằm trong guard để lỗi
         // 413 vẫn được thêm header CORS như mọi lỗi API khác.
         .layer(axum::middleware::from_fn(crate::bodylimit::preamble_limit))
@@ -178,7 +194,10 @@ mod preview_tests;
 #[cfg(test)]
 mod projects_tests;
 
-use settings::{list_presets, list_fonts, get_settings, put_settings, cleanup_library};
+use settings::{
+    list_presets, list_fonts, get_settings, put_settings, get_preset_limits, put_preset_limits,
+    get_render_stats, post_render_stats_probe, cleanup_library,
+};
 use misc::{
     preview_output_names,
     name_tokens,
@@ -201,6 +220,7 @@ use jobs::{
     list_queue,
     cancel_all_jobs,
     retry_job,
+    resume_job,
     clone_inputs,
     sanitize_filename,
 };

@@ -2,8 +2,8 @@
 
 import { $, closeVideoModal, hideError, showError, toast } from "./ui.js";
 import { SETTINGS_KEY, restoreSettings, state } from "./state.js";
-import { customPresetError } from "./presets.js";
-import { manualCutsPayload } from "./split.js";
+import { customPresetError, limitPayload } from "./presets.js";
+import { manualCutsPayload, overLimitPlatformNames } from "./split.js";
 import { buildJobForm, canPreview, syncPreviewPresetOptions } from "./preview.js";
 import { estimateExportWarning, syncMergeControls } from "./mix.js";
 import { startPolling } from "./progress.js";
@@ -36,7 +36,9 @@ import { collectOverlayOptions } from "./fonts.js";
   }
   window.setInterval(refreshExportButton, 500);
 
-  /** Dựng đối tượng JobOptions đầy đủ để gửi server. */
+  /** JobOptions đọc từ các ô gốc. Chỉ autoPlan() (auto_rules.js) gọi hàm này:
+   *  mọi request (xuất, xem thử, template, dự án) lấy options qua
+   *  autoPlanNow().options trong ui.js để luôn khớp thẻ "Tóm tắt tự động". */
   export function buildOptions() {
     const presets = [];
     for (const id of state.selectedPresets) {
@@ -45,9 +47,10 @@ import { collectOverlayOptions } from "./fonts.js";
           id: "custom",
           custom_width: parseInt($("custom-w").value, 10) || null,
           custom_height: parseInt($("custom-h").value, 10) || null,
+          ...limitPayload("custom"),
         });
       } else {
-        presets.push({ id });
+        presets.push({ id, ...limitPayload(id) });
       }
     }
     const overlay = collectOverlayOptions();
@@ -109,6 +112,10 @@ import { collectOverlayOptions } from "./fonts.js";
       // B2: chế độ khi audio vượt giới hạn + nhãn "Phần i/n" + điểm cắt kéo tay.
       split: {
         mode: state.splitMode,
+        // K3: chiến lược chia + số phút mục tiêu (target_minutes).
+        strategy: state.splitStrategy || "platform_max",
+        target_minutes: state.splitStrategy === "target_minutes" && state.splitTargetMinutes
+          ? Math.round(state.splitTargetMinutes) : null,
         label_enabled: $("opt-label-enable").checked,
         label_position: state.labelPosition,
         label_size_px: Number($("opt-label-size").value),
@@ -125,6 +132,13 @@ import { collectOverlayOptions } from "./fonts.js";
     // C4: cảnh báo trước khi xuất — số file + dung lượng ước tính + giới hạn kho.
     const warn = await estimateExportWarning();
     if (warn && !window.confirm(warn.message)) return;
+    // K3: chiến lược "none" — liệt kê nền tảng bị vượt và phải xác nhận rõ
+    // (bản xuất của nền tảng đó sẽ bị cắt cụt ở giới hạn).
+    if (state.splitMode === "split" && state.splitStrategy === "none") {
+      const names = overLimitPlatformNames();
+      if (names.length && !window.confirm(
+        `Chiến lược "không chia": audio vượt giới hạn của ${names.join(", ")} — bản xuất cho nền tảng này sẽ bị CẮT CỤT ở giới hạn (phần audio sau đó bị bỏ). Nên chọn một chiến lược chia để không mất. Bấm OK nếu vẫn muốn xuất.`)) return;
+    }
 
     if (customPresetError("custom")) {
       showError(customPresetError("custom"));
@@ -137,9 +151,10 @@ import { collectOverlayOptions } from "./fonts.js";
     refreshExportButton();
     toast("Đã gửi job — đang xử lý…", "info");
 
-    const form = buildJobForm();
-
     try {
+      // Options trong form lấy từ autoPlan() — cùng hàm với thẻ "Tóm tắt tự động".
+      const form = buildJobForm();
+
       const res = await fetch("/api/jobs", { method: "POST", body: form });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `Lỗi HTTP ${res.status}`);
@@ -211,6 +226,8 @@ import { collectOverlayOptions } from "./fonts.js";
     if (e.target === $("video-modal")) closeVideoModal();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { closeVideoModal(); }
+    // Chỉ đóng khi hộp đang mở. Esc ở trạng thái đóng (vd. đang render bản
+    // xem thử) không được xoá job đang chạy — nếu không state.busy kẹt luôn.
+    if (e.key === "Escape" && !$("video-modal").hidden) closeVideoModal();
   });
 

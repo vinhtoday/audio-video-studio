@@ -205,7 +205,8 @@ pub fn validate_options(options: &JobOptions, registry: &Registry) -> Result<(),
     }
     let mut seen = std::collections::HashSet::new();
     for choice in &options.presets {
-        let t = registry.resolve_target(&choice.id, choice.custom_width, choice.custom_height)?;
+        let t = registry
+            .resolve_with_limit(&choice.id, choice.custom_width, choice.custom_height, choice.max_duration_sec)?;
         if !seen.insert(t.preset_id.clone()) {
             return Err(format!("Preset \"{}\" được chọn 2 lần.", t.preset_id));
         }

@@ -55,7 +55,7 @@ pub(crate) fn multipart_error(e: axum::extract::multipart::MultipartError) -> Ap
     if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
         AppError::payload_too_large(format!(
             "Upload vượt giới hạn tổng {} GiB.",
-            crate::routes::MAX_BODY_SIZE / (1024 * 1024 * 1024)
+            crate::routes::max_upload_bytes() / (1024 * 1024 * 1024)
         ))
     } else {
         AppError::bad_request(format!("Multipart không hợp lệ: {e}"))
@@ -208,7 +208,7 @@ mod tests {
     #[tokio::test]
     async fn truong_text_co_tran() {
         for (size, ok) in [(1024, true), (MAX_TEXT_FIELD_BYTES + 1, false)] {
-            let req = multipart_request(&[("options", size)], crate::routes::MAX_BODY_SIZE, false);
+            let req = multipart_request(&[("options", size)], crate::routes::max_upload_bytes(), false);
             let mut mp = Multipart::from_request(req, &()).await.unwrap();
             let mut field = mp.next_field().await.unwrap().unwrap();
             let res = read_text_field(&mut field, "options").await;
@@ -235,7 +235,7 @@ mod tests {
             let err = drain(Multipart::from_request(req, &()).await.unwrap()).await.unwrap_err();
             assert_eq!(err.into_response().status(), StatusCode::PAYLOAD_TOO_LARGE, "wrap={wrap}");
             // Trong trần: đọc đủ dữ liệu qua lớp bọc.
-            let req = multipart_request(&[("video", 300_000)], crate::routes::MAX_BODY_SIZE, wrap);
+            let req = multipart_request(&[("video", 300_000)], crate::routes::max_upload_bytes(), wrap);
             assert_eq!(drain(Multipart::from_request(req, &()).await.unwrap()).await.unwrap(), 300_000);
         }
     }

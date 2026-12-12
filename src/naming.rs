@@ -165,8 +165,13 @@ pub fn zip_filename(stem: &str) -> String {
 /// B2: chèn `_phan<n>` trước đuôi file — `Ten.mp4` → `Ten_phan1.mp4`,
 /// `Ten_tiktok_9x16.mp4` → `Ten_tiktok_9x16_phan1.mp4`. Không có đuôi thì
 /// nối cuối tên.
-pub fn part_filename(name: &str, index: usize) -> String {
-    let suffix = format!("_phan{index}");
+pub fn part_num(index: usize, total: usize) -> String {
+    let width = total.max(1).to_string().len();
+    format!("{index:0width$}")
+}
+
+pub fn part_filename(name: &str, index: usize, total: usize) -> String {
+    let suffix = format!("_phan{}", part_num(index, total));
     match name.rfind('.') {
         // Dấu chấm chỉ tính là đuôi khi không phải ký tự đầu và nằm ở cùng
         // "đoạn tên" (sau dấu / cuối cùng) — "a.b/c" không có đuôi.
@@ -299,7 +304,7 @@ impl OutputNamePlan {
     /// - Mẫu tuỳ chọn: thay 4 thẻ; thiếu `{preset}` mà nhiều preset → tự nối
     ///   `_<preset>`; thiếu `{phan}` mà chia phần → tự nối `_phan<n>` (không
     ///   bao giờ để 2 output cùng tên). Kết quả qua `sanitize_filename`.
-    pub fn render(&self, preset_id: &str, multi: bool, part: Option<usize>) -> Option<String> {
+    pub fn render(&self, preset_id: &str, multi: bool, part: Option<usize>, total: usize) -> Option<String> {
         if self.is_default() {
             let stem = self.stem.as_deref()?;
             let base = if multi {
@@ -312,7 +317,7 @@ impl OutputNamePlan {
                 None => base,
             };
             return Some(match part {
-                Some(n) => format!("{base}_phan{n}"),
+                Some(n) => format!("{base}_phan{}", part_num(n, total)),
                 None => base,
             });
         }
@@ -326,7 +331,7 @@ impl OutputNamePlan {
                 ("{ten}", name),
                 ("{preset}", if has_preset { preset_id } else { "" }),
                 ("{ngay}", &self.date),
-                ("{phan}", &part.map(|n| n.to_string()).unwrap_or_default()),
+                ("{phan}", &part.map(|n| part_num(n, total)).unwrap_or_default()),
                 ("{stt}", &self.stt.map(|n| n.to_string()).unwrap_or_default()),
             ],
         );
@@ -375,7 +380,7 @@ impl OutputNamePlan {
         if self.is_default() {
             return self.stem.clone();
         }
-        self.render("", false, None)
+        self.render("", false, None, 0)
     }
 }
 
@@ -648,15 +653,33 @@ mod tests {
 
     // ---- chia phần (B2) -------------------------------------------------------
 
+    // K3: đệm số 0 theo tổng số phần — ≥ 10 phần thì đệm tới độ rộng của tổng.
+    #[test]
+    fn part_num_dem_so_0_theo_tong() {
+        assert_eq!(part_num(1, 1), "1");
+        assert_eq!(part_num(9, 9), "9");
+        assert_eq!(part_num(1, 10), "01");
+        assert_eq!(part_num(9, 10), "09");
+        assert_eq!(part_num(12, 12), "12");
+        assert_eq!(part_num(1, 100), "001");
+        assert_eq!(part_num(99, 100), "099");
+        assert_eq!(part_num(100, 100), "100");
+        assert_eq!(part_num(1, 120), "001");
+        assert_eq!(part_filename("Ten.mp4", 1, 12), "Ten_phan01.mp4");
+        assert_eq!(part_filename("Ten.mp4", 12, 12), "Ten_phan12.mp4");
+        assert_eq!(part_filename("radio_tiktok_9x16.mp4", 3, 100), "radio_tiktok_9x16_phan003.mp4");
+    }
+
     #[test]
     fn part_filename_chen_truoc_duoi() {
-        assert_eq!(part_filename("Ten.mp4", 1), "Ten_phan1.mp4");
-        assert_eq!(part_filename("Ten_tiktok_9x16.mp4", 12), "Ten_tiktok_9x16_phan12.mp4");
-        assert_eq!(part_filename("radio_tiktok_9x16_1080x1920.mp4", 2), "radio_tiktok_9x16_1080x1920_phan2.mp4");
-        assert_eq!(part_filename("Kem chống nắng.mp4", 3), "Kem chống nắng_phan3.mp4");
-        assert_eq!(part_filename("khongduoi", 1), "khongduoi_phan1");
+        assert_eq!(part_filename("Ten.mp4", 1, 1), "Ten_phan1.mp4");
+        assert_eq!(part_filename("Ten_tiktok_9x16.mp4", 12, 12), "Ten_tiktok_9x16_phan12.mp4");
+        assert_eq!(part_filename("radio_tiktok_9x16_1080x1920.mp4", 2, 4), "radio_tiktok_9x16_1080x1920_phan2.mp4");
+        assert_eq!(part_filename("Kem chống nắng.mp4", 3, 9), "Kem chống nắng_phan3.mp4");
+        assert_eq!(part_filename("khongduoi", 1, 3), "khongduoi_phan1");
+        assert_eq!(part_filename("a.b/c", 1, 5), "a.b/c_phan1");
         // Tên có chấm ở thư mục: không coi là đuôi.
-        assert_eq!(part_filename("a.b/c", 1), "a.b/c_phan1");
+        assert_eq!(part_filename("a.b/c", 1, 5), "a.b/c_phan1");
     }
 
     // ---- tra cứu an toàn ------------------------------------------------------
@@ -702,20 +725,20 @@ mod tests {
         let plan = OutputNamePlan::new(None, "Kem chống nắng", false, "2026-12-01").unwrap();
         assert!(plan.is_default());
         assert_eq!(plan.stem.as_deref(), Some("Kem chống nắng"));
-        assert_eq!(plan.render("tiktok_9x16", false, None).as_deref(), Some("Kem chống nắng"));
-        assert_eq!(plan.render("tiktok_9x16", true, None).as_deref(), Some("Kem chống nắng_tiktok_9x16"));
-        assert_eq!(plan.render("tiktok_9x16", false, Some(2)).as_deref(), Some("Kem chống nắng_phan2"));
-        assert_eq!(plan.render("tiktok_9x16", true, Some(1)).as_deref(), Some("Kem chống nắng_tiktok_9x16_phan1"));
+        assert_eq!(plan.render("tiktok_9x16", false, None, 0).as_deref(), Some("Kem chống nắng"));
+        assert_eq!(plan.render("tiktok_9x16", true, None, 0).as_deref(), Some("Kem chống nắng_tiktok_9x16"));
+        assert_eq!(plan.render("tiktok_9x16", false, Some(2), 9).as_deref(), Some("Kem chống nắng_phan2"));
+        assert_eq!(plan.render("tiktok_9x16", true, Some(1), 9).as_deref(), Some("Kem chống nắng_tiktok_9x16_phan1"));
         assert_eq!(plan.zip_name(), "Kem chống nắng.zip");
         assert_eq!(plan.preview_stem().as_deref(), Some("Kem chống nắng"));
         // Không tên → None (caller rơi về tên mặc định), zip cũ.
         let empty = OutputNamePlan::new(Some(""), "  ", true, "2026-12-01").unwrap();
         assert!(empty.is_default() && empty.stem.is_none());
-        assert!(empty.render("tiktok_9x16", false, None).is_none());
+        assert!(empty.render("tiktok_9x16", false, None, 0).is_none());
         assert_eq!(empty.zip_name(), "radio_outputs.zip");
         // Bỏ dấu: tên đã bỏ dấu, khoảng trắng → "-".
         let strip = OutputNamePlan::new(None, "Kem chống nắng", true, "2026-12-01").unwrap();
-        assert_eq!(strip.render("x", false, None).as_deref(), Some("Kem-chong-nang"));
+        assert_eq!(strip.render("x", false, None, 0).as_deref(), Some("Kem-chong-nang"));
         // Mẫu lạ → Err.
         assert!(OutputNamePlan::new(Some("{sai}"), "a", false, "2026-12-01").is_err());
         assert_eq!(today_local_ymd().len(), 10, "YYYY-MM-DD");
@@ -726,35 +749,35 @@ mod tests {
         let p = |pat: &str| OutputNamePlan::new(Some(pat), "Kem chống nắng", true, "2026-12-01").unwrap();
         // {phan} rỗng → bỏ dấu ngăn ngay trước nó.
         let plan = p("{ten}_{phan}");
-        assert_eq!(plan.render("tiktok_9x16", false, None).as_deref(), Some("Kem-chong-nang"));
-        assert_eq!(plan.render("tiktok_9x16", false, Some(3)).as_deref(), Some("Kem-chong-nang_3"));
+        assert_eq!(plan.render("tiktok_9x16", false, None, 0).as_deref(), Some("Kem-chong-nang"));
+        assert_eq!(plan.render("tiktok_9x16", false, Some(3), 9).as_deref(), Some("Kem-chong-nang_3"));
         // Thẻ rỗng ở đầu → bỏ dấu ngăn ngay sau nó.
         let plan = p("{phan}-{ten}");
-        assert_eq!(plan.render("tiktok_9x16", false, None).as_deref(), Some("Kem-chong-nang"));
-        assert_eq!(plan.render("tiktok_9x16", false, Some(1)).as_deref(), Some("1-Kem-chong-nang"));
+        assert_eq!(plan.render("tiktok_9x16", false, None, 0).as_deref(), Some("Kem-chong-nang"));
+        assert_eq!(plan.render("tiktok_9x16", false, Some(1), 9).as_deref(), Some("1-Kem-chong-nang"));
         // {ngay} đúng YYYY-MM-DD đã cho; {ten} rỗng → bỏ cả dấu ngăn.
         let plan = p("{ngay}/{ten}".replace('/', "_").as_str());
-        assert_eq!(plan.render("x", false, None).as_deref(), Some("2026-12-01_Kem-chong-nang"));
+        assert_eq!(plan.render("x", false, None, 0).as_deref(), Some("2026-12-01_Kem-chong-nang"));
         let plan = OutputNamePlan::new(Some("{ten}-{ngay}"), "", false, "2026-12-01").unwrap();
-        assert_eq!(plan.render("x", false, None).as_deref(), Some("2026-12-01"));
+        assert_eq!(plan.render("x", false, None, 0).as_deref(), Some("2026-12-01"));
         // Thiếu {preset} mà nhiều preset → tự nối "_<preset>"; thiếu {phan} mà
         // chia phần → tự nối "_phan<n>" (không bao giờ 2 output cùng tên).
         let plan = p("{ten}");
-        assert_eq!(plan.render("fb_feed_4x5", true, Some(2)).as_deref(), Some("Kem-chong-nang_fb_feed_4x5_phan2"));
+        assert_eq!(plan.render("fb_feed_4x5", true, Some(2), 9).as_deref(), Some("Kem-chong-nang_fb_feed_4x5_phan2"));
         let plan = p("{preset}_{ngay}");
-        assert_eq!(plan.render("tiktok_9x16", true, Some(1)).as_deref(), Some("tiktok_9x16_2026-12-01_phan1"));
-        assert_eq!(plan.render("x_16x9", true, None).as_deref(), Some("x_16x9_2026-12-01"));
+        assert_eq!(plan.render("tiktok_9x16", true, Some(1), 9).as_deref(), Some("tiktok_9x16_2026-12-01_phan1"));
+        assert_eq!(plan.render("x_16x9", true, None, 0).as_deref(), Some("x_16x9_2026-12-01"));
         // Có đủ thẻ → dùng nguyên mẫu.
         let plan = p("{ten}—{preset}—phan{phan}");
-        assert_eq!(plan.render("tiktok_9x16", true, Some(2)).as_deref(), Some("Kem-chong-nang—tiktok_9x16—phan2"));
+        assert_eq!(plan.render("tiktok_9x16", true, Some(2), 9).as_deref(), Some("Kem-chong-nang—tiktok_9x16—phan2"));
         // Kết quả vẫn qua sanitize: ký tự cấm bị xoá khỏi cả tên lẫn phần chữ
         // cố định của mẫu; mẫu chỉ toàn ký tự cấm + tên rỗng → None.
         let plan = OutputNamePlan::new(Some("{ten}:full"), "a:b", false, "2026-12-01").unwrap();
-        assert_eq!(plan.render("x", false, None).as_deref(), Some("abfull"));
+        assert_eq!(plan.render("x", false, None, 0).as_deref(), Some("abfull"));
         let plan = OutputNamePlan::new(Some("{ten}/"), "..", false, "2026-12-01").unwrap();
-        assert!(plan.render("x", false, None).is_none());
+        assert!(plan.render("x", false, None, 0).is_none());
         // Mẫu chỉ có {phan} mà không chia → rỗng → None (caller dùng tên mặc định).
-        assert!(p("{phan}").render("x", false, None).is_none());
+        assert!(p("{phan}").render("x", false, None, 0).is_none());
         // Zip: bỏ thẻ preset (kèm dấu ngăn) và thẻ phần.
         let plan = p("{ten}_{preset}_{phan}");
         assert_eq!(plan.zip_name(), "Kem-chong-nang.zip");
@@ -772,26 +795,26 @@ mod tests {
         // with_stt(0)/None → hành vi cũ.
         let base = OutputNamePlan::default_plan("Hè sale", false, "2026-12-01");
         assert_eq!(base.stt, None);
-        assert_eq!(base.render("tiktok_9x16", false, None).as_deref(), Some("Hè sale"));
+        assert_eq!(base.render("tiktok_9x16", false, None, 0).as_deref(), Some("Hè sale"));
         // with_stt(n) n≥1 + mẫu mặc định → giữ nguyên mẫu, render nối "_<n>".
         let p2 = base.clone().with_stt(2);
         assert!(p2.pattern == "{ten}", "{}", p2.pattern);
-        assert_eq!(p2.render("tiktok_9x16", false, None).as_deref(), Some("Hè sale_2"));
+        assert_eq!(p2.render("tiktok_9x16", false, None, 0).as_deref(), Some("Hè sale_2"));
         // Mẫu đã có {stt} → thay tại chỗ, không nối thêm.
         let p3 = OutputNamePlan::new(Some("{ten}-{stt}"), "Hè sale", false, "2026-12-01")
             .unwrap()
             .with_stt(3);
-        assert_eq!(p3.render("tiktok_9x16", false, None).as_deref(), Some("Hè sale-3"));
+        assert_eq!(p3.render("tiktok_9x16", false, None, 0).as_deref(), Some("Hè sale-3"));
         // Nhiều preset + chia phần vẫn tự nối _<preset>/_phan<n> như cũ.
         assert_eq!(
-            p3.render("tiktok_9x16", true, Some(4)).as_deref(),
+            p3.render("tiktok_9x16", true, Some(4), 9).as_deref(),
             Some("Hè sale-3_tiktok_9x16_phan4")
         );
         // Mẫu mặc định (is_default) + stt ≥ 2 → "_<n>" sau tên (quy tắc cũ).
         let plain = OutputNamePlan::default_plan("Hè sale", false, "2026-12-01").with_stt(2);
-        assert_eq!(plain.render("tiktok_9x16", false, None).as_deref(), Some("Hè sale_2"));
+        assert_eq!(plain.render("tiktok_9x16", false, None, 0).as_deref(), Some("Hè sale_2"));
         let plain1 = OutputNamePlan::default_plan("Hè sale", false, "2026-12-01").with_stt(1);
-        assert_eq!(plain1.render("tiktok_9x16", false, None).as_deref(), Some("Hè sale_1"));
+        assert_eq!(plain1.render("tiktok_9x16", false, None, 0).as_deref(), Some("Hè sale_1"));
         // Zip bỏ thẻ {stt} như thẻ {preset}.
         assert_eq!(
             OutputNamePlan::new(Some("{ten}_{stt}"), "Hè sale", false, "2026-12-01")

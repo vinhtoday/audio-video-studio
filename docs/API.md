@@ -145,10 +145,10 @@ Gọi các route này trước khi gửi job để biết engine có đang chạ
 
 ```bash
 curl -s $BASE/api/health
-# {"ok":true,"version":"0.9.0","ffmpeg":true,"encoders":["libx264"],"queue":{"running":0,"queued":0,"max_parallel":1}}
+# {"ok":true,"version":"0.9.1","ffmpeg":true,"encoders":["libx264"],"queue":{"running":0,"queued":0,"max_parallel":1}}
 
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/version
-# {"name":"Radio Video Studio","version":"0.9.0"}
+# {"name":"Radio Video Studio","version":"0.9.1"}
 
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/capabilities
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/openapi.json | python3 -m json.tool > openapi.json
@@ -161,7 +161,7 @@ curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/openapi.json | python3 -
 Ba route phụ trợ cho form nhập liệu:
 
 ```bash
-curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/presets      # {presets:[{id,name,ratio,width,height,fps,note,safe_zone,max_duration_sec}]}
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/presets      # {presets:[{id,name,ratio,width,height,fps,note,safe_zone,max_duration_sec,tiers,default_tier,recommended_sec,limit_note,verified_at}]}
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/encoders     # {available:[{id,label,gpu}], auto}
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/fonts        # {fonts:["…"]}
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/name-tokens  # {tokens:[{token,desc}], default:"{ten}"}
@@ -653,6 +653,43 @@ curl -s -X PUT $BASE/api/settings -H "Authorization: Bearer $RVM_TOKEN" \
 
 Khi giới hạn mới chặt hơn, engine dọn kho về dưới ngưỡng mới ngay sau khi lưu.
 
+### K2 — giới hạn nền tảng theo cấu hình
+
+Tier / số phút tuỳ chỉnh của từng nền tảng lưu trong `settings.json` (đổi qua
+`/api/preset-limits`, không sửa `presets_config.json`). `GET` trả object
+`{preset_id: {tier?, custom_sec?}}`; `PUT` thay TOÀN BỘ lựa chọn — preset có
+object rỗng (hoặc vắng mặt) là đang dùng mặc định:
+
+```bash
+curl -s $BASE/api/preset-limits -H "Authorization: Bearer $RVM_TOKEN"
+# {"tiktok_9x16":{"tier":"60m"},"threads_4x5":{"custom_sec":60}}
+
+curl -s -X PUT $BASE/api/preset-limits -H "Authorization: Bearer $RVM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"tiktok_9x16": {"tier": "60m"}, "threads_4x5": {"custom_sec": 60}, "fb_yt_16x9": {}}'
+# {"ok":true,"limits":{"tiktok_9x16":{"tier":"60m"},"threads_4x5":{"custom_sec":60}}}
+```
+
+`tier` là id tier của chính preset đó (xem `tiers` trong `GET /api/presets`);
+`custom_sec` là số giây 0–86400 (0 = không giới hạn, có giá trị thì thắng
+tier). Lỗi 400 khi preset không có thật, tier lạ, hoặc `custom_sec` ngoài
+khoảng.
+
+Audio dài (K3): chiến lược chia gửi qua `options.split.strategy`
+(`platform_max` mặc định / `recommended` / `target_minutes` + `target_minutes`
+1–600 / `none`); `GET /api/render-stats` cho tốc độ đã đo để UI ước tính số
+phần + dung lượng + thời gian; chưa có số đo (job đầu) thì `POST
+/api/render-stats/probe` chạy phép đo nhanh 3 giây (render mẫu đúng thông số
+phổ biến rồi ghi vào render_stats.json); đĩa trống < 1,3× ước tính → job bị
+từ chối với thông báo rõ. Job chia phần ghi `parts.json` trong workspace; sau
+khi huỷ/tắt app/lỗi, `POST /api/jobs/{id}/resume` chỉ render lại phần dở
+dang (phần xong còn hợp lệ bỏ qua, kiểm bằng ffprobe; input đổi → 400).
+
+Mỗi job mang giới hạn đã chốt trong `options.presets[i].max_duration_sec`
+(kèm `recommended_sec`): server dùng đúng giá trị gửi lên, KHÔNG đọc lại file
+cấu hình lúc chạy → project.json tự đủ thông tin, render CLI cho kết quả giống
+UI. Project/template cũ thiếu trường thì dùng giới hạn mặc định của preset.
+
 ## 12. Giới hạn
 
 Khoá `asr` của phản hồi cho biết engine local đã sẵn sàng chưa (`local_available`), cờ thật của `whisper-cli` đã dò được, danh sách model kèm SHA-256 và ngôn ngữ mặc định.
@@ -663,6 +700,9 @@ Khoá `asr` của phản hồi cho biết engine local đã sẵn sàng chưa (`
 | --- | --- |
 | `max_body_bytes` | Dung lượng body tối đa của một request, tính cả file upload (4 GiB). |
 | `max_json_body_bytes` | Trần body của request JSON, ví dụ `POST /api/output-names`, `PUT /api/settings` (1 MiB). |
+| `part_parallel` | Số phần render song song trong 1 job (`RVM_PART_PARALLEL`, mặc định `max(1, ncpu/4)`, tối đa 4). |
+| `max_upload_gb` | Trần tổng dung lượng upload (`RVM_MAX_UPLOAD_GB`, mặc định 8 GB). |
+| `max_preset_limit_sec` | Trần giá trị giới hạn nền tảng (86400 giây). |
 | `max_text_field_bytes` | Trần mỗi trường text trong multipart: `options`, `name`, `callback_url`… (1 MiB); file upload không bị giới hạn này. |
 | `max_multipart_preamble_bytes` | Trần phần đầu body multipart trước delimiter `--<boundary>` đầu tiên (64 KiB). |
 | `max_audio_files` | Số file audio tối đa mỗi job (16). |
@@ -779,6 +819,11 @@ async function download(url) {
 | `GET` | `/api/templates/{slug}/font` | File font của template. |
 | `GET` | `/api/settings` | Giới hạn kho video và mức sử dụng. |
 | `PUT` | `/api/settings` | Đổi giới hạn kho video. |
+| `GET` | `/api/preset-limits` | Tier / số phút tuỳ chỉnh giới hạn theo nền tảng. |
+| `GET` | `/api/render-stats` | Tốc độ render đã đo (cho hộp ước tính). |
+| `POST` | `/api/render-stats/probe` | Đo nhanh 3 giây tốc độ render khi chưa có số đo. |
+| `POST` | `/api/jobs/{id}/resume` | Tiếp tục các phần chưa xong của job huỷ/lỗi. |
+| `PUT` | `/api/preset-limits` | Đổi lựa chọn giới hạn nền tảng. |
 | `GET` | `/api/library` | Kho video đã xuất. |
 | `POST` | `/api/library/cleanup` | Dọn kho về 70% giới hạn. |
 | `GET` | `/api/library/{job}/{preset}/stream` | Phát file trong kho. |

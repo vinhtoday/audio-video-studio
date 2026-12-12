@@ -273,7 +273,8 @@ fn apply_presets(doc: &mut Project, ids: &[String]) {
     }
     doc.options.presets = ids
         .iter()
-        .map(|id| PresetChoice { id: id.clone(), custom_width: None, custom_height: None })
+        .map(|id| PresetChoice { id: id.clone(), custom_width: None, custom_height: None,
+            max_duration_sec: None, recommended_sec: None })
         .collect();
 }
 
@@ -722,7 +723,8 @@ mod tests {
     #[test]
     fn preset_ghi_de_danh_sach_cu() {
         let mut doc = Project::new("T");
-        doc.options.presets = vec![PresetChoice { id: "sd".to_string(), custom_width: None, custom_height: None }];
+        doc.options.presets = vec![PresetChoice { id: "sd".to_string(), custom_width: None, custom_height: None,
+            max_duration_sec: None, recommended_sec: None }];
         apply_presets(&mut doc, &[]);
         assert_eq!(doc.options.presets.len(), 1);
         apply_presets(&mut doc, &["hd".to_string(), "square".to_string()]);

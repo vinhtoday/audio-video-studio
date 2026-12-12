@@ -2,7 +2,7 @@
 //! thì chia thành nhiều video riêng, mỗi video là một job con.
 //!
 //! Phần tính toán là hàm thuần (dễ test); phần gọi ffmpeg chỉ có
-//! [`detect_silences`] (đoạn im lặng để chọn điểm cắt "mềm").
+//! [`detect_silences_cached`] (đoạn im lặng để chọn điểm cắt "mềm" — có cache).
 
 use std::path::Path;
 
@@ -28,20 +28,33 @@ pub const TRIM_SILENCE_FILTER: &str = "silencedetect=noise=-35dB:d=0.25";
 
 const EPS: f64 = 1e-6;
 
+/// Dung sai của giới hạn khi chia phần: audio chỉ vượt giới hạn dưới 0.5s
+/// (độ dài lệch vài phần nghìn giây giữa các lần đo/encode) thì vẫn coi là
+/// vừa giới hạn — không sinh thêm một phần "vụt" chỉ để chứa vài phần trăm
+/// giây. Tổng độ dài ≤ `max_sec` × số phần + 0.5s thì giữ nguyên số phần;
+/// mọi phần ≤ giới hạn + 0.5s. Mọi phép so "≤ giới hạn" của chia phần đều
+/// dùng hằng số này (UI dùng cùng số ở `static/js/auto.js`).
+pub const SPLIT_TOLERANCE_SEC: f64 = 0.5;
+
+/// K3: nhiều nền tảng (TikTok / Reels / Shorts) chỉ nhận video tối thiểu 3
+/// giây — audio ngắn hơn chỉ CẢNH BÁO (không chặn) để người dùng biết.
+pub const MIN_PLATFORM_AUDIO_SEC: f64 = 3.0;
+
 /// Một phần của audio: `[start, end)` tính bằng giây trên audio gốc.
 pub type Span = (f64, f64);
 
 /// Chia `audio_duration` thành các phần, mỗi phần ≤ `max_sec`.
 ///
-/// 1. Số phần tối thiểu `n = ceil(duration / max_sec)`; mốc mục tiêu của điểm
-///    cắt thứ `k` là `k * duration / n` (các phần đều nhau, phần cuối không
-///    bị ngắn).
+/// 1. Số phần tối thiểu `n = ceil((duration − 0.5s) / max_sec)` — tổng độ dài
+///    ≤ `max_sec` × `n` + 0.5s thì không thêm phần (xem
+///    [`SPLIT_TOLERANCE_SEC`]); mốc mục tiêu của điểm cắt thứ `k` là
+///    `k * duration / n` (các phần đều nhau, phần cuối không bị ngắn).
 /// 2. Mỗi mốc được dời tới đoạn im lặng gần nhất trong ±15% độ dài phần
 ///    (`silences`: các khoảng `(start, end)`), cắt giữa đoạn im lặng. Không có
 ///    đoạn im lặng (hoặc dời tới đó sẽ làm phần khác vượt giới hạn / quá
 ///    ngắn) thì cắt đúng mốc.
-/// 3. Không phần nào vượt `max_sec`; phần dưới 5s được gộp vào phần trước khi
-///    gộp xong vẫn không vượt `max_sec`.
+/// 3. Không phần nào vượt `max_sec` + 0.5s; phần dưới 5s được gộp vào phần
+///    trước khi gộp xong vẫn không vượt `max_sec` + 0.5s.
 ///
 /// Trả về `[(start, end), …]` phủ kín `[0, duration]`; audio không vượt giới
 /// hạn (hoặc `max_sec` không hợp lệ) → một phần duy nhất; duration không hợp
@@ -70,7 +83,7 @@ pub fn plan_splits_detailed(audio_duration: f64, max_sec: f64, silences: &[Span]
     if !audio_duration.is_finite() || audio_duration <= 0.0 {
         return SplitPlan { cuts: Vec::new(), silence_snapped: Vec::new(), parts: Vec::new() };
     }
-    if !max_sec.is_finite() || max_sec <= 0.0 || audio_duration <= max_sec + EPS {
+    if !max_sec.is_finite() || max_sec <= 0.0 || audio_duration <= max_sec + SPLIT_TOLERANCE_SEC {
         return SplitPlan {
             cuts: Vec::new(),
             silence_snapped: Vec::new(),
@@ -78,7 +91,11 @@ pub fn plan_splits_detailed(audio_duration: f64, max_sec: f64, silences: &[Span]
         };
     }
 
-    let n = ((audio_duration / max_sec) - 1e-9).ceil().max(1.0) as usize;
+    // Vượt giới hạn không quá 0.5s thì số phần cũ vẫn đủ: 1800.046s với giới
+    // hạn 180s → ceil(1799.546 / 180) = 10 phần (mỗi phần 180.0046s), không
+    // phải 11 phần chỉ để chứa 0.046s cuối. `1e-9` triệt tiêu sai số dấu phẩy
+    // động khi thương của phép chia là số nguyên về mặt toán học.
+    let n = (((audio_duration - SPLIT_TOLERANCE_SEC) / max_sec) - 1e-9).ceil().max(1.0) as usize;
     let part = audio_duration / n as f64;
     let window = part * SILENCE_WINDOW_FRAC;
 
@@ -123,9 +140,10 @@ fn pick_cut(
 ) -> f64 {
     // Khi cả phần đều đà dưới 5s thì không thể đòi hỏi 5s được — lấy độ dài phần.
     let min_len = MIN_PART_SEC.min(part);
+    let limit = max_sec + SPLIT_TOLERANCE_SEC;
     let feasible = |c: f64| {
-        c - prev <= max_sec + EPS // phần vừa kết thúc không vượt giới hạn
-            && next_target - c <= max_sec + EPS // mốc kế tiếp vẫn với tới
+        c - prev <= limit // phần vừa kết thúc không vượt giới hạn (+ dung sai)
+            && next_target - c <= limit // mốc kế tiếp vẫn với tới
             && c - prev >= min_len - EPS // phần vừa kết thúc không quá ngắn
             && duration - c >= min_len - EPS // phần cuối không quá ngắn
     };
@@ -150,14 +168,14 @@ fn pick_cut(
 }
 
 /// Gộp phần ngắn hơn [`MIN_PART_SEC`] vào phần trước (khi gộp xong vẫn ≤
-/// `max_sec`); `bounds` là các biên `[0, c1, c2, …, duration]`.
+/// `max_sec` + dung sai); `bounds` là các biên `[0, c1, c2, …, duration]`.
 pub fn merge_short_parts(bounds: &[f64], max_sec: f64) -> Vec<Span> {
     let mut parts: Vec<Span> = Vec::new();
     for w in bounds.windows(2) {
         let (s, e) = (w[0], w[1]);
         if e - s + EPS < MIN_PART_SEC {
             if let Some(last) = parts.last_mut() {
-                if e - last.0 <= max_sec + EPS {
+                if e - last.0 <= max_sec + SPLIT_TOLERANCE_SEC {
                     last.1 = e;
                     continue;
                 }
@@ -170,8 +188,9 @@ pub fn merge_short_parts(bounds: &[f64], max_sec: f64) -> Vec<Span> {
 
 /// Điểm cắt kéo tay trên UI (thời điểm tuyệt đối trên audio) → các phần.
 ///
-/// Sắp xếp, bỏ điểm trùng/ngoài audio; có phần vượt `max_sec` → `Err` (kèm lý
-/// do) để caller quay về chia tự động; phần < 5s được gộp như hàm tự động.
+/// Sắp xếp, bỏ điểm trùng/ngoài audio; có phần vượt `max_sec` + dung sai →
+/// `Err` (kèm lý do) để caller quay về chia tự động; phần < 5s được gộp như
+/// hàm tự động.
 pub fn plan_from_cuts(audio_duration: f64, max_sec: f64, cuts: &[f64]) -> Result<Vec<Span>, String> {
     if audio_duration <= 0.0 || !audio_duration.is_finite() {
         return Err("Audio không có thời lượng để chia".into());
@@ -194,7 +213,7 @@ pub fn plan_from_cuts(audio_duration: f64, max_sec: f64, cuts: &[f64]) -> Result
     bounds.extend(pts);
     bounds.push(audio_duration);
     for w in bounds.windows(2) {
-        if w[1] - w[0] > max_sec + EPS {
+        if w[1] - w[0] > max_sec + SPLIT_TOLERANCE_SEC {
             return Err(format!(
                 "Có phần dài {} vượt giới hạn {}",
                 fmt_secs(w[1] - w[0]),
@@ -282,12 +301,6 @@ pub fn build_silence_detect_args(audio: &Path, filter: &str) -> Vec<String> {
     ]
 }
 
-/// Chạy ffmpeg dò im lặng của cả audio. Lỗi (hoặc bị huỷ) → `Err`; caller coi
-/// như không có im lặng và cắt đúng mốc.
-pub async fn detect_silences(audio: &Path, cancel: &CancellationToken) -> anyhow::Result<Vec<Span>> {
-    detect_silences_with(audio, SILENCE_FILTER, cancel).await
-}
-
 /// Bản tổng quát: dò im lặng với bộ lọc tuỳ ý (dùng chung cho chia phần và
 /// phụ đề tự động — một runner duy nhất, có token huỷ).
 pub async fn detect_silences_with(
@@ -351,6 +364,105 @@ pub fn detect_silences_blocking(audio: &Path, filter: &str) -> anyhow::Result<Ve
     Ok(parse_silencedetect(&stderr))
 }
 
+// ---------------------------------------------------------------------------
+// K3: cache dò im lặng theo hash nội dung file + bộ lọc
+// ---------------------------------------------------------------------------
+
+/// Trần tổng dung lượng cache trong `<data>/cache/silence/` (mục là JSON
+/// vài KB nhưng audio vài giờ mất vài phút để dò — cache đáng giá).
+pub const SILENCE_CACHE_MAX_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Hash NỘI DUNG file + bộ lọc → khoá cache. Đọc 1 MiB/lần (~0,3s cho file
+/// 100 MB) và giúp cache trúng GIỮA CÁC JOB: file được chép vào workspace
+/// với mtime mới nên hash theo mtime sẽ luôn trượt.
+fn silence_cache_key(audio: &Path, filter: &str) -> std::io::Result<u64> {
+    use std::hash::{Hash, Hasher};
+    use std::io::Read;
+    let mut f = std::fs::File::open(audio)?;
+    let mut h = std::hash::DefaultHasher::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.write(&buf[..n]);
+    }
+    filter.hash(&mut h);
+    Ok(h.finish())
+}
+
+fn silence_cache_dir() -> std::path::PathBuf {
+    crate::datadir::data_dir().join("cache").join("silence")
+}
+
+/// K3: dò im lặng CÓ CACHE theo (hash nội dung file + bộ lọc). Trúng cache
+/// thì không chạy ffmpeg (audio vài giờ xem lại bao nhiêu lần cũng nhanh);
+/// thiếu thì dò rồi ghi vào cache (tự xoá mục cũ nhất khi vượt
+/// [`SILENCE_CACHE_MAX_BYTES`]).
+pub async fn detect_silences_cached(
+    audio: &Path,
+    filter: &str,
+    cancel: &CancellationToken,
+) -> anyhow::Result<Vec<Span>> {
+    // Hash nội dung file vài giờ có thể mất hàng giây — chạy ngoài runtime
+    // tokio để không khoá worker (các job khác vẫn chạy trong lúc đó).
+    let audio_buf = audio.to_path_buf();
+    let filter_buf = filter.to_string();
+    let key = tokio::task::spawn_blocking(move || silence_cache_key(&audio_buf, &filter_buf))
+        .await
+        .map_err(|e| anyhow::anyhow!("Lỗi task hash audio: {e}"))?
+        .map_err(|e| anyhow::anyhow!("Không đọc được {} để hash: {e}", audio.display()))?;
+    let dir = silence_cache_dir();
+    let file = dir.join(format!("{key:016x}.json"));
+    if let Ok(text) = tokio::fs::read_to_string(&file).await {
+        if let Ok(spans) = serde_json::from_str::<Vec<Span>>(&text) {
+            tracing::debug!(target: "radio_video_merger::split", "Dò im lặng: trúng cache {}", file.display());
+            return Ok(spans);
+        }
+    }
+    let spans = detect_silences_with(audio, filter, cancel).await?;
+    if !cancel.is_cancelled() {
+        if let Err(e) = write_silence_cache(&dir, &file, &spans).await {
+            tracing::warn!(target: "radio_video_merger::split", "Không ghi cache im lặng {}: {e}", file.display());
+        }
+    }
+    Ok(spans)
+}
+
+/// Ghi 1 mục cache rồi gọt tổng dung lượng về dưới trần (xoá cũ nhất trước).
+async fn write_silence_cache(dir: &Path, file: &Path, spans: &[Span]) -> std::io::Result<()> {
+    tokio::fs::create_dir_all(dir).await?;
+    let text = serde_json::to_string(spans).map_err(std::io::Error::other)?;
+    tokio::fs::write(file, text + "\n").await?;
+    trim_silence_cache(dir, SILENCE_CACHE_MAX_BYTES).await
+}
+
+/// Xoá mục cũ nhất (theo mtime) tới khi tổng ≤ `max_bytes` — hàm riêng để
+/// test được với trần nhỏ.
+async fn trim_silence_cache(dir: &Path, max_bytes: u64) -> std::io::Result<()> {
+    let mut entries: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut rd = tokio::fs::read_dir(dir).await?;
+    while let Some(e) = rd.next_entry().await? {
+        let meta = e.metadata().await?;
+        entries.push((e.path(), meta.len(), meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH)));
+    }
+    let mut total: u64 = entries.iter().map(|(_, s, _)| *s).sum();
+    if total <= max_bytes {
+        return Ok(());
+    }
+    entries.sort_by_key(|(_, _, t)| *t);
+    for (p, s, _) in entries {
+        if total <= max_bytes {
+            break;
+        }
+        if tokio::fs::remove_file(&p).await.is_ok() {
+            total = total.saturating_sub(s);
+        }
+    }
+    Ok(())
+}
+
 /// B4: gợi ý trim từ các khoảng im lặng: bỏ im lặng nối tiếp từ đầu file và
 /// im lặng kéo dài tới hết file (các đoạn im cách nhau ≤ 0.3s tính là một),
 /// giữ đệm 0.1s hai bên để không mất âm đầu/cuối. Không có im lặng đầu/cuối
@@ -398,7 +510,7 @@ mod tests {
             assert!(close(w[0].1, w[1].0), "các phần phải nối liền: {parts:?}");
         }
         for (s, e) in parts {
-            assert!(e - s <= max_sec + 1e-3, "phần {s}-{e} vượt giới hạn {max_sec}");
+            assert!(e - s <= max_sec + SPLIT_TOLERANCE_SEC + 1e-3, "phần {s}-{e} vượt giới hạn {max_sec}");
         }
     }
 
@@ -412,6 +524,40 @@ mod tests {
         for l in &lens {
             assert!(close(*l, 500.0 / 3.0), "phần phải đều nhau: {lens:?}");
         }
+    }
+
+    // K1: dung sai 0.5s — audio chỉ vượt giới hạn dưới 0.5s thì KHÔNG thêm phần.
+    #[test]
+    fn dung_sai_khong_sinh_them_phan() {
+        // 30:00 đúng giới hạn → 10 phần 3:00.
+        assert_eq!(plan_splits(1800.0, 180.0, &[]).len(), 10);
+        // 30:00.046 (86402208 mẫu @ 48kHz — audio E2E 30 phút): 11 phần chỉ để
+        // chứa 0.046s cuối là thừa → vẫn 10 phần, mỗi phần 180.0046s.
+        let parts = plan_splits(1800.046, 180.0, &[]);
+        assert_eq!(parts.len(), 10, "{parts:?}");
+        assert_valid(&parts, 1800.046, 180.0);
+        // Vượt quá 0.5s → thêm phần.
+        let parts = plan_splits(1800.6, 180.0, &[]);
+        assert_eq!(parts.len(), 11);
+        assert_valid(&parts, 1800.6, 180.0);
+        // 3:00.4 vẫn vừa giới hạn → 1 phần; 3:00.6 → 2 phần.
+        assert_eq!(plan_splits(180.4, 180.0, &[]), vec![(0.0, 180.4)]);
+        let parts = plan_splits(180.6, 180.0, &[]);
+        assert_eq!(parts.len(), 2);
+        assert_valid(&parts, 180.6, 180.0);
+    }
+
+    // Tổng độ dài ≤ max × n + 0.5s → đúng n phần; vượt ngưỡng dung sai → n+1 phần.
+    #[test]
+    fn dung_sai_ap_dung_cho_moi_so_phan() {
+        for n in 1..=6u64 {
+            let base = 180.0 * n as f64;
+            assert_eq!(plan_splits(base + 0.4, 180.0, &[]).len(), n as usize, "{n} phần + 0.4s");
+            assert_eq!(plan_splits(base + 0.6, 180.0, &[]).len(), n as usize + 1, "{n} phần + 0.6s");
+        }
+        // Giới hạn nhỏ hơn: 95s / 30s → 4 phần; 95s / 60s → 2 phần (E2E K2).
+        assert_eq!(plan_splits(95.0, 30.0, &[]).len(), 4);
+        assert_eq!(plan_splits(95.0, 60.0, &[]).len(), 2);
     }
 
     #[test]
@@ -532,11 +678,12 @@ mod tests {
         assert!(plan_splits(f64::NAN, 180.0, &[]).is_empty());
     }
 
-    // Vài tỉ lệ thực tế: không phần nào vượt giới hạn, phủ kín audio.
+    // Vài tỉ lệ thực tế: không phần nào vượt giới hạn (+ dung sai), phủ kín
+    // audio. Số phần = ceil((thời lượng − 0.5s) / giới hạn).
     #[test]
     fn cac_ti_le_thuc_te_deu_hop_le() {
         for (d, max) in [(500.0_f64, 180.0_f64), (185.0, 180.0), (365.0, 180.0), (1000.0, 90.0), (25.0, 10.0), (10800.0, 600.0)] {
-            let n = (d / max).ceil() as usize;
+            let n = ((d - SPLIT_TOLERANCE_SEC) / max).ceil() as usize;
             let parts = plan_splits(d, max, &[]);
             assert_eq!(parts.len(), n, "{d}s / {max}s");
             assert_valid(&parts, d, max);
@@ -561,6 +708,11 @@ mod tests {
         assert_eq!(plan_from_cuts(25.0, 10.0, &[-3.0, 30.0]).unwrap(), vec![(0.0, 25.0)]);
         assert_eq!(plan_from_cuts(25.0, 10.0, &[8.0, 8.01, 16.0]).unwrap().len(), 3);
         assert!(plan_from_cuts(0.0, 10.0, &[8.0]).is_err());
+        // Phần vượt giới hạn không quá 0.5s vẫn nhận (cùng dung sai với chia tự động).
+        assert_eq!(
+            plan_from_cuts(25.0, 10.0, &[10.4, 20.0]).unwrap(),
+            vec![(0.0, 10.4), (10.4, 20.0), (20.0, 25.0)]
+        );
     }
 
     #[test]
@@ -647,6 +799,73 @@ mod tests {
     fn suggest_trim_toan_bo_im_hoac_con_qua_ngan_thi_khong_trim() {
         assert_eq!(suggest_trim(&[(0.0, 5.0)], 5.0), (0.0, 5.0), "cả file im → không trim");
         assert_eq!(suggest_trim(&[(0.0, 4.5)], 5.0), (0.0, 5.0), "còn 0.5s < 1s → không trim");
+    }
+
+    // ==== K3: chiến lược chia — giới hạn lập kế hoạch theo chiến lược =======
+
+    #[test]
+    fn k3_gioi_han_ke_hoach_theo_chien_luoc() {
+        use crate::jobs::SplitOptions;
+        let s = |strategy: &str, minutes: Option<u64>| SplitOptions {
+            strategy: strategy.into(),
+            target_minutes: minutes,
+            ..Default::default()
+        };
+        // platform_max (mặc định) → giới hạn nền tảng.
+        assert_eq!(s("platform_max", None).plan_limit_sec(None, Some(600)), 600.0);
+        assert_eq!(s("platform_max", None).plan_limit_sec(None, None), 0.0);
+        // recommended → mức khuyến nghị nếu có, không có thì giới hạn nền tảng.
+        assert_eq!(s("recommended", None).plan_limit_sec(Some(180), Some(1200)), 180.0);
+        assert_eq!(s("recommended", None).plan_limit_sec(None, Some(1200)), 1200.0);
+        assert_eq!(s("recommended", None).plan_limit_sec(Some(0), Some(1200)), 1200.0);
+        // target_minutes → min(N phút, giới hạn nền tảng); không giới hạn → N phút.
+        assert_eq!(s("target_minutes", Some(5)).plan_limit_sec(None, Some(600)), 300.0);
+        assert_eq!(s("target_minutes", Some(5)).plan_limit_sec(None, Some(200)), 200.0);
+        assert_eq!(s("target_minutes", Some(5)).plan_limit_sec(None, None), 300.0);
+        assert_eq!(s("target_minutes", None).plan_limit_sec(None, Some(600)), 0.0);
+    }
+
+    #[test]
+    fn k3_min_platform_audio_sec() {
+        assert_eq!(MIN_PLATFORM_AUDIO_SEC, 3.0);
+    }
+
+    // ==== K3: cache dò im lặng ==============================================
+
+    #[test]
+    fn silence_cache_key_theo_noi_dung_va_bo_loc() {
+        let dir = std::env::temp_dir().join(format!("rvm_silence_key_{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.wav");
+        std::fs::write(&a, b"noi dung giong nhau").unwrap();
+        let b = dir.join("b.wav"); // TÊN KHÁC, nội dung giống → cùng khoá
+        std::fs::write(&b, b"noi dung giong nhau").unwrap();
+        let k1 = silence_cache_key(&a, SILENCE_FILTER).unwrap();
+        assert_eq!(k1, silence_cache_key(&b, SILENCE_FILTER).unwrap(), "hash theo nội dung, không theo tên/mtime");
+        assert_ne!(k1, silence_cache_key(&a, TRIM_SILENCE_FILTER).unwrap(), "bộ lọc khác → khoá khác");
+        std::fs::write(&a, b"noi dung khac").unwrap();
+        assert_ne!(k1, silence_cache_key(&a, SILENCE_FILTER).unwrap(), "nội dung đổi → khoá đổi");
+        assert!(silence_cache_key(&dir.join("khong-co.wav"), SILENCE_FILTER).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn silence_cache_ghi_doc_lai_va_got_tran() {
+        let dir = std::env::temp_dir().join(format!("rvm_silence_cache_{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let spans: Vec<Span> = vec![(1.0, 2.5), (10.0, 11.0)];
+        write_silence_cache(&dir, &dir.join("aa.json"), &spans).await.unwrap();
+        let text = std::fs::read_to_string(dir.join("aa.json")).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<Span>>(&text).unwrap(), spans, "ghi đọc nguyên vẹn");
+        // Ghi thêm mục thứ hai (trần mặc định 8 MB → thành công).
+        write_silence_cache(&dir, &dir.join("bb.json"), &spans).await.unwrap();
+        // Gọt với trần nhỏ → mọi mục bị xoá cho tới khi tổng ≤ 1 byte.
+        trim_silence_cache(&dir, 1).await.unwrap();
+        let con_lai: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+        assert!(con_lai.is_empty(), "trần 1 byte → xoá hết, còn {:?} mục", con_lai.len());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

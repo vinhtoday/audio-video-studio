@@ -267,4 +267,98 @@
   if (audioList) new MutationObserver(() => $$(".audio-card").forEach(enhanceAudioCard)).observe(audioList, { childList: true });
   // B4: hộp trim bắt đầu "Nghe thử đoạn" → dừng mini player.
   document.addEventListener("rvm-trim-preview", () => { player.pause(); resetCard(playingCard); playingCard = null; });
+
+  // 11) K1 — cột phải (Xem trước + Xuất) dính theo cuộn từ 1200px.
+  //  a) Nút nằm trong <summary> của thẻ gập (Làm mới, Huỷ tất cả) chỉ chạy nút,
+  //     không mở/đóng thẻ.
+  document.addEventListener("click", (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (t && t.closest("summary") && t.closest("button, a, input, select, textarea, label")) e.preventDefault();
+  });
+  //  b) Khung xem trước co theo chiều cao cửa sổ sao cho nút Xuất luôn nằm
+  //     trong khung nhìn khi có thể (nội dung cao hơn thì cột phải cuộn riêng
+  //     bên trong). Lỗi ở đây không được làm hỏng luồng xuất chính.
+  //     .side-in là lớp cuộn/dính (K1); fallback .side cho DOM cũ.
+  const side = $(".side-in") || $(".side");
+  const frameEl = $("#frame-wrap");
+  const exportCard = $("#card-export");
+  const previewCard = $("#card-preview");
+  let sideFrame = { w: -1, h: -1, top: -1 };
+  function fitSide() {
+    try {
+      if (!side || !frameEl || !exportCard || !previewCard) return;
+      const root = document.documentElement.style;
+      if (!window.matchMedia("(min-width: 1200px)").matches) {
+        if (sideFrame.w < 0) return;
+        sideFrame = { w: -1, h: -1, top: -1 };
+        root.removeProperty("--side-frame-w");
+        root.removeProperty("--side-frame-h");
+        return;
+      }
+      const top = (($(".topbar") || {}).offsetHeight || 60) + 14;
+      const parts = getComputedStyle(frameEl).getPropertyValue("--frame-ar").split("/");
+      const ratio = parts.length === 2 && Number(parts[1]) > 0 ? Number(parts[0]) / Number(parts[1]) : 9 / 16;
+      const cs = getComputedStyle(previewCard);
+      const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      const gap = parseFloat(cs.rowGap) || 0;
+      const head = previewCard.querySelector(".sec-head");
+      const note = previewCard.querySelector(".safezone-note");
+      const pv = $("#pv-frame");
+      // Phần cố định của thẻ Xem trước: đệm, tiêu đề, ghi chú, nhóm khung (Nâng cao).
+      const fixed = pad + gap + (head ? head.offsetHeight + (parseFloat(getComputedStyle(head).marginBottom) || 0) : 0)
+        + (note ? note.offsetHeight + gap : 0)
+        + (pv && pv.getBoundingClientRect().height > 0 ? pv.offsetHeight + gap : 0);
+      // Chỗ còn lại = chiều cao cửa sổ - đỉnh dính - khoảng cách 2 thẻ - thẻ Xuất.
+      const avail = window.innerHeight - top - 18;
+      const between = parseFloat(getComputedStyle(side).rowGap) || 20;
+      const room = avail - between - exportCard.offsetHeight - fixed;
+      const fx = $("#auto-fx-field");
+      const stats = previewCard.querySelector(".stats-strip");
+      const shown = (el) => !!el && el.getBoundingClientRect().height > 0;
+      const inner = previewCard.clientWidth - pad - 16; // nội dung trừ khoảng cách 2 cột
+      const maxW = Math.max(72, Math.min(inner - 170, inner * 0.52)); // chừa chỗ cho ô + số liệu
+      // Bề rộng khung đổi → cột bên cạnh rộng / hẹp → ô hiệu ứng + dải số liệu có thể
+      // giấu thêm dòng, mà chiều cao khung lại lấy từ phần đó. Đo từ khung HẸP nhất
+      // rồi nới dần tới khi ổn định (khung chỉ rộng thêm, tối đa 4 vòng) để kết quả
+      // không phụ thuộc kích thước đang có trên màn hình.
+      const cap = (n) => Math.min(Math.max(room, Math.min(n, 0.42 * window.innerHeight)), 0.6 * window.innerHeight);
+      let w = 72;
+      for (let i = 0; i < 4; i++) {
+        root.setProperty("--side-frame-w", `${w}px`);
+        // Phần nằm CẠNH khung (ô hiệu ứng + dải số liệu): khung cao tới mức này
+        // không làm thẻ Xem trước cao thêm.
+        const beside = (shown(fx) ? fx.offsetHeight : 0)
+          + (shown(stats) ? (shown(fx) ? gap : 0) + stats.offsetHeight : 0);
+        const next = Math.round(Math.min(cap(beside) * ratio, maxW));
+        if (next <= w) break;
+        w = next;
+      }
+      const h = Math.round(w / ratio);
+      if (w === sideFrame.w && h === sideFrame.h && top === sideFrame.top) return;
+      sideFrame = { w, h, top };
+      root.setProperty("--sticky-top", `${top}px`);
+      root.setProperty("--side-frame-w", `${w}px`);
+      root.setProperty("--side-frame-h", `${h}px`);
+    } catch { /* bố cục 2 cột chỉ là trình bày thêm — lỗi thì bỏ qua */ }
+  }
+  const fitLater = () => requestAnimationFrame(fitSide);
+  window.addEventListener("resize", fitLater, { passive: true });
+  if (window.ResizeObserver) {
+    for (const el of [exportCard, previewCard]) {
+      if (el) new ResizeObserver(fitLater).observe(el);
+    }
+  }
+  if (frameEl) new MutationObserver(fitLater).observe(frameEl, { attributes: true, attributeFilter: ["style"] });
+  const pvFrame = $("#pv-frame");
+  if (pvFrame) pvFrame.addEventListener("toggle", fitLater);
+  //  c) Job bắt đầu chạy / báo lỗi: khối tiến độ nằm dưới nút Xuất — cột phải
+  //     có tràn thì cuộn xuống cuối để khối đó hiện ra (không tràn thì bỏ qua).
+  const sideToEnd = () => {
+    if (side && side.scrollHeight > side.clientHeight + 1) side.scrollTop = side.scrollHeight;
+  };
+  const progress = $("#progress-wrap");
+  if (progress) new MutationObserver(sideToEnd).observe(progress, { attributes: true, attributeFilter: ["class", "style"] });
+  const errorBox = $("#error-box");
+  if (errorBox) new MutationObserver(sideToEnd).observe(errorBox, { childList: true, characterData: true });
+  fitSide();
 })();

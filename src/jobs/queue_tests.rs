@@ -14,9 +14,9 @@ use uuid::Uuid;
 use crate::split::{Span};
 
 #[test]
-fn test_max_parallel_presets_trong_gioi_han() {
-    let n = max_parallel_presets();
-    assert!((1..=8).contains(&n), "max_parallel_presets = {n} ngoài 1..=8");
+fn part_parallel_trong_gioi_han_k3() {
+    let n = part_parallel();
+    assert!((1..=4).contains(&n), "part_parallel = {n} ngoài 1..=4");
 }
 
 #[test]
@@ -57,12 +57,12 @@ fn parent_progress_tu_trung_binh_khi_chua_co_gia_tri() {
 }
 
 #[test]
-fn test_max_parallel_mac_dinh_ncua2() {
-    // Không đặt RVM_MAX_PARALLEL (env test sạch) — phải về ncpu/2 chặn 1..=4.
+fn part_parallel_mac_dinh_theo_so_loi_k3() {
+    // Không đặt RVM_PART_PARALLEL (env test sạch) — phải về max(1, ncpu/4) chặn 1..=4.
     // Lưu ý: nếu env đã đặt ở môi trường chạy test, kết quả vẫn phải hợp lệ.
-    if std::env::var("RVM_MAX_PARALLEL").is_err() {
+    if std::env::var("RVM_PART_PARALLEL").is_err() {
         let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
-        assert_eq!(max_parallel_presets(), (ncpu / 2).clamp(1, 4));
+        assert_eq!(part_parallel(), (ncpu / 4).clamp(1, 4));
     }
 }
 

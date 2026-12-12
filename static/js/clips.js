@@ -380,3 +380,14 @@ import { renderCreditRows } from "./post.js";
     }
     note.textContent = parts.join(" — ");
   }
+
+  // Bật Nâng cao → vẽ lại dạng sóng cho các file đã bị hoãn ở Cơ bản.
+  window.addEventListener("rvm:mode", (e) => {
+    if (!e.detail || e.detail.mode !== "advanced") return;
+    for (const a of state.audioFiles) {
+      if (a.waveState === "deferred") {
+        a.waveState = null;
+        loadWaveform(a);
+      }
+    }
+  });

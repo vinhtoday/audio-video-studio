@@ -113,6 +113,14 @@ pub struct PresetChoice {
     pub custom_width: Option<u32>,
     #[serde(default)]
     pub custom_height: Option<u32>,
+    /// K2: giới hạn đã chốt phía client (tier / số phút tuỳ chỉnh của người
+    /// dùng) gửi kèm mỗi job — project.json tự đủ thông tin, render CLI ra
+    /// kết quả giống UI. None (project/template cũ) = mặc định của preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_duration_sec: Option<u64>,
+    /// K2: mức khuyến nghị (mềm) đi kèm để hiển thị lại; không ảnh hưởng render.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended_sec: Option<u64>,
 }
 
 /// Tuỳ chọn đầy đủ của 1 job (field `options` trong multipart).
@@ -305,6 +313,18 @@ pub struct SplitOptions {
     /// "cut" | "split".
     #[serde(default = "default_split_mode")]
     pub mode: String,
+    /// K3: chiến lược chia (khi mode = "split"):
+    /// - "platform_max" (mặc định): theo giới hạn của từng nền tảng (K2);
+    /// - "recommended": dùng mức khuyến nghị của preset nếu có (vd Reels
+    ///   3 phút), không có thì dùng giới hạn nền tảng;
+    /// - "target_minutes": người dùng nhập N phút (1–600) — phần nào cũng
+    ///   ≤ min(N phút, giới hạn nền tảng);
+    /// - "none": không chia; UI hiện danh sách nền tảng bị vượt + xác nhận.
+    #[serde(default = "default_split_strategy")]
+    pub strategy: String,
+    /// K3: N phút của chiến lược "target_minutes" (1–600).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_minutes: Option<u64>,
     /// Gắn nhãn "Phần i/n" lên video (mặc định tắt).
     #[serde(default)]
     pub label_enabled: bool,
@@ -321,8 +341,15 @@ pub struct SplitOptions {
     pub cuts: HashMap<String, Vec<f64>>,
 }
 
+/// K3: các chiến lược chia phần hợp lệ (đối chiếu khi validate).
+pub const SPLIT_STRATEGIES: &[&str] = &["platform_max", "recommended", "target_minutes", "none"];
+
 fn default_split_mode() -> String {
     "cut".into()
+}
+
+fn default_split_strategy() -> String {
+    "platform_max".into()
 }
 fn default_label_position() -> TextPosition {
     TextPosition::Top
@@ -338,6 +365,8 @@ impl Default for SplitOptions {
     fn default() -> Self {
         Self {
             mode: default_split_mode(),
+            strategy: default_split_strategy(),
+            target_minutes: None,
             label_enabled: false,
             label_position: default_label_position(),
             label_size_px: default_label_size(),
@@ -350,6 +379,36 @@ impl Default for SplitOptions {
 impl SplitOptions {
     pub fn enabled(&self) -> bool {
         self.mode == "split"
+    }
+
+    /// K3: "none" — không chia phần (kể cả khi mode = "split").
+    pub fn strategy_none(&self) -> bool {
+        self.strategy == "none"
+    }
+
+    /// K3: giới hạn (giây; 0 = không giới hạn) dùng để LẬP KẾ HOẠCH chia
+    /// phần theo chiến lược. `recommended` là mức khuyến nghị job mang
+    /// theo (options.presets[i].recommended_sec), `max` là giới hạn nền
+    /// tảng CÓ HIỆU LỰC (tier / số phút tuỳ chỉnh đã áp — K2). Giá trị lạ
+    /// của strategy đã bị chặn ở validate nên nhánh _ là platform_max.
+    pub fn plan_limit_sec(&self, recommended: Option<u64>, max: Option<u64>) -> f64 {
+        match self.strategy.as_str() {
+            "recommended" => match recommended.filter(|n| *n > 0) {
+                Some(r) => r as f64,
+                None => max.unwrap_or(0) as f64,
+            },
+            "target_minutes" => {
+                let n = self.target_minutes.unwrap_or(0) as f64 * 60.0;
+                if n <= 0.0 {
+                    return 0.0;
+                }
+                match max.filter(|m| *m > 0) {
+                    Some(m) => n.min(m as f64),
+                    None => n,
+                }
+            }
+            _ => max.unwrap_or(0) as f64,
+        }
     }
 
     /// Màu nhãn đã kiểm tra: không phải `#RRGGBB` → trắng (không để chuỗi
@@ -656,6 +715,14 @@ pub struct Job {
     pub label: String,
     /// C4: dữ liệu thử lại (Some với job xuất — bản xem trước không thử lại).
     pub retry: Option<Arc<RetryPayload>>,
+    /// K3: khoá các phần đã xong + còn hợp lệ của job "Tiếp tục" — không
+    /// render lại (route đã ffprobe kiểm file trong kho).
+    #[allow(clippy::type_complexity)]
+    pub resume_skip: Option<Arc<Vec<String>>>,
+    /// K3: (khoá, đường dẫn workspace đã hardlink về) của các phần đã xong
+    /// từ lần chạy trước — nạp thẳng vào bộ output để vào zip.
+    #[allow(clippy::type_complexity)]
+    pub resume_outputs: Option<Vec<(String, PathBuf)>>,
     /// F3: kết quả job ASR (`POST /api/asr`) — JSON {cues[], srt, ass, ...}
     /// chỉ có khi job là job nhận dạng phụ đề.
     pub asr: Option<Arc<serde_json::Value>>,

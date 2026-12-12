@@ -14,6 +14,7 @@ use super::{ChildPart, JobOptions, JobStore, RenderDone, Uploads, fail, library_
 /// Bước 5 của [run_job]: nén các output đã xong thành `outputs.zip` khi có từ
 /// 2 file trở lên (thân hàm giữ nguyên văn từ `run_job`).
 pub(super) async fn write_outputs_zip(done: RenderDone) -> Option<RenderDone> {
+    let done_audio = done.audio_duration;
     let RenderDone {
         store,
         job_id,
@@ -22,6 +23,7 @@ pub(super) async fn write_outputs_zip(done: RenderDone) -> Option<RenderDone> {
         split_plans,
         targets,
         ok_outputs,
+        audio_duration: _,
     } = done;
 
     // 5. Zip nếu >= 2 file done. Tên file zip tải về: "Tên sản phẩm".zip khi
@@ -77,41 +79,60 @@ pub(super) async fn write_outputs_zip(done: RenderDone) -> Option<RenderDone> {
                 }
             }
         }
-        let mut writer = crate::zipwriter::ZipWriter::new(std::io::BufWriter::new(
-            match std::fs::File::create(&zip_path) {
-                Ok(f) => f,
-                Err(e) => {
-                    fail(&store, &job_id, &format!("Không tạo được file zip: {e}")).await;
-                    return None;
-                }
-            },
-        ));
+        // K3: nén STREAM TỪ ĐĨA (không dựng từng file hay cả zip trong RAM),
+        // hỗ trợ ZIP64 cho output lớn. Mở file + đo kích thước ở pha async;
+        // toàn bộ ghi chạy trong spawn_blocking. File đang bị khoá / rỗng /
+        // đã dời → đường cũ (thử lại + bản trong kho) đọc như trước.
+        let mut streams: Vec<(String, std::fs::File)> = Vec::with_capacity(entries.len());
+        let mut fallbacks: Vec<(String, Vec<u8>)> = Vec::new();
         for (name, key, path, plain) in &entries {
-            let data = if *plain {
-                match tokio::fs::read(path).await {
-                    Ok(d) => d,
-                    Err(e) => {
-                        tracing::warn!(target: "radio_video_merger::jobs", job = %job_id, "Bỏ qua file đi kèm {name}: {e}");
-                        continue;
-                    }
+            let opened = match tokio::fs::File::open(path).await {
+                Ok(f) => match f.metadata().await {
+                    Ok(m) if m.len() > 0 => Some(f),
+                    _ => None,
+                },
+                Err(_) => None,
+            };
+            match opened {
+                Some(f) => streams.push((name.clone(), f.into_std().await)),
+                None if *plain => {
+                    tracing::warn!(target: "radio_video_merger::jobs", job = %job_id, "Bỏ qua file đi kèm {name}: không đọc được");
                 }
-            } else {
-                match read_output_bytes(&store, &job_id, key, path).await {
-                    Ok(d) => d,
+                None => match read_output_bytes(&store, &job_id, key, path).await {
+                    Ok(d) => fallbacks.push((name.clone(), d)),
                     Err(e) => {
                         fail(&store, &job_id, &format!("Không nén được {name}: {e}")).await;
                         return None;
                     }
-                }
-            };
-            if let Err(e) = writer.add_bytes(name, &data) {
-                fail(&store, &job_id, &format!("Không nén được {name}: {e}")).await;
-                return None;
+                },
             }
         }
-        if let Err(e) = writer.finish() {
-            fail(&store, &job_id, &format!("Không hoàn tất zip: {e}")).await;
-            return None;
+        let zip_for_task = zip_path.clone();
+        let zipped = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            let mut writer = crate::zipwriter::ZipWriter::new(std::io::BufWriter::new(
+                std::fs::File::create(&zip_for_task)?,
+            ));
+            for (name, mut f) in streams {
+                let size = f.metadata()?.len();
+                writer.add_stream(&name, size, &mut f)?;
+            }
+            for (name, data) in &fallbacks {
+                writer.add_bytes(name, data)?;
+            }
+            use std::io::Write as _;
+            writer.finish()?.flush()
+        })
+        .await;
+        match zipped {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                fail(&store, &job_id, &format!("Không nén được outputs.zip: {e}")).await;
+                return None;
+            }
+            Err(e) => {
+                fail(&store, &job_id, &format!("Task nén zip lỗi: {e}")).await;
+                return None;
+            }
         }
         store.update(&job_id, |j| j.zip = Some(zip_path)).await;
     }
@@ -124,6 +145,7 @@ pub(super) async fn write_outputs_zip(done: RenderDone) -> Option<RenderDone> {
         split_plans,
         targets,
         ok_outputs,
+        audio_duration: done_audio,
     })
 }
 

@@ -3,7 +3,7 @@
 import { $, fetchRetry, formatBytes, updateStats, pokeAuto } from "./ui.js";
 import { state } from "./state.js";
 import { scheduleNamePreview, selectedTargets, syncPresetUI } from "./presets.js";
-import { splitCount, updateDurationWarnings } from "./split.js";
+import { splitPlan, updateDurationWarnings, strategyPlanLimit } from "./split.js";
 import { updateLoopNote } from "./clips.js";
 import { updatePreviewFrame } from "./preview.js";
 import { refreshExportButton } from "./export.js";
@@ -70,10 +70,13 @@ import { updateOverlayPreview } from "./fonts.js";
     if (!custom) return body;
     body.pattern = pattern;
     let parts = 0;
+    // Số phần theo splitPlan (kế hoạch của server, cùng nguồn với tóm tắt).
     if (state.splitMode === "split" && state.audioDuration) {
       for (const t of selectedTargets()) {
-        if (t.preset.max_duration_sec && state.audioDuration > t.preset.max_duration_sec) {
-          parts = Math.max(parts, splitCount(state.audioDuration, t.preset.max_duration_sec));
+        if (t.preset.max_duration_sec) {
+          // K3: số phần theo chiến lược đang chọn (không phải lúc nào cũng
+          // là giới hạn nền tảng).
+          parts = Math.max(parts, splitPlan(t.id, state.audioDuration, strategyPlanLimit(t)).count);
         }
       }
     }

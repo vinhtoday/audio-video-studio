@@ -1,9 +1,9 @@
 // preview.js — Khung xem trước theo preset + xem thử 10 giây (C3) + lựa chọn preset bản xem thử.
 
-import { $, closeVideoModal, hideError, showError, toast } from "./ui.js";
+import { $, autoPlanNow, closeVideoModal, hideError, showError, toast } from "./ui.js";
 import { state } from "./state.js";
 import { customPresetError, scheduleNamePreview, selectedTargets } from "./presets.js";
-import { buildOptions, refreshExportButton } from "./export.js";
+import { refreshExportButton } from "./export.js";
 import { startPolling } from "./progress.js";
 import { pollQueue } from "./queue.js";
 import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
@@ -116,7 +116,9 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
     for (const [name, file] of state.fontUploads) {
       form.append("font", file, name);
     }
-    form.append("options", JSON.stringify(buildOptions()));
+    // Options gửi server luôn lấy từ autoPlan() — CÙNG hàm dựng thẻ "Tóm tắt
+    // tự động" (auto_rules.js) nên request thật luôn khớp điều tóm tắt ghi.
+    form.append("options", JSON.stringify(autoPlanNow().options));
     return form;
   }
 
@@ -183,11 +185,11 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
     refreshExportButton();
     toast("Đang render bản xem thử 10 giây…", "info");
 
-    const form = buildJobForm();
-    form.append("start_sec", String(startSec));
-    form.append("preset", $("opt-preview-preset").value);
-
     try {
+      const form = buildJobForm();
+      form.append("start_sec", String(startSec));
+      form.append("preset", $("opt-preview-preset").value);
+
       const res = await fetch("/api/preview", { method: "POST", body: form });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `Lỗi HTTP ${res.status}`);

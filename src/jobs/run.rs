@@ -30,7 +30,7 @@ use super::{
     drain_preset_results,
     generate_side_files,
     job_dir_abs,
-    max_parallel_presets,
+    part_parallel,
     part_out_duration,
     parts_for,
     prepare_job,
@@ -55,8 +55,11 @@ pub async fn run_job(
     video_paths: Vec<PathBuf>,
     audio_paths: Vec<PathBuf>,
 ) {
+    // K3: đo tốc độ render thực tế (byte output / s audio, s render / s audio)
+    // để hộp ước tính của lần xuất sau có số (bỏ qua bản xem thử).
+    let started = std::time::Instant::now();
     let Some(prepared) =
-        prepare_job(store, registry, job_id, options, uploads, video_paths, audio_paths).await
+        prepare_job(store.clone(), registry, job_id, options, uploads, video_paths, audio_paths).await
     else {
         return;
     };
@@ -66,7 +69,24 @@ pub async fn run_job(
     let Some(done) = write_outputs_zip(done).await else {
         return;
     };
+    let (audio_sec, out_bytes) = (
+        done.audio_duration,
+        done.ok_outputs
+            .iter()
+            .filter_map(|(_, p)| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .sum::<u64>(),
+    );
+    let streams = done.targets.len() as u32;
     cleanup_job_dir(done).await;
+    if audio_sec > 0.0 && out_bytes > 0 {
+        let preview = store.get_status(&job_id).await.map(|s| s.preview).unwrap_or(false);
+        if !preview {
+            let mut s = crate::renderstats::RenderStats::load().unwrap_or_default();
+            s.record(out_bytes as f64 / audio_sec, started.elapsed().as_secs_f64() / audio_sec, streams);
+            s.save();
+        }
+    }
 }
 
 /// Kết quả bước render: những giá trị mà bước zip và bước dọn dẹp còn dùng tới.
@@ -78,6 +98,8 @@ pub(super) struct RenderDone {
     pub(super) split_plans: HashMap<String, Vec<Span>>,
     pub(super) targets: Vec<RenderTarget>,
     pub(super) ok_outputs: Vec<(String, PathBuf)>,
+    /// K3: tổng độ dài audio (giây) — dùng ghi tốc độ render sau job.
+    pub(super) audio_duration: f64,
 }
 
 /// Bước 4 của [run_job]: render các preset song song (có giới hạn) và thu
@@ -106,7 +128,11 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
 
     // 4. Tách preset: kích thước cố định (dùng chung chuỗi ghép) vs giữ nguyên gốc.
     //    A1: preset "audio_only" đi nhánh riêng (xuất MP3, không đụng video).
-    let mut ok_outputs: Vec<(String, PathBuf)> = Vec::new();
+    // K3: job "Tiếp tục" — phần đã xong hợp lệ từ lần trước KHÔNG render lại:
+    // file (đã hardlink về workspace ở route) nạp thẳng vào bộ output để vào
+    // zip như bình thường; các vòng render bỏ qua khoá của chúng.
+    let resume_skip: std::collections::HashSet<String> = store.resume_skip_keys(&job_id).await;
+    let mut ok_outputs: Vec<(String, PathBuf)> = store.take_resume_outputs(&job_id).await;
     let audio_only_targets: Vec<RenderTarget> = targets
         .iter()
         .filter(|t| crate::presets::is_audio_only(&t.preset_id))
@@ -253,7 +279,9 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
     //     B2: preset được chia thì MỖI PHẦN là một task riêng (job con riêng,
     //     cùng semaphore) — video lặp từ đầu chuỗi, audio lấy đúng đoạn.
     {
-        let sem = Arc::new(tokio::sync::Semaphore::new(max_parallel_presets()));
+        // K3: số phần chạy song song — RVM_PART_PARALLEL (mặc định
+        // max(1, số lõi / 4), tối đa 4; RAM tăng theo số tiến trình).
+        let sem = Arc::new(tokio::sync::Semaphore::new(part_parallel()));
         let mut set: tokio::task::JoinSet<Vec<PartResult>> = tokio::task::JoinSet::new();
         for target in &fixed {
             // Ngữ cảnh khung cho overlay: kích thước preset + safe-zone của preset.
@@ -263,6 +291,10 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
                 registry_safe(&registry, &target.preset_id),
             );
             for part in parts_for(target, &split_plans) {
+                // K3: phần đã xong hợp lệ (job tiếp tục) bỏ qua.
+                if resume_skip.contains(&part.key) {
+                    continue;
+                }
                 let store = store.clone();
                     let target = target.clone();
                 // B4: phần phải lặp (dài hơn chuỗi) và đã có đơn vị lặp U →
@@ -333,7 +365,9 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
     //     preset rồi pass cuối chạy cho từng phần trong cùng task (tránh
     //     chuẩn hoá lại clip cho mỗi phần); mỗi phần vẫn là job con riêng.
     {
-        let sem = Arc::new(tokio::sync::Semaphore::new(max_parallel_presets()));
+        // K3: số phần chạy song song — RVM_PART_PARALLEL (mặc định
+        // max(1, số lõi / 4), tối đa 4; RAM tăng theo số tiến trình).
+        let sem = Arc::new(tokio::sync::Semaphore::new(part_parallel()));
         let mut set: tokio::task::JoinSet<Vec<PartResult>> = tokio::task::JoinSet::new();
         for target in &originals {
             let (w0, h0) = (clips[0].width.unwrap_or(1080), clips[0].height.unwrap_or(1920));
@@ -353,6 +387,9 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
             let audio_usage = audio_usage.clone();
             let multi = targets.len() > 1;
             let parts = parts_for(&target, &split_plans);
+            // K3: phần đã xong hợp lệ bỏ qua; keys còn lại dùng đánh dấu huỷ.
+            let parts: Vec<_> =
+                parts.into_iter().filter(|p| !resume_skip.contains(&p.key)).collect();
             set.spawn(async move {
                 let keys: Vec<String> = parts.iter().map(|p| p.key.clone()).collect();
                 if is_cancelled(&store, &job_id).await {
@@ -468,6 +505,7 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
         split_plans,
         targets,
         ok_outputs,
+        audio_duration: audio_info.duration,
     })
 }
 

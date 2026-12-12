@@ -101,6 +101,9 @@ import { $, escapeHtml, formatBytes, openVideoModal, toast } from "./ui.js";
           .map((it) => [it.display_name.replace(/\.jpe?g$/i, ""), it.url_download]),
       );
       const items = all.filter((it) => isVideo(it.display_name || it.file || ""));
+      // K1: thẻ gập → số video hiện ngay ở tiêu đề.
+      const count = $("lib-count");
+      if (count) count.textContent = items.length ? `${items.length} video` : "";
       if (!items.length) {
         list.innerHTML = `<div class="lib-empty">Kho trống — xuất video ở bước 5 rồi quay lại đây 📼</div>`;
         return;

@@ -127,6 +127,8 @@ pub async fn create_asr_job(
         seq: 0,
         label: label.clone(),
         retry: None,
+        resume_skip: None,
+        resume_outputs: None,
         error_kind: crate::jobs::JobErrorKind::Render,
         asr: None,
     };

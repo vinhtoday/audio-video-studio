@@ -216,6 +216,101 @@ impl JobStore {
         Some(payload)
     }
 
+    /// K3: đưa job bị HUỶ/LỖI về hàng đợi để "Tiếp tục các phần chưa xong".
+    /// Phần đã xong + hợp lệ (`skip`) GIỮ nguyên Done + filename; phần còn
+    /// lại về Queued. Trả dữ liệu chạy lại; None khi không tiếp tục được.
+    pub async fn reset_for_resume(
+        &self,
+        id: &Uuid,
+        skip: Arc<Vec<String>>,
+        outputs: Vec<(String, PathBuf)>,
+    ) -> Option<Arc<RetryPayload>> {
+        let mut jobs = self.jobs.write().await;
+        let job = jobs.get_mut(id)?;
+        if !matches!(job.status, JobStatus::Cancelled | JobStatus::Error) {
+            return None;
+        }
+        let payload = job.retry.clone()?;
+        job.status = JobStatus::Queued;
+        job.error = None;
+        job.progress = 0.0;
+        job.zip = None;
+        job.finalizing = true;
+        job.cancel = None;
+        job.resume_skip = Some(skip.clone());
+        job.resume_outputs = Some(outputs);
+        let mut done = 0usize;
+        for c in job.children.iter_mut() {
+            if skip.contains(&c.key) && c.status == JobStatus::Done {
+                done += 1;
+                continue;
+            }
+            c.status = JobStatus::Queued;
+            c.progress = 0.0;
+            c.error = None;
+            c.filename = None;
+        }
+        job.done_count = done;
+        Some(payload)
+    }
+
+    /// K3: đọc (không đổi trạng thái) dữ liệu chạy lại của job huỷ/lỗi.
+    pub async fn peek_retry(&self, id: &Uuid) -> Option<Arc<RetryPayload>> {
+        let jobs = self.jobs.read().await;
+        let job = jobs.get(id)?;
+        if !matches!(job.status, JobStatus::Cancelled | JobStatus::Error) {
+            return None;
+        }
+        job.retry.clone()
+    }
+
+    /// K3: job có chia phần (khoá `.phanN`) — huỷ bỏ GIỮ LẠI workspace để
+    /// "Tiếp tục các phần chưa xong" còn input + parts.json.
+    pub async fn has_split_parts(&self, id: &Uuid) -> bool {
+        self.jobs
+            .read()
+            .await
+            .get(id)
+            .map(|j| j.children.iter().any(|c| c.key.contains(".phan")))
+            .unwrap_or(false)
+    }
+
+    /// K3: khoá các phần đã xong hợp lệ (bỏ qua render) của job đang chạy.
+    pub async fn resume_skip_keys(&self, id: &Uuid) -> std::collections::HashSet<String> {
+        self.jobs
+            .read()
+            .await
+            .get(id)
+            .and_then(|j| j.resume_skip.as_ref())
+            .map(|v| v.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// K3: lấy (và xoá) output đã xong từ lần trước để nạp vào bộ zip.
+    pub async fn take_resume_outputs(&self, id: &Uuid) -> Vec<(String, PathBuf)> {
+        self.jobs
+            .write()
+            .await
+            .get_mut(id)
+            .and_then(|j| j.resume_outputs.take())
+            .unwrap_or_default()
+    }
+
+    /// K3: job cần bảo vệ khi DỌN KHO: đang chạy/chờ + huỷ/lỗi còn tiếp tục
+    /// được (còn input) — file phần đã xong của chúng phải sống tới khi
+    /// người dùng bấm "Tiếp tục" hoặc xoá job.
+    pub async fn protected_job_ids(&self) -> Vec<String> {
+        let jobs = self.jobs.read().await;
+        jobs.values()
+            .filter(|j| {
+                matches!(j.status, JobStatus::Queued | JobStatus::Running)
+                    || (matches!(j.status, JobStatus::Cancelled | JobStatus::Error)
+                        && j.retry.is_some())
+            })
+            .map(|j| j.id.to_string())
+            .collect()
+    }
+
     pub async fn update<F>(&self, id: &Uuid, f: F)
     where
         F: FnOnce(&mut Job),
@@ -286,6 +381,11 @@ impl JobStore {
     pub async fn expand_children(&self, id: &Uuid, plans: &HashMap<String, Vec<Span>>) {
         let mut jobs = self.jobs.write().await;
         let Some(job) = jobs.get_mut(id) else { return };
+        // K3: job "Tiếp tục" đã mở rộng từ lần chạy trước (khoá `.phanN`) —
+        // KHÔNG mở rộng lần nữa để giữ trạng thái Done của phần đã xong.
+        if job.children.iter().any(|c| c.key.contains(".phan")) {
+            return;
+        }
         let mut expanded: Vec<ChildJob> = Vec::with_capacity(job.children.len());
         for c in job.children.drain(..) {
             match plans.get(&c.preset_id) {
@@ -536,16 +636,20 @@ fn recompute_parent(job: &mut Job) {
 /// Số preset render song song tối đa. Mỗi ffmpeg x264 tự dùng nhiều luồng CPU
 /// nên K quá lớn chỉ giành CPU nhau: mặc định `ncpu/2`, chặn trong 1..=4.
 /// Ép số cụ thể bằng biến môi trường `RVM_MAX_PARALLEL` (1–8).
-pub(super) fn max_parallel_presets() -> usize {
-    if let Ok(v) = std::env::var("RVM_MAX_PARALLEL") {
+/// K3: số PHẦN của một job render song song (`RVM_PART_PARALLEL`). Mặc định
+/// max(1, số lõi / 4), tối đa 4 — mỗi ffmpeg x264 tự dùng nhiều luồng CPU và
+/// RAM (filter graph + buffer) tăng theo số tiến trình, nên mặc định thấp để
+/// máy ít lõi / ít RAM không bị swap.
+pub(crate) fn part_parallel() -> usize {
+    if let Ok(v) = std::env::var("RVM_PART_PARALLEL") {
         if let Ok(n) = v.trim().parse::<usize>() {
-            if (1..=8).contains(&n) {
+            if (1..=4).contains(&n) {
                 return n;
             }
         }
     }
     let ncpu = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
-    (ncpu / 2).clamp(1, 4)
+    (ncpu / 4).clamp(1, 4)
 }
 
 /// Kết quả một job con trả về từ task render: (khoá job con, output).
@@ -670,16 +774,21 @@ pub(super) async fn drain_preset_results(
                     .update_child(job_id, &key, |c| {
                         c.status = JobStatus::Done;
                         c.progress = 100.0;
-                        c.filename = Some(filename);
+                        c.filename = Some(filename.clone());
                     })
                     .await;
+                // K3: ghi vào manifest parts.json — "Tiếp tục" sẽ bỏ qua phần này.
+                if let Some(mut m) = crate::jobs::PartsManifest::load(job_id) {
+                    m.mark_done(&key, &filename);
+                    let _ = m.save(job_id);
+                }
                 if let Some(tx) = store.events.as_ref() {
                     let _ = tx.send(JobEvent::Output { file: output_path.to_string_lossy().into_owned() });
                 }
                 // A3: sau mỗi job con hoàn tất → dọn kho nếu vượt giới hạn.
                 // Bảo vệ: job cha này (và mọi job khác đang chạy) không bị xoá.
                 if let Some(settings) = store.settings_snapshot() {
-                    let mut protected = store.active_job_ids().await;
+                    let mut protected = store.protected_job_ids().await;
                     if !protected.contains(&job_id.to_string()) {
                         protected.push(job_id.to_string());
                     }

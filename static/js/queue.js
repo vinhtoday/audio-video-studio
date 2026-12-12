@@ -4,6 +4,7 @@ import { bindAuthDownload } from "./api.js";
 import { $, formatDuration, openVideoModal, toast } from "./ui.js";
 import { state } from "./state.js";
 import { poll } from "./progress.js";
+import { etaSeconds, etaClock } from "./auto.js";
   const STATUS_TEXT = {
     queued: "Chờ…", running: "Đang chạy…", done: "Xong ✓",
     error: "Lỗi", cancelled: "Đã huỷ",
@@ -18,6 +19,9 @@ import { poll } from "./progress.js";
   /** Vẽ thẻ job con (output từng preset) trong thẻ job cha. */
   export function renderChildren(children) {
     const list = $("child-list");
+    // Đang focus một nút trong danh sách (bàn phím) → không dựng lại DOM,
+    // tránh mất focus mỗi 700 ms; vòng sau (sau khi rời focus) sẽ cập nhật.
+    if (list.contains(document.activeElement)) return;
     list.innerHTML = "";
     for (const c of children) {
       // B2: khoá job con — `<preset>.phanN` khi chia phần, không thì preset_id.
@@ -87,33 +91,59 @@ import { poll } from "./progress.js";
 
   // ======================================================= C4: hàng đợi
   let queueTimer = null;
+  let queueBusy = false;
   const QUEUE_STATUS = {
     queued: "Chờ", running: "Đang chạy", done: "Xong ✓", error: "Lỗi", cancelled: "Đã huỷ",
   };
   /** Bắt đầu/nạp lại vòng polling hàng đợi. */
   export async function pollQueue() {
-    let d;
+    if (queueBusy) return;
+    queueBusy = true;
     try {
-      const res = await fetch("/api/queue");
-      if (!res.ok) return;
-      d = await res.json();
-    } catch { return; }
-    renderQueue(d);
-    const active = (d.jobs || []).some((j) => j.status === "queued" || j.status === "running");
-    if (active && !queueTimer) queueTimer = window.setInterval(pollQueue, 1500);
-    if (!active && queueTimer) {
-      window.clearInterval(queueTimer);
-      queueTimer = null;
+      let d;
+      try {
+        const res = await fetch("/api/queue");
+        if (!res.ok) return;
+        d = await res.json();
+      } catch { return; }
+      renderQueue(d);
+      const active = (d.jobs || []).some((j) => j.status === "queued" || j.status === "running");
+      if (active && !queueTimer) queueTimer = window.setInterval(pollQueue, 1500);
+      if (!active && queueTimer) {
+        window.clearInterval(queueTimer);
+        queueTimer = null;
+      }
+    } finally {
+      queueBusy = false;
     }
   }
+  // K3: thời điểm UI thấy job lần đầu + tiến độ cao nhất đã thấy — để tính
+  // ETA theo tốc độ thực tế và đảm bảo tiến độ hiển thị KHÔNG BAO GIỜ lùi.
+  const jobFirstSeen = new Map();
+  const jobMaxProgress = new Map();
+
   function renderQueue(d) {
     const list = $("queue-list");
     if (!list) return;
+    // Giữ focus cho người dùng bàn phím (nút Huỷ / Tiếp tục / Tải).
+    if (list.contains(document.activeElement)) return;
+    const ids = new Set((d.jobs || []).map((j) => j.id));
+    for (const k of [...jobFirstSeen.keys()]) {
+      if (!ids.has(k)) {
+        jobFirstSeen.delete(k);
+        jobMaxProgress.delete(k);
+      }
+    }
     const jobs = (d.jobs || []).slice(0, 12);
     const running = (d.jobs || []).filter((j) => j.status === "running").length;
     const queued = (d.jobs || []).filter((j) => j.status === "queued").length;
     $("queue-hint").textContent =
       `Tối đa ${d.max_jobs} job chạy cùng lúc — đang chạy ${running}, đang chờ ${queued}.`;
+    // K1: thẻ gập → số job hiện ngay ở tiêu đề (cùng nguồn với pill).
+    const count = $("queue-count");
+    if (count) count.textContent = running + queued > 0
+      ? `${running + queued} job đang chạy`
+      : ((d.jobs || []).length ? `${(d.jobs || []).length} job` : "");
     $("queue-cancel-all").style.display = running + queued > 0 ? "inline-flex" : "none";
     // Pill "N job đang chạy" trên header: CÙNG nguồn dữ liệu và CÙNG lần cập
     // nhật với thẻ hàng đợi — tính từ chính phản hồi GET /api/queue này (không
@@ -146,16 +176,33 @@ import { poll } from "./progress.js";
       fill.style.width = `${Math.round(j.progress || 0)}%`;
       bar.appendChild(fill);
       row.appendChild(bar);
+      // K3: tiến độ hiển thị không lùi (giữ mức cao nhất đã thấy) + ETA
+      // theo tốc độ thực tế kể từ lúc job bắt đầu chạy trên máy này.
+      const seen = jobFirstSeen.get(j.id) || Date.now();
+      jobFirstSeen.set(j.id, seen);
+      const prog = Math.max(jobMaxProgress.get(j.id) || 0, j.progress || 0);
+      jobMaxProgress.set(j.id, prog);
       const pct = document.createElement("span");
       pct.className = "q-pct";
-      pct.textContent = `${Math.round(j.progress || 0)}%`;
+      let pctText = `${Math.round(prog)}%`;
+      if (j.status === "running") {
+        const eta = etaSeconds((Date.now() - seen) / 1000, prog / 100);
+        if (eta != null) pctText += ` · còn ~${etaClock(eta)}`;
+      }
+      pct.textContent = pctText;
       row.appendChild(pct);
       if (j.status === "queued" || j.status === "running") {
         row.appendChild(queueBtn("✖ Huỷ", `/api/jobs/${j.id}/cancel`, "POST", false));
       } else if (j.status === "error") {
+        if ((j.children || []).some((c) => c.part)) {
+          row.appendChild(queueBtn("▶ Tiếp tục các phần chưa xong", `/api/jobs/${j.id}/resume`, "POST", true));
+        }
         row.appendChild(queueBtn("↻ Thử lại", `/api/jobs/${j.id}/retry`, "POST", true));
         row.appendChild(queueBtn("Xoá", `/api/jobs/${j.id}`, "DELETE", false));
       } else {
+        if (j.status === "cancelled" && (j.children || []).some((c) => c.part)) {
+          row.appendChild(queueBtn("▶ Tiếp tục các phần chưa xong", `/api/jobs/${j.id}/resume`, "POST", true));
+        }
         row.appendChild(queueBtn("Xoá", `/api/jobs/${j.id}`, "DELETE", false));
       }
       list.appendChild(row);

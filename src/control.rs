@@ -95,7 +95,7 @@ pub(crate) fn limits_json(settings: &LibrarySettings, max_jobs: usize, presets: 
         .filter_map(|p| p.max_duration_sec.map(|s| json!({ "preset": p.id, "max_duration_sec": s })))
         .collect();
     json!({
-        "max_body_bytes": crate::routes::MAX_BODY_SIZE,
+        "max_body_bytes": crate::routes::max_upload_bytes(),
         "max_json_body_bytes": crate::bodylimit::MAX_JSON_BODY_BYTES,
         "max_text_field_bytes": crate::bodylimit::MAX_TEXT_FIELD_BYTES,
         "max_multipart_preamble_bytes": crate::bodylimit::MAX_MULTIPART_PREAMBLE_BYTES,
@@ -109,6 +109,9 @@ pub(crate) fn limits_json(settings: &LibrarySettings, max_jobs: usize, presets: 
         "library_max_gb_range": [crate::storage::MIN_GB, crate::storage::MAX_GB],
         "library_max_files_range": [crate::storage::MIN_FILES, crate::storage::MAX_FILES],
         "max_cuts_per_preset": crate::routes::MAX_CUTS_PER_PRESET,
+        "max_preset_limit_sec": crate::presets::MAX_PRESET_LIMIT_SEC,
+        "part_parallel": crate::jobs::part_parallel(),
+        "max_upload_gb": (crate::routes::max_upload_bytes() / (1024 * 1024 * 1024)) as u64,
         "preview_seconds": crate::preview::PREVIEW_SECONDS,
         "max_duration_sec": per_preset,
     })
@@ -753,7 +756,14 @@ mod tests {
         let v = limits_json(&LibrarySettings::default(), 2, &[]);
         assert_eq!(v["max_audio_files"], crate::routes::MAX_AUDIO_FILES);
         assert_eq!(v["max_presets_per_job"], crate::routes::MAX_PRESETS);
-        assert_eq!(v["max_body_bytes"], 4u64 * 1024 * 1024 * 1024);
+        // K3: trần upload qua RVM_MAX_UPLOAD_GB (mặc định 8 GB, không còn hằng số).
+        assert_eq!(v["max_body_bytes"], crate::routes::max_upload_bytes());
+        assert_eq!(
+            v["max_upload_gb"],
+            (crate::routes::max_upload_bytes() / (1024 * 1024 * 1024)) as u64
+        );
+        // Số phần song song luôn trong 1..=4 (RVM_PART_PARALLEL).
+        assert!((1..=4).contains(&v["part_parallel"].as_u64().unwrap_or(0)));
         assert_eq!(v["max_jobs_parallel"], 2);
         assert_eq!(v["max_projects"], crate::project::MAX_PROJECTS);
         assert_eq!(v["max_duration_sec"], json!([]));
@@ -798,6 +808,8 @@ mod tests {
             seq: 0,
             label: "Xuất video".to_string(),
             retry: None,
+            resume_skip: None,
+            resume_outputs: None,
             error_kind: JobErrorKind::Render,
         }
     }

@@ -32,6 +32,7 @@ mod assets;
 mod asrjob;
 mod caption;
 mod cues;
+mod renderstats;
 mod thumb;
 /// Lưới an toàn: vector lệnh ffmpeg đã ghi (xem `golden/mod.rs`).
 #[cfg(test)]
@@ -404,6 +405,14 @@ async fn run_check(state: &AppState, data_dir: &std::path::Path) -> i32 {
     println!(
         "Hàng đợi          : tối đa {} job chạy cùng lúc (RVM_MAX_JOBS)",
         state.store.max_jobs()
+    );
+    println!(
+        "Chạy song song    : tối đa {} phần / job (RVM_PART_PARALLEL, mặc định max(1, số lõi/4), tối đa 4 — lưu ý RAM)",
+        crate::jobs::part_parallel()
+    );
+    println!(
+        "Trần upload       : {} GB (RVM_MAX_UPLOAD_GB)",
+        crate::routes::max_upload_bytes() / (1024 * 1024 * 1024)
     );
     println!(
         "Cổng / máy chủ    : {}:{} (RVM_HOST, RVM_PORT)",

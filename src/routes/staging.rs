@@ -135,6 +135,8 @@ pub(crate) async fn spawn_export(
                 video_paths: vids.clone(),
                 audio_paths: auds.clone(),
             })),
+            resume_skip: None,
+            resume_outputs: None,
             error_kind: crate::jobs::JobErrorKind::Render,
         };
         state.store.insert(job).await;
@@ -151,6 +153,60 @@ pub(crate) async fn spawn_export(
     Ok(ids)
 }
 
+/// K3: ước tính số phần + dung lượng/thời gian của lần xuất (theo tốc độ
+/// render đã đo từ các job trước) và TỪ CHỐI khi đĩa trống < 1.3 × ước tính
+/// dung lượng output (đề bài). Chưa đo tốc độ thì không chặn theo ước tính —
+/// hộp ước tính ở UI sẽ báo "chưa đo"; check_disk_space (input × 3) vẫn bảo
+/// vệ như trước. Chiến lược "none" / không chia → không cần ước tính.
+async fn k3_output_estimate_check(
+    state: &AppState,
+    req: &JobRequest,
+    plan: &ExportPlan,
+) -> AppResult<Option<crate::renderstats::ExportEstimate>> {
+    let options = &plan.options;
+    if !options.split.enabled() || options.split.strategy_none() {
+        return Ok(None);
+    }
+    // Tổng độ dài audio sau trim (cùng quy tắc với check_disk_space).
+    let mut audio_sec = 0.0_f64;
+    for (i, p) in req.audio_paths.iter().enumerate() {
+        if let Ok(info) = crate::ffmpeg::probe(p).await {
+            audio_sec += crate::ffmpeg::trimmed_len(&options.audio_trim, i, info.duration);
+        }
+    }
+    if audio_sec <= 0.0 {
+        return Ok(None);
+    }
+    let mut parts: u64 = 0;
+    for c in &plan.children {
+        if crate::presets::is_audio_only(&c.preset_id) {
+            continue;
+        }
+        let choice = options
+            .presets
+            .iter()
+            .find(|x| x.id == c.preset_id || c.preset_id.starts_with(&format!("{}_", x.id)));
+        let rec = choice.and_then(|x| x.recommended_sec);
+        let max = choice
+            .and_then(|x| x.max_duration_sec)
+            .or_else(|| state.registry.get(&c.preset_id).and_then(|p| p.max_duration_sec));
+        parts += crate::renderstats::parts_of(audio_sec, options.split.plan_limit_sec(rec, max));
+    }
+    if parts <= 1 {
+        return Ok(None);
+    }
+    let stats = crate::renderstats::RenderStats::load().unwrap_or_default();
+    // Mỗi preset tạo một bộ output phủ kín audio (kể cả khi chia phần) →
+    // tổng dung lượng/thời gian tỷ lệ với số preset, không phải số phần.
+    let streams = plan.children.len() as u32;
+    let est = crate::renderstats::estimate_export(parts, audio_sec, streams, &stats);
+    let free = crate::storage::disk_free_bytes(std::path::Path::new(".")).unwrap_or(0);
+    if let Some(msg) = crate::renderstats::disk_refusal(free, &est) {
+        return Err(AppError::disk_full(msg));
+    }
+    Ok(Some(est))
+}
+
 /// Đường tạo job dùng chung: kiểm tra → chỗ trên đĩa → preset → biến thể →
 /// ước tính/giới hạn kho → xếp hàng. `POST /api/jobs` gọi sau khi nhận
 /// multipart; `POST /api/projects/{slug}/render` gọi với đầu vào dựng từ
@@ -163,6 +219,9 @@ pub(crate) async fn enqueue_export(
     let checked = check_request(&state.store, req).await?;
     check_disk_space(req, &checked.options, std::path::Path::new(".")).await?;
     let plan = plan_export(&state.registry, checked, req)?;
+    // K3: ước tính số phần (chiến lược chia đã áp) + dung lượng theo tốc độ
+    // đã đo; đĩa trống < 1.3 × ước tính → từ chối với thông báo rõ.
+    let est_k3 = k3_output_estimate_check(state, req, &plan).await?;
 
     // Ước tính số file + dung lượng để cảnh báo trước khi vào hàng đợi.
     // Số file vượt hẳn giới hạn kho → chặn ngay; chỉ chạm giới hạn (dọn kho
@@ -182,8 +241,11 @@ pub(crate) async fn enqueue_export(
     let fast_mode_note = plan.fast_mode_note.clone();
     let ids = spawn_export(state, job_id, req, plan).await?;
 
+    // K3: cảnh báo "nhiều phần / ước tính lâu" cho UI toast + hộp ước tính.
+    let estimate_warning = est_k3.as_ref().map(crate::renderstats::warn_message).unwrap_or_default();
     let mut resp = json!({
         "job_id": job_id.to_string(),
+        "estimate_warning": estimate_warning,
         // C4: các job anh em (chế độ ghép) + ước tính cho UI cảnh báo.
         "job_ids": ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
         "variants": variant_count,

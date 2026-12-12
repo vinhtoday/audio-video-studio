@@ -79,13 +79,14 @@ open_fresh()
 errs = ab("errors")
 check("A1 console không có error", errs == "" or "error" not in errs.lower(), errs[:200])
 
-page = ab_json("JSON.stringify({title: document.title, sections: document.querySelectorAll('.main-col > .card').length, order: [...document.querySelectorAll('.main-col > .card')].map(c => c.id), singleExport: document.querySelectorAll('#btn-export').length === 1 && !document.getElementById('mb-export'), libAtBottom: !!document.getElementById('card-library') && !document.getElementById('library-modal') && document.getElementById('card-library').getBoundingClientRect().top > document.getElementById('card-export').getBoundingClientRect().top, libLoaded: !!document.querySelector('#lib-list'), chips: document.querySelectorAll('.preset-chip').length, fonts: document.getElementById('txt-font').options.length, controls: ['btn-export','btn-cancel','btn-download-zip','opt-volume','opt-fade','opt-xfade','opt-transition','opt-fast','opt-safezone','opt-autoplay','custom-w','custom-h','txt-enable','txt-content','txt-font','txt-size','txt-color','txt-color-hex','txt-border','txt-border-color','txt-position','txt-start','txt-end','txt-font-upload','sub-enable','sub-file','sub-size','sub-color','sub-color-hex','sub-font','wm-enable','wm-kind','wm-name','wm-logo-file','wm-position','wm-opacity','wm-size','wm-logo-scale','wm-margin','wm-color','wm-color-hex','wm-border','wm-shadow','wm-moving','wm-move-every','dz-video','dz-audio'].filter(id => !document.getElementById(id)).length, errShown: document.getElementById('error-box').style.display === 'block'})")
+page = ab_json("JSON.stringify({title: document.title, sections: document.querySelectorAll('.main-col > .card, .main-col > .side').length, order: [...document.querySelectorAll('.main-col > *')].map(c => c.id || c.className), sideKids: [...document.querySelectorAll('.side-in > .card')].map(c => c.id), singleExport: document.querySelectorAll('#btn-export').length === 1 && !document.getElementById('mb-export'), libAtBottom: !!document.getElementById('card-library') && !document.getElementById('library-modal') && document.getElementById('card-library').getBoundingClientRect().top > document.getElementById('card-export').getBoundingClientRect().top, libLoaded: !!document.querySelector('#lib-list'), chips: document.querySelectorAll('.preset-chip').length, fonts: document.getElementById('txt-font').options.length, controls: ['btn-export','btn-cancel','btn-download-zip','opt-volume','opt-fade','opt-xfade','opt-transition','opt-fast','opt-safezone','opt-autoplay','custom-w','custom-h','txt-enable','txt-content','txt-font','txt-size','txt-color','txt-color-hex','txt-border','txt-border-color','txt-position','txt-start','txt-end','txt-font-upload','sub-enable','sub-file','sub-size','sub-color','sub-color-hex','sub-font','wm-enable','wm-kind','wm-name','wm-logo-file','wm-position','wm-opacity','wm-size','wm-logo-scale','wm-margin','wm-color','wm-color-hex','wm-border','wm-shadow','wm-moving','wm-move-every','dz-video','dz-audio'].filter(id => !document.getElementById(id)).length, errShown: document.getElementById('error-box').style.display === 'block'})")
 check("A2 tiêu đề trang", page.get("title") == "Ghép audio vào video", str(page))
-# Bố cục mới: 1 cột tuyến tính 6 section, kho video ở cuối, chỉ 1 nút Xuất.
-check("A3 đủ 8 section 1 cột tuyến tính (0.9: thêm Cấu hình + Hàng đợi)", page.get("sections") == 8, str(page))
-check("A3b thứ tự cấu hình→input→presets→preview→overlay→export→hàng đợi→kho", page.get("order") == ["card-ctpl","card-input","card-presets","card-preview","card-overlay","card-export","card-queue","card-library"], str(page))
+# K1: bố cục 2 cột ≥1200px — cột trái ctpl→input→presets→overlay→queue→library,
+# cột phải .side sticky (Xem trước + Xuất). Thứ tự DOM = thứ tự nhìn thấy.
+check("A3 đủ 7 khối trực tiếp của main-col (K1: 2 cột)", page.get("sections") == 7 and page.get("order") == ["card-ctpl","card-input","card-presets","card-overlay","side","card-queue","card-library"], str(page))
+check("A3b cột phải .side chứa Xem trước + Xuất (sticky)", page.get("sideKids") == ["card-preview","card-export"], str(page))
 check("A3c 1 nút Xuất + kho là section cuối (không modal, không mobile-bar)", page.get("singleExport") and page.get("libAtBottom"), str(page))
-check("A4 10 preset chip (audio_only từ 0.5)", page.get("chips") == 10, str(page))
+check("A4 13 preset chip (K2: +Instagram Reels / YouTube Shorts / Facebook Reels; kenh_rieng_1x1 từ presets_config.json)", page.get("chips") == 13, str(page))
 check("A5 font hệ thống load (≥50)", (page.get("fonts") or 0) >= 50, str(page))
 check("A6 đủ 51 control JS cần (0 thiếu)", page.get("controls") == 0, str(page))
 check("A7 không hiện error-box khi load", page.get("errShown") is False, str(page))
@@ -298,7 +299,7 @@ print("F. API TRỰC TIẾP (không UI)")
 print("=" * 62)
 import requests
 r1 = requests.get(f"{BASE}/api/presets", timeout=10)
-check("F1 GET /api/presets 200 + 10 preset", r1.status_code == 200 and len(r1.json()["presets"]) == 10)
+check("F1 GET /api/presets 200 + 13 preset (K2 + kenh_rieng_1x1 từ presets_config.json)", r1.status_code == 200 and len(r1.json()["presets"]) == 13, f"{r1.status_code} n={len(r1.json().get('presets') or [])}")
 r2 = requests.get(f"{BASE}/api/fonts", timeout=10)
 check("F2 GET /api/fonts 200 + font", r2.status_code == 200 and len(r2.json()["fonts"]) >= 50)
 r3 = requests.get(f"{BASE}/api/jobs", timeout=10)

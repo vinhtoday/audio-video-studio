@@ -214,7 +214,7 @@ pub(super) async fn render_preset_from_chain(
     ));
 
     // --- Pass cuối ---
-    let out_final = job_dir.join(output_filename(target, name_plan, multi, part.map(|p| p.index)));
+    let out_final = job_dir.join(output_filename(target, name_plan, multi, part));
     let segment = part.map(|p| AudioSegment::new(p.start, p.end, p.index == 1, p.index == p.total));
     // C3: pass cuối dùng encoder đã chọn cho job; encoder GPU lỗi → tự thử lại
     // bằng libx264 + ghi cảnh báo vào job (run_final_pass).
@@ -412,7 +412,7 @@ pub(super) async fn render_preset_original(
     }
 
     // --- Bước 4: pass cuối ---
-    let out_final = job_dir.join(output_filename(target, name_plan, multi, part.map(|p| p.index)));
+    let out_final = job_dir.join(output_filename(target, name_plan, multi, part));
     let segment = part.map(|p| AudioSegment::new(p.start, p.end, p.index == 1, p.index == p.total));
     // C3: pass cuối với tự thử lại libx264 khi encoder GPU lỗi (run_final_pass).
     let audio_opts = options.audio();
@@ -670,17 +670,23 @@ fn final_args(
 ///   `radio_<preset>_<WxH>.mp4` (`_phan<n>` khi chia phần).
 ///
 /// A1: preset audio_only dùng đuôi `.mp3`.
-pub(super) fn output_filename(target: &RenderTarget, plan: &OutputNamePlan, multi: bool, part_index: Option<usize>) -> String {
+pub(super) fn output_filename(
+    target: &RenderTarget,
+    plan: &OutputNamePlan,
+    multi: bool,
+    part: Option<&ChildPart>,
+) -> String {
     let ext = if crate::presets::is_audio_only(&target.preset_id) { "mp3" } else { "mp4" };
-    match plan.render(&target.preset_id, multi, part_index) {
+    match plan.render(&target.preset_id, multi, part.map(|p| p.index), part.map(|p| p.total).unwrap_or(0)) {
         Some(stem) => format!("{stem}.{ext}"),
         None => {
             let base = match (target.width, target.height) {
                 (Some(w), Some(h)) => format!("radio_{}_{w}x{h}.{ext}", target.preset_id),
                 _ => format!("radio_{}.{ext}", target.preset_id),
             };
-            match part_index {
-                Some(n) => crate::naming::part_filename(&base, n),
+            // K3: đệm số 0 theo tổng số phần (≥ 10 phần) để sắp xếp đúng.
+            match part {
+                Some(p) => crate::naming::part_filename(&base, p.index, p.total),
                 None => base,
             }
         }

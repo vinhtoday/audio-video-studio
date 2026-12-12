@@ -453,7 +453,10 @@ pub async fn run_preview(
                     if !store.was_cancelled(&job_id).await {
                         store
                             .update(&job_id, |j| {
-                                j.error = Some(format!("Phụ đề tự động lỗi ({msg}) — bản xem thử không kèm phụ đề."));
+                                let note = format!("Phụ đề tự động lỗi ({msg}) — bản xem thử không kèm phụ đề.");
+                                if !j.notes.contains(&note) {
+                                    j.notes.push(note);
+                                }
                             })
                             .await;
                     }

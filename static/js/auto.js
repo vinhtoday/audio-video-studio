@@ -77,16 +77,24 @@
   }
 
   // ---- Cắt cụt / chia phần ----
-  // Cùng công thức với splitCount của split.js (khớp kế hoạch chia của server).
+  // Dung sai của giới hạn: audio chỉ vượt dưới 0.5s thì vẫn coi là vừa (cùng
+  // số với SPLIT_TOLERANCE_SEC phía server) — 1800.046s với giới hạn 180s là 10
+  // phần, không phải 11 phần chỉ để chứa 0.046s cuối.
+  export const SPLIT_TOLERANCE_SEC = 0.5;
+  export function overLimit(duration, max) {
+    return max > 0 && duration > max + SPLIT_TOLERANCE_SEC;
+  }
+  // Số phần khi chưa có kế hoạch của server: tổng độ dài ≤ max × n + 0.5s thì
+  // đúng n phần (cùng công thức với plan_splits phía server). Không giới hạn → 1.
   export function splitParts(duration, max) {
     if (!(max > 0)) return 1;
-    return Math.max(1, Math.ceil((duration - 1e-6) / max));
+    return Math.max(1, Math.ceil((duration - SPLIT_TOLERANCE_SEC) / max - 1e-9));
   }
   export function decideSplit(duration, max) {
-    return max > 0 && duration > max ? "split" : "cut";
+    return overLimit(duration, max) ? "split" : "cut";
   }
   export function cutLostRatio(duration, max) {
-    return max > 0 && duration > max ? (duration - max) / duration : 0;
+    return overLimit(duration, max) ? (duration - max) / duration : 0;
   }
   export function needsCutConfirm(duration, max) {
     return cutLostRatio(duration, max) > CUT_LOSS_WARN;
@@ -163,28 +171,53 @@
   // ---- Thẻ "Tóm tắt tự động" ----
   // Mỗi dòng: { id, text, note?, tab?, group?, control } — tab/group/control là
   // chỗ nút "Đổi" phải mở tới. `c` là giá trị thuần gom từ các ô gốc:
-  // { audio, video, clips, targets[{id,label,max,w,h}], fitMode, splitMode, loudnormOn,
+  // { audio, video, clips, targets[{id,label,max,w,h,parts?}], fitMode, splitMode, loudnormOn,
   //   loudnormI, ducking, bgm, fade, xfade, transition, loopX, fastWanted, quality, encoder,
   //   overlays{text,sub,wm}, sub{on,source,engine}, tpl{name,wm,caption}, locks[] }
+  // `parts` của mỗi nền tảng là số phần đã hỏi server (/api/split-preview) và
+  // `partsEstimated` báo chưa có kế hoạch của server (ghi "ước lượng"); thiếu
+  // `parts` thì tính theo công thức. Thẻ tóm tắt và options gửi khi xuất dựng từ
+  // CÙNG ngữ cảnh này (autoPlan ở auto_rules.js) nên luôn khớp nhau.
   export function summaryLines(c) {
     const L = [];
     const locked = (id) => (c.locks || []).includes(id);
+    // Chỉ khoá khi người dùng thực sự chỉnh ô; mọi giá trị khác đều do quy tắc tự chọn.
     const noteLock = (id) => (locked(id) ? "bạn đã chỉnh — không tự đổi" : "");
     const max = strictestMax(c.targets);
     const one = (id, text, note, where) => L.push({ id, text, note: note || "", ...where });
     const mix = (group, control) => ({ tab: "mix", group, control });
+    const targets = c.targets || [];
+    // Giới hạn để quyết định chia: theo chiến lược (recommended / target_minutes)
+    // khi đang chia, còn "cắt cụt" / "không chia" thì theo giới hạn nền tảng.
+    const planLimitOf = (t) => (c.splitMode === "split" && c.splitStrategy !== "none"
+      ? (Number(t.planMax) || t.max) : t.max);
+    // Nền tảng vượt giới hạn (kể dung sai) và số phần của từng nền tảng.
+    const partsOf = (t) => (t.parts > 0 ? t.parts : splitParts(c.audio, planLimitOf(t)));
+    const over = targets.filter((t) => overLimit(c.audio, planLimitOf(t)));
+    const estimated = over.some((t) => (t.partsEstimated === undefined ? !(t.parts > 0) : !!t.partsEstimated));
+    const limits = targets.map(planLimitOf).filter(Boolean);
+    const shownLimit = limits.length ? Math.min(...limits) : max;
 
-    if (max > 0) {
-      if (c.splitMode === "split") {
-        const strict = c.targets.filter((t) => t.max === max).map((t) => t.label).join(", ");
-        const many = c.targets.some((t) => t.max > 0 && t.max !== max);
-        one("split", `Chia ${splitParts(c.audio, max)} phần (audio ${clock(c.audio)} > ${clock(max)})`,
-          `${noteLock("split") || (many ? `giới hạn chặt nhất: ${strict}` : "")}`, { group: "pg-split", control: "#split-mode" });
-      } else if (c.audio > max) {
+    if (max > 0 || limits.length > 0) {
+      if (c.splitMode === "split" && c.splitStrategy === "none" && over.length) {
+        // K3: người dùng chọn "không chia" dù có nền tảng vượt giới hạn.
+        const list = over.map((t) => t.label).join(" · ");
+        one("split", `Không chia phần — ${list} sẽ bị cắt cụt ở giới hạn`,
+          noteLock("split") || "chiến lược của bạn — có thể mất audio", { group: "pg-split", control: "#split-strategy" });
+      } else if (c.splitMode === "split" && over.length) {
+        // Một nền tảng vượt giới hạn: nói thẳng số phần. Nhiều nền tảng: liệt kê
+        // từng nền tảng vì mỗi nền tảng có giới hạn riêng (số phần khác nhau).
+        const list = targets.map((t) => (over.includes(t) ? `${t.label} ${partsOf(t)} phần` : `${t.label} 1 video`)).join(" · ");
+        const text = targets.length > 1
+          ? `Chia theo nền tảng — ${list}`
+          : `Chia ${partsOf(over[0])} phần (audio ${clock(c.audio)} > ${clock(planLimitOf(over[0]))})`;
+        one("split", text, noteLock("split") || "tự chọn" + (estimated ? " · ước lượng" : ""),
+          { group: "pg-split", control: "#split-mode" });
+      } else if (c.splitMode === "cut" && over.length) {
         one("split", `Cắt cụt ở ${clock(max)} — mất ${pct(cutLostRatio(c.audio, max))} audio`,
-          `${noteLock("split") || "nên đổi sang chia phần"}`, { group: "pg-split", control: "#split-mode" });
+          noteLock("split") || "nên đổi sang chia phần", { group: "pg-split", control: "#split-mode" });
       } else {
-        one("split", `Một video trọn vẹn (audio ${clock(c.audio)} ≤ giới hạn ${clock(max)})`,
+        one("split", `Một video trọn vẹn (audio ${clock(c.audio)} ≤ giới hạn ${clock(shownLimit)})`,
           noteLock("split"), { group: "pg-split", control: "#split-mode" });
       }
     }
@@ -230,4 +263,93 @@
       one("tplcap", `Tiêu đề đăng bài lấy từ Template kênh “${c.tpl.caption}”`, "", { tab: "post", group: "pg-caption", control: "#cap-title" });
     }
     return L;
+  }
+
+
+  // ===================== K2: giới hạn nền tảng theo cấu hình =====================
+  // Giới hạn có hiệu lực = MỘT hàm cho cảnh báo, tóm tắt, thanh điểm cắt và
+  // request. Thứ tự ưu tiên: (1) giá trị đã chốt trong dự án/template đang mở,
+  // (2) số phút tuỳ chỉnh của người dùng, (3) tier người dùng chọn,
+  // (4) giới hạn mặc định của preset. Trả giây; 0 = không giới hạn.
+  export const MAX_LIMIT_SEC = 86400;
+  export function effectiveLimitSec(preset, choice, override) {
+    const clamp = (v) => {
+      const n = Number(v);
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      return Math.min(MAX_LIMIT_SEC, Math.round(n));
+    };
+    if (override != null && Number.isFinite(Number(override))) return clamp(override);
+    const c = choice || {};
+    if (c.custom_sec != null) return clamp(c.custom_sec);
+    const p = preset || {};
+    if (c.tier && Array.isArray(p.tiers)) {
+      const t = p.tiers.find((x) => x && x.id === c.tier);
+      if (t) return clamp(t.max_sec);
+    }
+    return clamp(p.max_duration_sec);
+  }
+
+  // Nhãn tier có hiệu lực: "tuỳ chọn" khi có số phút riêng; tên ngắn của tier
+  // khi người dùng chọn tier KHÁC mặc định; "" khi đang dùng mặc định.
+  export function activeTierLabel(preset, choice, override) {
+    if (override != null || (choice && choice.custom_sec != null)) return "tuỳ chọn";
+    const p = preset || {};
+    if (choice && choice.tier && Array.isArray(p.tiers)) {
+      const t = p.tiers.find((x) => x && x.id === choice.tier);
+      if (t && t.id !== p.default_tier) return tierShortLabel(t.label);
+    }
+    return "";
+  }
+
+  // "YouTube chưa xác minh 15 phút" → "YouTube chưa xác minh"; "Miễn phí 2:20" → "Miễn phí".
+  export function tierShortLabel(label) {
+    const s = String(label || "").replace(/\s+\d+([:.,]\d+)?\s*(giờ|phút|giây)?\s*$/i, "").trim();
+    return s || String(label || "").trim();
+  }
+
+  // verified_at quá 180 ngày (hoặc chưa có / sai định dạng) → nên kiểm tra lại
+  // giới hạn — chỉ là nhãn nhắc, không chặn xuất.
+  export function limitStale(verifiedAt, today) {
+    const d = today || new Date();
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(verifiedAt || ""));
+    if (!m) return true;
+    const t = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+    const v = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return !Number.isFinite(v) || t - v > 180 * 86400000;
+  }
+
+
+  // ===================== K3: chiến lược chia + ước tính =====================
+  // Giới hạn lập kế hoạch chia phần theo chiến lược — cùng công thức với
+  // SplitOptions::plan_limit_sec phía server. Trả giây; 0 = không giới hạn.
+  export function splitStrategyLimit(strategy, minutes, recommended, max) {
+    const num = (v) => (Number(v) > 0 ? Number(v) : 0);
+    if (strategy === "recommended") {
+      const r = num(recommended);
+      return r > 0 ? r : num(max);
+    }
+    if (strategy === "target_minutes") {
+      const n = num(minutes) * 60;
+      if (n <= 0) return 0;
+      const m = num(max);
+      return m > 0 ? Math.min(n, m) : n;
+    }
+    return num(max);
+  }
+
+  // ETA từ thời gian đã chạy + tiến độ (0–1): trả giây; null khi chưa đủ dữ
+  // liệu (mới bắt đầu, tiến độ < 3%) hay gần xong.
+  export function etaSeconds(elapsedSec, progressFrac) {
+    const p = Number(progressFrac) || 0;
+    if (p < 0.03 || p >= 0.995) return null;
+    const e = Number(elapsedSec) || 0;
+    return Math.max(0, Math.round((e * (1 - p)) / p));
+  }
+
+  // Định dạng ETA: 90 → "1 giờ 30 phút"; 45 → "45 phút"; 20 → "< 1 phút".
+  export function etaClock(sec) {
+    const m = Math.round((Number(sec) || 0) / 60);
+    if (m < 1) return "< 1 phút";
+    if (m < 60) return `${m} phút`;
+    return `${Math.floor(m / 60)} giờ ${m % 60} phút`;
   }

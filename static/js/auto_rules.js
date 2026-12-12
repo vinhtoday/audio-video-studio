@@ -1,21 +1,27 @@
 // auto_rules.js — QUY TẮC TỰ ĐỘNG: đọc đầu vào (file đã tải, nền tảng đã chọn,
-// lớp phủ) rồi ghi giá trị quyết định vào CÁC Ô GỐC. buildOptions() vẫn là nguồn
-// duy nhất gửi lên server nên không đổi API. Người dùng chỉnh tay quy tắc nào thì
-// quy tắc đó bị "khoá" (state.autoLocks) cho tới khi bấm "Tự động" ở thẻ tóm tắt.
+// lớp phủ) rồi ghi giá trị quyết định vào CÁC Ô GỐC. Người dùng chỉnh tay quy tắc
+// nào thì quy tắc đó bị "khoá" (state.autoLocks) cho tới khi bấm "Tự động" ở thẻ
+// tóm tắt. Chỉ sự kiện THẬT của người dùng mới khoá — nạp trang, áp cấu hình,
+// áp template/dự án không bao giờ tự khoá (xem onManual).
 // Hàm quyết định thuần nằm ở auto.js (test bằng node); file này chỉ nối vào DOM.
-import { $ } from "./ui.js";
+// autoPlan() ở cuối file là MỘT nguồn của thẻ "Tóm tắt tự động" và của options
+// gửi server: thẻ tóm tắt và request thật luôn dựng cùng lúc, từ cùng các ô.
+import { $, registerAutoPlan } from "./ui.js";
 import { state, saveSettingsNow, defaultControlValue } from "./state.js";
 import { selectedTargets, scheduleNamePreview } from "./presets.js";
-import { syncSplitControls, updateDurationWarnings, scheduleSplitPreview } from "./split.js";
+import {
+  syncSplitControls, updateDurationWarnings, scheduleSplitPreview, splitPlan, strategyPlanLimit,
+} from "./split.js";
 import { updatePreviewFrame } from "./preview.js";
 import { paintSlider } from "./overlay.js";
 import { updateLoopNote } from "./clips.js";
 import { collectOverlayOptions } from "./fonts.js";
 import { onAutoEvent } from "./auto_ui.js";
+import { buildOptions } from "./export.js";
 import {
   captionFromTemplate, decideFit, fitTarget, decideSplit, strictestMax, decideDucking, overlayActive,
   FADE_SEC, XFADE_SEC, LOOP_XFADE_SEC, TRANSITION_DEFAULT, LOUDNORM_TARGET, QUALITY_DEFAULT,
-  ENCODER_DEFAULT,
+  ENCODER_DEFAULT, summaryLines,
 } from "./auto.js";
 
   // Ô gốc thuộc quy tắc nào: đụng tay vào ô này (sự kiện thật của người dùng) → khoá quy tắc.
@@ -53,12 +59,25 @@ import {
   }
 
   function targets() {
-    return selectedTargets().map(({ id, preset: p }) => ({
-      id, label: (p && (p.name || p.label)) || id,
-      max: Number(p && p.max_duration_sec) || 0,
-      w: Number(p && p.width) || 0,
-      h: Number(p && p.height) || 0,
-    }));
+    return selectedTargets().map(({ id, preset: p, tier }) => {
+      const max = Number(p && p.max_duration_sec) || 0;
+      // K3: chiến lược recommended / target_minutes hạ giới hạn lập kế hoạch
+      // (cùng công thức server); "none" → không chia nên không hỏi kế hoạch.
+      const planMax = state.splitMode === "split" && state.splitStrategy !== "none"
+        ? strategyPlanLimit({ preset: p }) : max;
+      // Số phần theo kế hoạch của server (/api/split-preview, xem splitPlan);
+      // chưa có phản hồi thì partsEstimated = true và tóm tắt ghi "ước lượng".
+      const plan = state.audioDuration > 0 && state.splitMode === "split" && planMax > 0
+        ? splitPlan(id, state.audioDuration, planMax) : null;
+      const base = (p && (p.name || p.label)) || id;
+      return {
+        id, label: tier ? `${base} (${tier})` : base, max, planMax,
+        w: Number(p && p.width) || 0,
+        h: Number(p && p.height) || 0,
+        parts: plan ? plan.count : 0,
+        partsEstimated: !!(plan && plan.estimated),
+      };
+    });
   }
 
   /** Gom đầu vào thuần cho quy tắc và cho thẻ "Tóm tắt tự động". */
@@ -71,12 +90,19 @@ import {
       audio: state.audioDuration,
       video: {
         w: clip ? clip.videoWidth : 0, h: clip ? clip.videoHeight : 0,
-        sec: state.clips.reduce((s, c) => s + (c.duration || 0), 0),
+        // Cùng công thức với server/clips.js: chuỗi đã ghép bị rút ngắn
+        // bởi xfade giữa các clip (tổng clip − xfade × (số clip − 1)).
+        sec: (() => {
+          const total = state.clips.reduce((s, c) => s + (c.duration || 0), 0);
+          const xf = state.clips.length >= 2 ? Number($("opt-xfade").value) || 0 : 0;
+          return Math.max(0, total - xf * (state.clips.length - 1));
+        })(),
       },
       clips: state.clips.length,
       targets: targets(),
       fitMode: state.fitMode,
       splitMode: state.splitMode,
+      splitStrategy: state.splitStrategy,
       loudnormOn: $("opt-loudnorm").checked, loudnormI: num("opt-loudnorm-i"),
       ducking: $("opt-ducking").checked, bgm: !!state.bgmFile,
       fade: num("opt-fade"), xfade: num("opt-xfade"), transition: $("opt-transition").value,
@@ -169,21 +195,17 @@ import {
     return c;
   }
 
-  /** Sau khi nạp template / dự án: giá trị khác với giá trị tự động coi là lựa chọn của người dùng → khoá. */
-  export function reconcileLocks() {
-    const c = currentContext();
-    const t = fitTarget(c.targets);
-    if (c.video.w > 0 && t && state.fitMode !== decideFit(c.video.w, c.video.h, t.w, t.h)) setLock("fit", true);
-    if (c.audio > 0 && state.splitMode !== decideSplit(c.audio, strictestMax(c.targets))) setLock("split", true);
-    if (!c.loudnormOn || c.loudnormI !== LOUDNORM_TARGET || $("opt-loudnorm-precise").checked) setLock("loudnorm", true);
-    if (c.ducking !== decideDucking(c.bgm)) setLock("ducking", true);
-    if (c.fade !== FADE_SEC) setLock("fade", true);
-    if (c.xfade !== XFADE_SEC) setLock("xfade", true);
-    if (c.transition !== TRANSITION_DEFAULT) setLock("transition", true);
-    if (c.loopX !== LOOP_XFADE_SEC) setLock("loop", true);
-    if (c.quality !== QUALITY_DEFAULT) setLock("quality", true);
-    if (c.encoder !== ENCODER_DEFAULT) setLock("encoder", true);
+  /**
+   * MỘT nguồn của chế độ tự động: đọc cùng lúc các ô gốc và trả về
+   * `{ context, summary, options }`. Thẻ "Tóm tắt tự động" vẽ `summary`; mọi
+   * request gửi server (xuất, xem thử, lưu template / dự án) dùng `options` —
+   * nên điều tóm tắt ghi và giá trị request gửi không thể lệch nhau.
+   */
+  export function autoPlan() {
+    const context = currentContext();
+    return { context, summary: summaryLines(context), options: buildOptions() };
   }
+  registerAutoPlan(autoPlan);
 
   // Nâng cấp từ phiên bản 1: giá trị khác với mặc định gốc xem như người dùng đã chọn → khoá;
   // giá trị còn bằng mặc định cũ (ví dụ fade 0, loudnorm tắt) chuyển sang quy tắc tự động.
@@ -201,8 +223,13 @@ import {
     if ($("opt-viz-color").value !== d("opt-viz-color") || $("opt-progress-color").value !== d("opt-progress-color")) setLock("vizcolor", true);
   }
 
-  // Sự kiện thật của người dùng: khoá quy tắc tương ứng rồi chạy lại các quy tắc còn lại.
+  // Chỉ sự kiện THẬT của người dùng (click / input / change do trình duyệt phát
+  // khi người dùng thao tác, isTrusted = true) mới khoá quy tắc tương ứng. Sự kiện
+  // do mã phát ra — nạp trang, khôi phục / áp cấu hình, quy tắc ghi vào ô
+  // (put, refreshOptionUI) — không phải lựa chọn của người dùng: không khoá và
+  // cũng không cần chạy lại quy tắc ở đây (nơi phát sự kiện đã tự pokeAuto).
   function onManual(e) {
+    if (!e.isTrusted) return;
     const t = e.target;
     if (t instanceof Element) {
       const seg = t.closest("#fit-row .seg-btn, #split-mode .seg-btn");
@@ -226,16 +253,18 @@ import {
       state.introDone = true; // đã xuất thành công 1 lần → thu gọn giới thiệu 3 bước
       saveSettingsNow();
     }
-    if (k.has("applied")) reconcileLocks();
-    onAutoEvent(applyAutoRules(), k);
+    // "applied" (template / dự án / đặt lại) KHÔNG tự khoá quy tắc nào: giá trị
+    // vừa áp không phải lựa chọn chỉnh tay — quy tắc chưa khoá vẫn được chạy.
+    applyAutoRules();
+    onAutoEvent(autoPlan(), k);
   }
 
   /** Bỏ khoá các quy tắc của một dòng tóm tắt rồi chạy lại. */
   export function unlockRules(ids) {
     for (const id of ids || []) setLock(id, false);
-    const c = applyAutoRules();
+    applyAutoRules();
     saveSettingsNow();
-    onAutoEvent(c, new Set());
+    onAutoEvent(autoPlan(), new Set());
   }
 
   /** Gọi một lần sau khi khôi phục cài đặt: nâng cấp bản lưu cũ, gắn listener, chạy quy tắc. */
@@ -246,5 +275,6 @@ import {
     document.addEventListener("click", onManual);
     document.addEventListener("rvm:auto", (e) => schedule(new Set([(e.detail && e.detail.kind) || "change"])));
     saveSettingsNow(); // ghi lại theo phiên bản 2 (kể cả khi mới nâng cấp)
-    onAutoEvent(applyAutoRules(), new Set(["init"]));
+    applyAutoRules();
+    onAutoEvent(autoPlan(), new Set(["init"]));
   }

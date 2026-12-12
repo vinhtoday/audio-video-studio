@@ -1,6 +1,6 @@
 // state.js — Trạng thái ứng dụng (state) + lưu/nạp/đặt lại cấu hình qua localStorage (M3).
 
-import { $, toast } from "./ui.js";
+import { $, pokeAuto, toast } from "./ui.js";
 import { syncSplitControls } from "./split.js";
 import { refreshOptionUI } from "./mix.js";
 import { segValue } from "./overlay.js";
@@ -11,12 +11,15 @@ import { sanitizeLocks } from "./auto.js";
     credits: [],
     creditBgm: null,
     captionPlatforms: [],
-    clips: [],
     audioFiles: [],
     audioDuration: 0,
     subSource: "auto",
     selectedPresets: new Set(),
     presets: [],
+    // K2: lựa chọn giới hạn nền tảng (từ /api/preset-limits) + giới hạn đã
+    // chốt trong dự án/template đang mở (thắng cài đặt người dùng).
+    presetLimits: {},
+    limitOverrides: {},
     fitMode: "cover",
     busy: false,
     jobId: null,
@@ -40,6 +43,9 @@ import { sanitizeLocks } from "./auto.js";
     splitMode: "cut",
     labelPosition: "top",
     manualCuts: {},
+    // K3: chiến lược chia phần + số phút mục tiêu (target_minutes).
+    splitStrategy: "platform_max",
+    splitTargetMinutes: null,
     // B4: ghi chú từ server (crossfade bị tắt/giảm vì chuỗi ngắn…) đã toast — mỗi ghi chú một lần.
     shownNotes: new Set(),
     // C3: encoder server dò được (GET /api/encoders) + job đang chạy là bản xem thử.
@@ -79,6 +85,8 @@ import { sanitizeLocks } from "./auto.js";
       "opt-duck-attack", "opt-duck-release", "opt-loudnorm", "opt-loudnorm-i", "opt-loudnorm-precise",
       // B2: nhãn "Phần i/n" (chế độ chia/cắt và vị trí nhãn lưu ở __splitMode / __labelPosition)
       "opt-label-enable", "opt-label-size", "opt-label-color",
+      // K3: chiến lược chia + số phút mục tiêu.
+      "split-strategy", "split-target-minutes",
       // Visualizer + thanh tiến độ (M4)
       "opt-viz", "opt-viz-position", "opt-viz-height", "opt-viz-color", "opt-viz-opacity",
       "opt-progress", "opt-progress-color",
@@ -126,6 +134,8 @@ import { sanitizeLocks } from "./auto.js";
     out.__wmKind = segValue("wm-kind")?.kind || null;
     out.__subSource = state.subSource;
     out.__splitMode = state.splitMode;
+    out.__splitStrategy = state.splitStrategy;
+    out.__splitTargetMinutes = state.splitTargetMinutes;
     out.__labelPosition = state.labelPosition;
     out.__uiMode = state.uiMode;
     out.__autoLocks = [...state.autoLocks];
@@ -165,6 +175,15 @@ import { sanitizeLocks } from "./auto.js";
     }
     // B2: chế độ cắt cụt / chia phần + vị trí nhãn (bản lưu cũ chưa có → giữ mặc định).
     if (s.__splitMode === "cut" || s.__splitMode === "split") state.splitMode = s.__splitMode;
+    // K3: chiến lược chia + số phút mục tiêu (bản lưu cũ chưa có → mặc định).
+    if (["platform_max", "recommended", "target_minutes", "none"].includes(s.__splitStrategy)) {
+      state.splitStrategy = s.__splitStrategy;
+    }
+    if (Number.isFinite(s.__splitTargetMinutes) && s.__splitTargetMinutes >= 1 && s.__splitTargetMinutes <= 600) {
+      state.splitTargetMinutes = Math.round(s.__splitTargetMinutes);
+    } else {
+      state.splitTargetMinutes = null;
+    }
     if (["top", "middle", "bottom"].includes(s.__labelPosition)) state.labelPosition = s.__labelPosition;
     // Giao diện hai chế độ + khoá quy tắc tự động (bản lưu cũ chưa có → Cơ bản, không khoá).
     state.uiMode = s.__uiMode === "advanced" ? "advanced" : "basic";
@@ -223,6 +242,10 @@ import { sanitizeLocks } from "./auto.js";
     // vừa đặt lại — tránh nó còn giá trị cũ chép ngược lần cập nhật sau.
     const bgmMirror = $("auto-bgm-volume");
     if (bgmMirror) bgmMirror.value = $("opt-bgm-volume").value;
+    // Đặt lại xoá mọi khoá quy tắc (snapshot chưa có khoá) → chạy lại quy tắc để
+    // ô về giá trị tự động và thẻ "Tóm tắt tự động" vẽ lại (sự kiện do mã phát
+    // ra không khoá gì — xem onManual ở auto_rules.js).
+    pokeAuto("reset");
     toast("Đã đặt lại mọi tuỳ chọn về mặc định.", "ok");
   }
   $("btn-reset-settings").addEventListener("click", () => {

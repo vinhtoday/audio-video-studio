@@ -22,13 +22,16 @@ import { pokeAuto } from "./ui.js";
     $("child-list").innerHTML = "";
     $("btn-cancel").style.display = "inline-flex";
     $("btn-download-zip").style.display = "none";
+    if (state.pollTimer) window.clearInterval(state.pollTimer);
     state.pollTimer = window.setInterval(poll, 700);
     pollQueue(); // C4: hàng đợi cập nhật cùng lúc
   }
 
   let pollFails = 0;
+  let pollBusy = false;
   export async function poll() {
-    if (!state.jobIds.length) return;
+    if (pollBusy || !state.jobIds.length) return;
+    pollBusy = true;
     try {
       // C4: theo dõi MỌI job (chế độ ghép tạo nhiều job anh em) — gộp các
       // trạng thái thành một `data` rồi chạy tiếp logic cũ ở dưới.
@@ -107,8 +110,11 @@ import { pokeAuto } from "./ui.js";
             bindAuthDownload($("btn-download-zip"), `/api/jobs/${state.jobId}/download`);
             $("btn-download-zip").style.display = "inline-flex";
           }
-          if (data.error) showError(data.error);
-          else if (state.jobIsPreview) {
+          // Job xong nhưng có cảnh báo (một preset lỗi / điểm cắt tay bị
+          // bỏ / ASR lỗi) — vẫn là thành công, chỉ cần báo rõ chứ không
+          // được thay thế UI "Xong" bằng hộp lỗi.
+          if (data.error) toast(data.error, "err", 9000);
+          if (state.jobIsPreview) {
             // C3: bản xem thử → mở ngay hộp xem với nhãn "Bản xem thử"; không đụng kho video.
             const firstDone = (data.children || [])[0];
             const key = firstDone ? firstDone.key || firstDone.preset_id : null;
@@ -191,5 +197,7 @@ import { pokeAuto } from "./ui.js";
         refreshExportButton();
         showError(`Không lấy được tiến độ: ${err.message}`);
       }
+    } finally {
+      pollBusy = false;
     }
   }

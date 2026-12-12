@@ -53,11 +53,32 @@ t("splitParts: khớp công thức splitCount của split.js", () => {
   assert.equal(A.splitParts(0, 600), 1);
   assert.equal(A.splitParts(1800, 0), 1);
 });
+// Dung sai 0.5s — cùng biên với test Rust (dung_sai_khong_sinh_them_phan).
+t("splitParts: dung sai 0.5s — vượt dưới 0.5s không thêm phần", () => {
+  assert.equal(A.SPLIT_TOLERANCE_SEC, 0.5);
+  assert.equal(A.splitParts(1800.0, 180), 10, "30:00 đúng giới hạn → 10 phần");
+  assert.equal(A.splitParts(1800.046, 180), 10, "30:00.046 vẫn 10 phần, không phải 11");
+  assert.equal(A.splitParts(1800.6, 180), 11, "vượt 0.6s → thêm 1 phần");
+  assert.equal(A.splitParts(180.4, 180), 1, "3:00.4 vừa giới hạn → 1 phần");
+  assert.equal(A.splitParts(180.6, 180), 2, "3:00.6 → 2 phần");
+  assert.equal(A.splitParts(360.4, 180), 2);
+  assert.equal(A.splitParts(360.6, 180), 3);
+  assert.equal(A.splitParts(95, 30), 4);
+  assert.equal(A.splitParts(95, 60), 2);
+});
+t("overLimit: cùng ngưỡng dung sai với splitParts", () => {
+  assert.equal(A.overLimit(1800.046, 180), true);
+  assert.equal(A.overLimit(180.4, 180), false);
+  assert.equal(A.overLimit(180.6, 180), true);
+  assert.equal(A.overLimit(9999, 0), false, "0 = không giới hạn");
+});
 t("decideSplit: audio vượt giới hạn mới chia", () => {
   assert.equal(A.decideSplit(1800, 600), "split");
   assert.equal(A.decideSplit(600, 600), "cut");
   assert.equal(A.decideSplit(1800, 0), "cut");
   assert.equal(A.decideSplit(0, 600), "cut");
+  assert.equal(A.decideSplit(180.4, 180), "cut", "vượt 0.4s trong dung sai → không chia");
+  assert.equal(A.decideSplit(180.6, 180), "split");
 });
 t("cắt cụt: mất bao nhiêu, bao giờ phải hỏi lại (> 20%)", () => {
   assert.ok(Math.abs(A.cutLostRatio(1800, 600) - 2 / 3) < 1e-12);
@@ -66,6 +87,7 @@ t("cắt cụt: mất bao nhiêu, bao giờ phải hỏi lại (> 20%)", () => {
   assert.equal(A.needsCutConfirm(700, 600), false); // mất 14,3%
   assert.equal(A.needsCutConfirm(751, 600), true); // mất 20,1%
   assert.equal(A.needsCutConfirm(1800, 0), false);
+  assert.equal(A.cutLostRatio(600.4, 600), 0, "trong dung sai → không mất gì");
 });
 t("strictestMax: lấy giới hạn chặt nhất", () => {
   assert.equal(A.strictestMax([{ max: 600 }, { max: 0 }, { max: 140 }]), 140);
@@ -172,11 +194,55 @@ t("summaryLines: TikTok 10:00 → 3 phần; không nhạc nền → không dòng
   assert.equal(by.ducking, undefined);
   assert.equal(by.sub, undefined);
 });
-t("summaryLines: nhiều giới hạn khác nhau ghi rõ giới hạn chặt nhất", () => {
-  const L = A.summaryLines({ ...base, targets: [TIKTOK, { id: "x_16x9", label: "X (Twitter)", max: 140, w: 1280, h: 720 }] });
+t("summaryLines: nhiều nền tảng → liệt kê số phần của từng nền tảng", () => {
+  const X = { id: "x_16x9", label: "X (miễn phí)", max: 140, w: 1280, h: 720, parts: 13 };
+  const L = A.summaryLines({ ...base, targets: [{ ...TIKTOK, parts: 3 }, { ...X, label: "X (Twitter)" }] });
   const by = Object.fromEntries(L.map((l) => [l.id, l]));
-  assert.equal(by.split.text, "Chia 13 phần (audio 30:00 > 2:20)");
-  assert.match(by.split.note, /X \(Twitter\)/);
+  assert.equal(by.split.text, "Chia theo nền tảng — TikTok / Reels / Shorts 3 phần · X (Twitter) 13 phần");
+  assert.equal(by.split.note, "tự chọn");
+  assert.equal(by.split.control, "#split-mode");
+  // K2: nhãn đã kèm tên tier (ví dụ trong yêu cầu).
+  const L2 = A.summaryLines({ ...base, targets: [
+    { id: "tiktok_9x16", label: "TikTok", max: 180, w: 1080, h: 1920, parts: 10 },
+    { id: "threads_4x5", label: "Threads", max: 300, w: 1080, h: 1350, parts: 6 },
+    X,
+  ] });
+  assert.equal(L2.find((l) => l.id === "split").text, "Chia theo nền tảng — TikTok 10 phần · Threads 6 phần · X (miễn phí) 13 phần");
+  // Nền tảng không vượt giới hạn ghi "1 video".
+  const L3 = A.summaryLines({ ...base, audio: 400, targets: [{ ...X, parts: 3 }, { id: "fb_yt_16x9", label: "Facebook / YouTube", max: 0, w: 1920, h: 1080 }] });
+  assert.equal(L3.find((l) => l.id === "split").text, "Chia theo nền tảng — X (miễn phí) 3 phần · Facebook / YouTube 1 video");
+  // Chưa có kế hoạch của server → ghi ước lượng.
+  assert.equal(A.summaryLines({ ...base, targets: [TIKTOK, X] }).find((l) => l.id === "split").note, "tự chọn · ước lượng");
+});
+// K3: tóm tắt phải dùng giới hạn THEO CHIẾN LƯỢC (planMax), không phải giới
+// hạn nền tảng — nếu không sẽ nói "một video" trong khi server chia phần.
+t("summaryLines: dùng giới hạn chiến lược target_minutes, không dùng max nền tảng", () => {
+  const t = { ...TIKTOK, max: 600, planMax: 300 };
+  const split = A.summaryLines({ ...base, audio: 1200, splitStrategy: "target_minutes", targets: [t] })
+    .find((l) => l.id === "split");
+  assert.equal(split.text, "Chia 4 phần (audio 20:00 > 5:00)");
+  const one = A.summaryLines({ ...base, audio: 240, splitStrategy: "target_minutes", targets: [t] })
+    .find((l) => l.id === "split");
+  assert.equal(one.text, "Một video trọn vẹn (audio 4:00 ≤ giới hạn 5:00)");
+  // Nền tảng không giới hạn nhưng chiến lược có mục tiêu → vẫn phải chia.
+  const noMax = A.summaryLines({ ...base, audio: 1200, splitStrategy: "target_minutes", targets: [{ ...t, max: 0 }] })
+    .find((l) => l.id === "split");
+  assert.equal(noMax.text, "Chia 4 phần (audio 20:00 > 5:00)");
+});
+// Số phần lấy theo kế hoạch của server (/api/split-preview) khi đã có, không theo công thức.
+t("summaryLines: dùng số phần của server, ghi ước lượng khi chưa có", () => {
+  const server = { ...base, targets: [{ ...TIKTOK, max: 180, parts: 9 }] };
+  assert.equal(A.summaryLines(server).find((l) => l.id === "split").text, "Chia 9 phần (audio 30:00 > 3:00)");
+  const estCtx = { ...base, targets: [{ ...TIKTOK, max: 180, parts: 10, partsEstimated: true }] };
+  const l = A.summaryLines(estCtx).find((x) => x.id === "split");
+  assert.equal(l.text, "Chia 10 phần (audio 30:00 > 3:00)");
+  assert.equal(l.note, "tự chọn · ước lượng");
+  // Đã khoá: không ghi "tự chọn" / "ước lượng".
+  const locked = A.summaryLines({ ...estCtx, locks: ["split"] }).find((x) => x.id === "split");
+  assert.equal(locked.note, "bạn đã chỉnh — không tự đổi");
+  // Trong dung sai (180.4s / 3:00) → trọn vẹn dù đang ở chế độ chia.
+  const tol = A.summaryLines({ ...base, audio: 180.4, targets: [{ ...TIKTOK, max: 180, parts: 1 }] });
+  assert.equal(tol.find((x) => x.id === "split").text, "Một video trọn vẹn (audio 3:00 ≤ giới hạn 3:00)");
 });
 t("summaryLines: cắt cụt + khoá", () => {
   const L = A.summaryLines({ ...base, splitMode: "cut", locks: ["split", "loudnorm"], loudnormOn: false });
@@ -204,6 +270,80 @@ t("summaryLines: phụ đề từ file, chế độ nhanh tự tắt, dòng temp
   assert.equal(by.fast.text, "Chế độ nhanh: tự tắt vì có chữ / phụ đề / watermark");
   assert.equal(by.tplwm.text, "Watermark “Radio 99” lấy từ Template kênh");
   assert.equal(by.tplcap.control, "#cap-title");
+});
+
+// ----- K2: giới hạn nền tảng (auto.js) -----
+t("K2 effectiveLimitSec: dự án > custom > tier > mặc định", () => {
+  const P = {
+    max_duration_sec: 600,
+    default_tier: "60m",
+    recommended_sec: 90,
+    tiers: [
+      { id: "3m", label: "3 phút", max_sec: 180 },
+      { id: "60m", label: "60 phút", max_sec: 3600 },
+    ],
+  };
+  assert.equal(A.effectiveLimitSec(P, {}), 600);
+  assert.equal(A.effectiveLimitSec(P, { tier: "3m" }), 180);
+  assert.equal(A.effectiveLimitSec(P, { tier: "60m", custom_sec: 30 }), 30);
+  assert.equal(A.effectiveLimitSec(P, { custom_sec: 0 }), 0);
+  assert.equal(A.effectiveLimitSec(P, { tier: "la" }), 600, "tier lạ → mặc định preset");
+  assert.equal(A.effectiveLimitSec(P, { tier: "3m" }, 999), 999, "giới hạn dự án/template thắng");
+  assert.equal(A.effectiveLimitSec({}, {}), 0);
+  assert.equal(A.effectiveLimitSec({ max_duration_sec: 99999 }, {}), A.MAX_LIMIT_SEC, "chặn trần 86400");
+});
+t("K2 activeTierLabel + tierShortLabel", () => {
+  const P = {
+    max_duration_sec: 140,
+    default_tier: "free",
+    tiers: [
+      { id: "free", label: "Miễn phí 2:20", max_sec: 140 },
+      { id: "premium_web", label: "Premium web/iOS 4 giờ", max_sec: 14400 },
+    ],
+  };
+  assert.equal(A.activeTierLabel(P, {}), "", "tier mặc định → không nhãn");
+  assert.equal(A.activeTierLabel(P, { tier: "free" }), "");
+  assert.equal(A.activeTierLabel(P, { tier: "premium_web" }), "Premium web/iOS");
+  assert.equal(A.activeTierLabel(P, { custom_sec: 30 }), "tuỳ chọn");
+  assert.equal(A.activeTierLabel(P, {}, 12), "tuỳ chọn");
+  assert.equal(A.tierShortLabel("Miễn phí 2:20"), "Miễn phí");
+  assert.equal(A.tierShortLabel("YouTube chưa xác minh 15 phút"), "YouTube chưa xác minh");
+  assert.equal(A.tierShortLabel("3 phút"), "3 phút");
+  assert.equal(A.tierShortLabel(""), "");
+});
+t("K2 limitStale: quá 180 ngày hoặc chưa có", () => {
+  const today = new Date(2026, 11, 11); // 11/12/2026 (tháng 0-based)
+  assert.equal(A.limitStale(undefined, today), true);
+  assert.equal(A.limitStale("2026-12-11", today), false);
+  assert.equal(A.limitStale("2026-06-14", today), false, "đúng 180 ngày");
+  assert.equal(A.limitStale("2026-06-13", today), true, "181 ngày");
+  assert.equal(A.limitStale("11/12/2026", today), true, "sai định dạng");
+});
+
+// ----- K3: chiến lược chia + ETA -----
+t("K3 splitStrategyLimit: recommended / target_minutes / platform_max", () => {
+  const f = A.splitStrategyLimit;
+  assert.equal(f("platform_max", null, null, 600), 600);
+  assert.equal(f("platform_max", null, 180, 600), 600, "mặc định bỏ qua khuyến nghị");
+  assert.equal(f("recommended", null, 180, 1200), 180);
+  assert.equal(f("recommended", null, null, 1200), 1200, "không có khuyến nghị → giới hạn nền tảng");
+  assert.equal(f("recommended", null, 0, 1200), 1200);
+  assert.equal(f("target_minutes", 5, null, 600), 300);
+  assert.equal(f("target_minutes", 5, null, 200), 200, "min(N, giới hạn)");
+  assert.equal(f("target_minutes", 5, null, 0), 300, "không giới hạn → N");
+  assert.equal(f("target_minutes", 5, null, null), 300);
+  assert.equal(f("target_minutes", null, null, 600), 0, "chưa nhập N → không chia");
+});
+
+t("K3 etaSeconds/etaClock: null khi chưa đủ dữ liệu", () => {
+  assert.equal(A.etaSeconds(0, 0), null, "0%");
+  assert.equal(A.etaSeconds(10, 0.02), null, "< 3%");
+  assert.equal(A.etaSeconds(10, 0.999), null, "gần xong");
+  assert.equal(A.etaSeconds(60, 0.5), 60, "50% sau 60s → còn 60s");
+  assert.equal(A.etaSeconds(90, 0.75), 30);
+  assert.equal(A.etaClock(20), "< 1 phút");
+  assert.equal(A.etaClock(45 * 60), "45 phút");
+  assert.equal(A.etaClock(90 * 60), "1 giờ 30 phút");
 });
 
 const ok = process.exitCode ? "MỘT SỐ TEST FAIL" : "PASS";

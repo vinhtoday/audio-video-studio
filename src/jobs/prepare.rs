@@ -256,9 +256,12 @@ pub(super) async fn prepare_job(
             Err(msg) => {
                 tracing::warn!(target: "radio_video_merger::jobs", job = %job_id, "ASR phụ đề lỗi: {msg}");
                 store.update(&job_id, |j| {
-                    j.error = Some(format!(
+                    let note = format!(
                         "Phụ đề tự động lỗi ({msg}) — đã xuất không kèm phụ đề."
-                    ));
+                    );
+                    if !j.notes.contains(&note) {
+                        j.notes.push(note);
+                    }
                 })
                 .await;
             }
@@ -269,7 +272,9 @@ pub(super) async fn prepare_job(
     // 2. Giải quyết các preset thành đích render (sớm để lỗi cú pháp hiện ngay).
     let mut targets: Vec<RenderTarget> = Vec::new();
     for choice in &options.presets {
-        match registry.resolve_target(&choice.id, choice.custom_width, choice.custom_height) {
+        match registry
+            .resolve_with_limit(&choice.id, choice.custom_width, choice.custom_height, choice.max_duration_sec)
+        {
             Ok(t) => {
                 // Tránh trùng preset_id (2 lựa chọn giống nhau).
                 if targets.iter().any(|t2| t2.preset_id == t.preset_id) {
@@ -298,6 +303,20 @@ pub(super) async fn prepare_job(
     // C3: encoder thật sự dùng cho mọi pass cuối của job (đã chọn ở create_job).
     tracing::info!(target: "radio_video_merger::jobs", job = %job_id, encoder = %options.audio().video_encoder().name(), "Encoder video của job");
 
+    // K3: audio quá ngắn — nhiều nền tảng chỉ nhận video tối thiểu 3 giây;
+    // chỉ cảnh báo (không chặn) để người dùng tự quyết định.
+    if audio_info.duration > 0.0 && audio_info.duration < crate::split::MIN_PLATFORM_AUDIO_SEC {
+        store
+            .add_note(
+                &job_id,
+                format!(
+                    "Audio chỉ {:.1} giây — nhiều nền tảng (TikTok / Reels / Shorts) yêu cầu video tối thiểu 3 giây.",
+                    audio_info.duration
+                ),
+            )
+            .await;
+    }
+
     // 2b. B2 — chia phần: chế độ "split" + audio dài hơn giới hạn preset →
     //     dò im lặng một lần, tính kế hoạch từng preset, rồi mở rộng job con
     //     (mỗi phần = 1 job con, khoá `<preset>.phan<N>`). create_job đã tạo
@@ -318,6 +337,19 @@ pub(super) async fn prepare_job(
     }
     if !split_plans.is_empty() {
         store.expand_children(&job_id, &split_plans).await;
+        // K3: manifest parts.json — ghi danh sách phần + vân tay input để
+        // "Tiếp tục các phần chưa xong" sau khi huỷ / tắt app / lỗi.
+        let keys = store.child_keys(&job_id).await;
+        let mut fp_files: Vec<std::path::PathBuf> = video_paths.clone();
+        fp_files.extend(audio_paths.iter().cloned());
+        let fp = crate::jobs::PartsManifest::fingerprint(
+            &serde_json::to_string(&options).unwrap_or_default(),
+            &fp_files,
+        );
+        let manifest = crate::jobs::PartsManifest::new(&job_id, fp, keys);
+        if let Err(e) = manifest.save(&job_id) {
+            tracing::warn!(target: "radio_video_merger::jobs", job = %job_id, "Không ghi parts.json: {e}");
+        }
     }
 
     // 2c. C2 — trộn nhạc nền (lặp/cắt, fade 1s/2s, ducking) + loudnorm (1
@@ -479,13 +511,14 @@ pub(super) fn parts_for(target: &RenderTarget, plans: &HashMap<String, Vec<Span>
     }
 }
 
-/// Preset có cần chia không: có giới hạn, audio dài hơn giới hạn, và không
-/// phải preset "chỉ audio" (MP3 không có video để chia theo yêu cầu này).
-pub(super) fn needs_split(target: &RenderTarget, audio_duration: f64) -> bool {
+/// Preset có cần chia không: có giới hạn, audio dài hơn giới hạn (cộng dung
+/// sai — cùng hằng số với [`split::plan_splits`], nên cảnh báo UI, số phần và
+/// job luôn cùng quy tắc), và không phải preset "chỉ audio" (MP3 không có
+/// video để chia theo yêu cầu này).
+pub(super) fn needs_split(target: &RenderTarget, audio_duration: f64, limit_sec: f64) -> bool {
     !crate::presets::is_audio_only(&target.preset_id)
-        && target
-            .max_duration_sec
-            .is_some_and(|max| max > 0 && audio_duration > max as f64 + 1e-6)
+        && limit_sec > 0.0
+        && audio_duration > limit_sec + crate::split::SPLIT_TOLERANCE_SEC
 }
 
 /// Lập kế hoạch chia cho mọi preset vượt giới hạn (chế độ "split"): trả về
@@ -507,14 +540,33 @@ async fn plan_splits_for_job(
     if !options.split.enabled() {
         return plans;
     }
-    let over: Vec<&RenderTarget> = targets.iter().filter(|t| needs_split(t, audio_duration)).collect();
+    // K3: "none" — người dùng chọn không chia (UI đã hỏi xác nhận khi vượt).
+    if options.split.strategy_none() {
+        return plans;
+    }
+    // K3: giới hạn lập kế hoạch theo chiến lược — recommended / target_minutes
+    // có thể NHỎ hơn giới hạn nền tảng (cùng một công thức với UI, xem
+    // splitStrategyLimit trong static/js/auto.js).
+    let limit_of = |t: &RenderTarget| -> f64 {
+        let rec = options
+            .presets
+            .iter()
+            .find(|c| c.id == t.preset_id || t.preset_id.starts_with(&format!("{}_", c.id)))
+            .and_then(|c| c.recommended_sec);
+        options.split.plan_limit_sec(rec, t.max_duration_sec)
+    };
+    let over: Vec<&RenderTarget> = targets
+        .iter()
+        .filter(|t| needs_split(t, audio_duration, limit_of(t)))
+        .collect();
     if over.is_empty() {
         return plans;
     }
     let needs_silences = over.iter().any(|t| options.split.cuts.get(&t.preset_id).map_or(true, |c| c.is_empty()));
     let silences: Vec<Span> = if needs_silences {
         tracing::info!(target: "radio_video_merger::jobs", job = %job_id, "Chia phần: dò im lặng trên audio…");
-        match split::detect_silences(audio_path, parent_token).await {
+        // K3: qua cache theo hash nội dung — audio vài giờ chỉ dò một lần.
+        match split::detect_silences_cached(audio_path, split::SILENCE_FILTER, parent_token).await {
             Ok(s) => {
                 tracing::info!(target: "radio_video_merger::jobs", job = %job_id, count = s.len(), "Dò được {} đoạn im lặng", s.len());
                 s
@@ -530,7 +582,7 @@ async fn plan_splits_for_job(
         Vec::new()
     };
     for t in over {
-        let max = t.max_duration_sec.unwrap_or(0) as f64;
+        let max = limit_of(t);
         let manual = options.split.cuts.get(&t.preset_id).filter(|c| !c.is_empty());
         let plan = match manual {
             Some(cuts) => match split::plan_from_cuts(audio_duration, max, cuts) {
@@ -540,10 +592,13 @@ async fn plan_splits_for_job(
                     tracing::warn!(target: "radio_video_merger::jobs", job = %job_id, preset = %t.preset_id, "Điểm cắt tay không dùng được: {msg}");
                     store
                         .update(job_id, |j| {
-                            j.error = Some(format!(
+                            let note = format!(
                                 "Điểm cắt tay của \"{}\" không hợp lệ ({msg}) — đã chia tự động.",
                                 t.label
-                            ));
+                            );
+                            if !j.notes.contains(&note) {
+                                j.notes.push(note);
+                            }
                         })
                         .await;
                     split::plan_splits(audio_duration, max, &silences)

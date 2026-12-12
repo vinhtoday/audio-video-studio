@@ -540,7 +540,7 @@ mod tests {
         o.output_name_strip = strip;
         o.naming_date = Some("2026-12-03".into());
         o.naming_stt = v.naming_stt(true, pattern);
-        o.name_plan().render("x_16x9", false, None)
+        o.name_plan().render("x_16x9", false, None, 0)
     }
 
     #[test]

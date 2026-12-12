@@ -1,10 +1,9 @@
 // templates.js — Template kênh (C2): bộ sưu tập, áp, lưu, xoá.
 
-import { $, fetchRetry, toast } from "./ui.js";
+import { $, autoPlanNow, fetchRetry, toast } from "./ui.js";
 import { saveSettingsNow, state } from "./state.js";
 import { syncSplitControls } from "./split.js";
 import { refreshOptionUI } from "./mix.js";
-import { buildOptions } from "./export.js";
 import { renderCaptionPreview, renderCreditRows, setLogoFile } from "./post.js";
 import { updateOverlayPreview } from "./fonts.js";
   // ======================================================= C2: Template kênh
@@ -121,6 +120,15 @@ import { updateOverlayPreview } from "./fonts.js";
       }
     }
     if (ids.length) state.selectedPresets = new Set(ids);
+    // K2: dự án/template có thể chốt sẵn giới hạn cho từng preset — áp như
+    // lựa chọn có hiệu lực cho đúng preset đó (người dùng chỉnh lại ở bảng
+    // "Giới hạn nền tảng" sẽ thắng). Thiếu trường = dùng cài đặt của người dùng.
+    state.limitOverrides = {};
+    for (const p of Array.isArray(o.presets) ? o.presets : []) {
+      if (p && typeof p.id === "string" && Number.isFinite(p.max_duration_sec)) {
+        state.limitOverrides[p.id] = Math.max(0, Math.min(86400, Math.round(p.max_duration_sec)));
+      }
+    }
     $("opt-name-strip").checked = !!o.output_name_strip;
     $("opt-name-pattern").value = typeof o.output_pattern === "string" ? o.output_pattern : "";
     const m = o.mix && typeof o.mix === "object" ? o.mix : {};
@@ -226,6 +234,15 @@ import { updateOverlayPreview } from "./fonts.js";
     // Chia phần + nhãn
     const sp = o.split && typeof o.split === "object" ? o.split : {};
     if (sp.mode === "cut" || sp.mode === "split") state.splitMode = sp.mode;
+    // K3: chiến lược chia + số phút mục tiêu cũng là một phần của dự án /
+    // template — không khôi phục thì bản lưu target_minutes/none mở ra sẽ
+    // chạy theo state cũ trong localStorage.
+    if (["platform_max", "recommended", "target_minutes", "none"].includes(sp.strategy)) {
+      state.splitStrategy = sp.strategy;
+    }
+    state.splitTargetMinutes = Number.isFinite(sp.target_minutes)
+      ? Math.min(600, Math.max(1, Math.round(sp.target_minutes)))
+      : null;
     if (["top", "middle", "bottom"].includes(sp.label_position)) state.labelPosition = sp.label_position;
     segSelect("split-mode", "split", state.splitMode);
     segSelect("label-position", "lpos", state.labelPosition);
@@ -288,10 +305,11 @@ import { updateOverlayPreview } from "./fonts.js";
     }
   }
 
-  // Options gửi lên server khi lưu template: như khi xuất nhưng bỏ "Tên sản
-  // phẩm", trim theo file và điểm cắt tay (phụ thuộc file đã chọn).
+  // Options gửi lên server khi lưu template: như khi xuất (autoPlanNow() — cùng
+  // nguồn với thẻ "Tóm tắt tự động") nhưng bỏ "Tên sản phẩm", trim theo file và
+  // điểm cắt tay (phụ thuộc file đã chọn).
   function buildTemplateOptions() {
-    const o = buildOptions();
+    const o = autoPlanNow().options;
     delete o.output_name;
     delete o.audio_trim;
     if (o.split) delete o.split.cuts;

@@ -149,7 +149,9 @@ import { $, toast } from "./ui.js";
       el.addEventListener("click", (ev) => {
         if (!apiToken()) return;
         ev.preventDefault();
-        triggerDownload(url);
+        // Đọc href hiện tại: phần tử được gán lại URL cho video/job khác
+        // (nút Tải trong hộp xem, nút zip) — closure giữ URL đầu sẽ tải nhầm.
+        triggerDownload(el.href);
       });
     }
   }

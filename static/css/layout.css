@@ -19,11 +19,35 @@
     background: linear-gradient(135deg, var(--accent), var(--teal)); box-shadow: 0 6px 16px -6px rgba(99,102,241,.6); }
   .hero-step .hs-t { font-weight: 700; font-size: .88rem; }
   .hero-step .hs-d { color: var(--dim); font-size: .78rem; margin-top: 2px; line-height: 1.45; }
-  .hero.compact .hero-steps, .hero.compact .hero-sub { display: none; }
-  .hero.compact .hero-inner { padding: 14px clamp(18px, 3vw, 26px); }
+  /* Sau lần xuất thành công đầu: 3 bước giới thiệu thu thành 1 DÒNG — badge,
+     3 nút bước (chỉ số + tên), nút "Xem lại hướng dẫn 3 bước", nút chủ đề.
+     Tiêu đề + mô tả ẩn; nút "Xem lại" trả về đủ 3 bước. */
+  .hero.compact { margin-top: 12px; }
+  .hero.compact .hero-inner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
+    padding: 10px clamp(16px, 3vw, 22px); }
+  .hero.compact .hero-head { display: contents; }
+  .hero.compact .hero-title, .hero.compact .hero-sub { display: none; }
+  .hero.compact .hero-steps { display: flex; flex: 1 1 320px; flex-wrap: wrap; gap: 8px; margin-top: 0; order: 1; }
+  .hero.compact .hero-step { align-items: center; gap: 8px; padding: 5px 12px 5px 5px; border-radius: 99px; }
+  .hero.compact .hero-step .hs-no { width: 24px; height: 24px; border-radius: 99px; font-size: .74rem; }
+  .hero.compact .hero-step .hs-no::before { inset: -3px; border-radius: 12px; }
+  .hero.compact .hero-step .hs-t { font-size: .8rem; white-space: nowrap; }
+  .hero.compact .hero-step .hs-d { display: none !important; } /* HTML có style="display:block" */
+  .hero.compact #auto-intro-toggle { order: 2; flex: none; padding: 6px 12px; font-size: .78rem; }
+  .hero.compact .theme-btn { order: 3; }
+  /* Hẹp hơn 1280px (và điện thoại): 3 nút bước dùng nhãn ngắn để giữ đúng 1 dòng
+     (.hs-s ẩn ở mọi nơi khác). Điện thoại bỏ luôn badge cho gọn. */
+  .hs-s { display: none; }
+  @media (max-width: 1279px) {
+    .hero.compact .hs-t { display: none; }
+    .hero.compact .hs-s { display: inline; font-size: .74rem; font-weight: 700; white-space: nowrap; }
+    .hero.compact .hero-step { gap: 6px; padding: 5px 10px 5px 5px; }
+  }
   @media (max-width: 760px) {
     .hero-steps { grid-template-columns: 1fr; }
     .hero-step { padding: 12px 14px; }
+    .hero.compact .hero-steps { order: 4; flex-basis: 100%; }
+    .hero.compact .hero-badge { display: none; }
   }
 
   /* H6: nút theme */
@@ -73,6 +97,73 @@
   .layout { max-width: 960px; margin: 0 auto; padding: 24px clamp(16px, 3vw, 32px) 90px;
     display: block; }
   .main-col { min-width: 0; }
+  /* .side = cặp Xem trước + Xuất; dưới 1200px xếp như 2 thẻ thường.
+     .side-in là lớp dính theo cuộn (≥1200px) — phạm vi dính = vùng grid
+     của .side nên Hết DÌNH trước hàng Hàng đợi / Kho: thẻ dưới luôn bấm
+     được, không bị cột phải đè. */
+  .side { min-width: 0; }
+  .side-in { display: grid; gap: 20px; min-width: 0; }
+  .side-in > .card.card { margin-top: 0; }
+  .card + .side, .side + .card { margin-top: 20px; }
+
+  /* ==================== K1: 2 cột từ 1200px ====================
+     Trái: Nguồn · Nền tảng · Kiểu. Phải (.side, dính theo cuộn): Xem trước +
+     Tóm tắt tự động + nút Xuất. Hàng đợi + Kho nằm cạnh nhau ở cuối. Thứ tự DOM
+     = thứ tự nhìn thấy ở mọi bề rộng. Cột phải cao hơn cửa sổ thì cuộn riêng
+     bên trong (không đẩy nút Xuất ra khỏi trang). --sticky-top do ux.js đặt
+     theo chiều cao thanh tiêu đề; --side-frame-* = kích thước khung xem trước. */
+  @media (min-width: 1200px) {
+    .layout { max-width: 1366px; }
+    .main-col { display: grid; column-gap: 20px; row-gap: 20px; align-items: start;
+      grid-template-columns: minmax(0, 1fr) clamp(400px, 42.5vw, 580px);
+      grid-template-areas: "ctpl ctpl" "input side" "presets side" "overlay side" "queue library"; }
+    .main-col > .card.card, .main-col > .side + .card { margin-top: 0; }
+    #card-ctpl { grid-area: ctpl; }
+    #card-input { grid-area: input; }
+    #card-presets { grid-area: presets; }
+    #card-overlay { grid-area: overlay; }
+    #card-queue { grid-area: queue; }
+    #card-library { grid-area: library; }
+    .side { grid-area: side; min-width: 0; }
+    .side-in { position: sticky; top: calc(var(--sticky-top, 74px) - 6px);
+      max-height: calc(100vh - var(--sticky-top, 74px) - 6px); overflow-y: auto; overscroll-behavior: contain; gap: 16px;
+      padding: 0 8px; margin: 0 -8px; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
+      /* Cột phải dính cuộn phải LUÔN nằm trên các thẻ cuộn lên bên dưới (Hàng
+         đợi / Kho) khi còn trong vùng dính — không bị tiêu đề kho đè lên nút Xuất. */
+      z-index: 4; }
+    .side-in::-webkit-scrollbar { width: 8px; }
+    .side-in::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 99px; }
+    /* Cột phải gọn hơn một chút (đệm 18px, nút "Đổi" 24px, bỏ dòng giải thích
+       của thẻ Tóm tắt) để Xem trước + Tóm tắt + nút Xuất vừa một cửa sổ 900px. */
+    .side-in > .card { padding: 18px 20px; }
+    .side-in > .card > .sec-head { margin-bottom: 12px; }
+    .side .as-sub { display: none; }
+    .side .as-head { margin-bottom: 2px; }
+    .side .as-list li { padding: 0; }
+    .side .as-btn { min-height: 24px; padding: 1px 9px; }
+    .side .auto-summary { margin-bottom: 12px; }
+    .side .fast-note { margin-top: 6px; padding: 6px 10px; }
+    /* Nút Xuất dính ở đáy cột phải: cột cao hơn cửa sổ thì phần trên cuộn
+       bên trong còn nút vẫn luôn nằm trong khung nhìn. */
+    .side .export-actions { position: sticky; bottom: 0; z-index: 3;
+      margin: 0 -20px -18px; padding: 2px 20px 18px;
+      background: linear-gradient(180deg, rgba(99,102,241,.12), rgba(45,212,191,.04)) var(--panel-solid); }
+    /* Xem trước: khung bên trái, Hiệu ứng âm thanh + số liệu gọn bên phải. */
+    #card-preview { display: grid; column-gap: 16px; row-gap: 10px; align-content: start;
+      grid-template-columns: var(--side-frame-w, 124px) minmax(0, 1fr); }
+    #card-preview > .sec-head { grid-column: 1 / -1; margin-bottom: 10px; }
+    #card-preview > #frame-wrap { grid-area: 2 / 1 / 4 / 2; align-self: start; margin: 0;
+      width: var(--side-frame-w, 124px); max-height: var(--side-frame-h, 220px); }
+    #card-preview > .safezone-note { grid-column: 1 / -1; padding: 4px 0 0; text-align: left; font-size: .72rem; }
+    #card-preview > #auto-fx-field { grid-area: 2 / 2; margin: 0; }
+    #card-preview > .stats-strip { grid-area: 3 / 2; margin: 0 !important;
+      grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+    html[data-mode="advanced"] #card-preview > .stats-strip { grid-row: 2; }
+    #card-preview > .stats-strip .stat { padding: 3px 4px; text-align: center; border-radius: var(--r-sm); }
+    #card-preview > .stats-strip .s-val { font-size: .86rem; }
+    #card-preview > .stats-strip .s-label { font-size: .56rem; letter-spacing: .02em; white-space: nowrap; }
+    #card-preview > #pv-frame { grid-area: 5 / 1 / 6 / -1; margin: 0; }
+  }
 
   /* ==================== Cards + sections ==================== */
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg);
@@ -85,6 +176,20 @@
   .sec-title { font-size: .95rem; font-weight: 700; letter-spacing: -.005em; }
   .sec-hint { color: var(--faint); font-size: .76rem; margin-left: auto; text-align: right; }
   @media (max-width: 560px) { .sec-hint { display: none; } }
+  .flex-spacer { flex: 1 1 auto; }
+  /* Hàng đợi / Kho video: thẻ gập (K1) — <summary> giữ đúng tiêu đề cũ, nút
+     bên trong vẫn bấm được (ux.js chặn mặc định mở/đóng), đóng mặc định. */
+  .sec-count { color: var(--faint); font-size: .76rem; font-weight: 600; white-space: nowrap; }
+  details.fold-card { padding: 0; overflow: hidden; }
+  details.fold-card > summary.sec-head { cursor: pointer; list-style: none; user-select: none;
+    padding: clamp(16px, 2.5vw, 24px); margin-bottom: 0; }
+  details.fold-card > summary.sec-head::-webkit-details-marker { display: none; }
+  details.fold-card > summary.sec-head::after { content: "▾"; flex: none; color: var(--faint); font-size: .9rem;
+    transition: transform .15s; }
+  details.fold-card[open] > summary.sec-head::after { transform: rotate(180deg); }
+  details.fold-card > summary .lib-head-btn { margin-left: 0; }
+  details.fold-card > summary.sec-head:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
+  .fold-body { padding: 0 clamp(16px, 2.5vw, 24px) clamp(16px, 2.5vw, 24px); }
 
   footer { border-top: 1px solid var(--line); margin-top: 48px; padding: 20px clamp(16px,3vw,32px) 40px;
     color: var(--faint); font-size: .76rem; }

@@ -24,6 +24,24 @@ pub const MAX_GB: u64 = 500;
 pub const MIN_FILES: usize = 10;
 pub const MAX_FILES: usize = 5000;
 
+/// K2: lựa chọn giới hạn của người dùng cho một nền tảng — lưu trong
+/// `settings.json` (không đụng `presets_config.json`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PresetLimitChoice {
+    /// id tier trong `tiers` của preset; None = tier mặc định của preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<String>,
+    /// Số giây tuỳ chỉnh (0 = không giới hạn); có giá trị thì thắng tier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_sec: Option<u64>,
+}
+
+/// Trần trên của custom_sec — bằng MAX_PRESET_LIMIT_SEC (một ngày).
+pub const MAX_CUSTOM_LIMIT_SEC: u64 = crate::presets::MAX_PRESET_LIMIT_SEC;
+
+/// preset_id → lựa chọn giới hạn (BTreeMap để JSON trong file ổn định).
+pub type PresetLimits = std::collections::BTreeMap<String, PresetLimitChoice>;
+
 // ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
@@ -57,6 +75,13 @@ pub fn validate_settings(max_gb: u64, max_files: usize) -> Result<(), String> {
 #[derive(Clone)]
 pub struct SettingsStore {
     inner: Arc<tokio::sync::RwLock<LibrarySettings>>,
+    /// K2: lựa chọn giới hạn nền tảng — cùng file settings.json, khóa riêng
+    /// để đổi một thứ không chặn việc đọc thứ kia.
+    limits: Arc<tokio::sync::RwLock<PresetLimits>>,
+    /// K3: serialise hai nhánh ghi (kho video / giới hạn nền tảng) — nếu
+    /// không, hai request cùng lúc có thể ghi file với giá trị cũ của nhánh
+    /// kia rồi cập nhật bộ nhớ theo hai thứ tự khác nhau.
+    write_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl SettingsStore {
@@ -69,7 +94,12 @@ impl SettingsStore {
             s.max_gb,
             s.max_files
         );
-        Self { inner: Arc::new(tokio::sync::RwLock::new(s)) }
+        let limits = Self::read_limits_file(&crate::datadir::settings_path()).unwrap_or_default();
+        Self {
+            inner: Arc::new(tokio::sync::RwLock::new(s)),
+            limits: Arc::new(tokio::sync::RwLock::new(limits)),
+            write_lock: Arc::new(tokio::sync::Mutex::new(())),
+        }
     }
 
     /// Bản có đường dẫn để unit test dùng thư mục tạm.
@@ -119,16 +149,68 @@ impl SettingsStore {
     /// Ghi file hỏng (đĩa đầy, quyền) → vẫn cập nhật bộ nhớ nhưng trả Err
     /// để API báo rõ cho người dùng.
     pub async fn set(&self, s: LibrarySettings) -> Result<(), String> {
-        let json = serde_json::json!({
-            "library_max_gb": s.max_gb,
-            "library_max_files": s.max_files,
-        });
-        let text = serde_json::to_string_pretty(&json)
-            .map_err(|e| format!("Không tạo JSON settings: {e}"))?;
-        std::fs::write(crate::datadir::settings_path(), text + "\n")
-            .map_err(|e| format!("Không ghi được settings.json: {e}"))?;
+        // K2: ghi kèm lựa chọn giới hạn nền tảng để không xoá mất khoá đó.
+        let _w = self.write_lock.lock().await;
+        let limits = self.limits.read().await.clone();
+        write_settings(&s, &limits)?;
         *self.inner.write().await = s;
         Ok(())
+    }
+
+    /// K2: lựa chọn giới hạn nền tảng hiện có (bản trong bộ nhớ).
+    pub async fn get_limits(&self) -> PresetLimits {
+        self.limits.read().await.clone()
+    }
+
+    /// K2: thay toàn bộ lựa chọn giới hạn nền tảng — ghi file giữ nguyên
+    /// phần giới hạn kho. Lỗi đĩa → vẫn cập nhật bộ nhớ nhưng trả Err để API
+    /// báo rõ cho người dùng.
+    pub async fn set_limits(&self, limits: PresetLimits) -> Result<(), String> {
+        let _w = self.write_lock.lock().await;
+        let lib = *self.inner.read().await;
+        let saved = write_settings(&lib, &limits);
+        *self.limits.write().await = limits;
+        saved
+    }
+}
+
+/// Ghi settings.json: giới hạn kho + lựa chọn giới hạn nền tảng (K2) cùng
+/// một file — đổi phần nào cũng giữ nguyên phần kia.
+fn write_settings(s: &LibrarySettings, limits: &PresetLimits) -> Result<(), String> {
+    let json = serde_json::json!({
+        "library_max_gb": s.max_gb,
+        "library_max_files": s.max_files,
+        "preset_limits": limits,
+    });
+    let text = serde_json::to_string_pretty(&json)
+        .map_err(|e| format!("Không tạo JSON settings: {e}"))?;
+    // Ghi tạm rồi đổi tên: mất điện / hết đĩa giữa chừng không để lại file
+    // settings.json cụt (lúc khởi động sẽ rơi về mặc định và mất giới hạn).
+    let path = crate::datadir::settings_path();
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text + "\n")
+        .map_err(|e| format!("Không ghi được {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path)
+        .map_err(|e| format!("Không cập nhật được {}: {e}", path.display()))?;
+    Ok(())
+}
+
+impl SettingsStore {
+    /// K2: đọc mục `preset_limits` từ settings.json; mục lạ / sai kiểu bị bỏ
+    /// (không làm hỏng phần giới hạn kho). None khi không có / không đọc được.
+    fn read_limits_file(path: &Path) -> Option<PresetLimits> {
+        let text = std::fs::read_to_string(path).ok()?;
+        let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+        let raw = v.get("preset_limits")?.as_object()?;
+        let mut out = PresetLimits::new();
+        for (id, item) in raw {
+            let Ok(c) = serde_json::from_value::<PresetLimitChoice>(item.clone()) else { continue };
+            if c.custom_sec.is_some_and(|n| n > MAX_CUSTOM_LIMIT_SEC) {
+                continue;
+            }
+            out.insert(id.clone(), c);
+        }
+        Some(out)
     }
 }
 
@@ -433,9 +515,19 @@ pub async fn library_usage() -> LibraryUsage {
 }
 
 /// Dung lượng đĩa còn trống tại `path` (byte) — fs4 dùng statvfs trên
-/// Linux/macOS và GetDiskFreeSpaceExW trên Windows.
+/// Linux/macOS và GetDiskFreeSpaceExW trên Windows. `path` có thể chưa được
+/// tạo (vd. `library/` trước job đầu tiên) → leo lên tổ tiên gần nhất tồn
+/// tại: cùng filesystem nên số chỗ trống không đổi.
 pub fn disk_free_bytes(path: &Path) -> std::io::Result<u64> {
-    fs4::free_space(path)
+    let mut cur = Some(path);
+    while let Some(p) = cur {
+        if p.exists() {
+            return fs4::free_space(p);
+        }
+        cur = p.parent();
+    }
+    // Hết tổ tiên (path rỗng/lay hoang) → đo tại thư mục đang chạy.
+    fs4::free_space(std::path::Path::new("."))
 }
 
 // ---------------------------------------------------------------------------
@@ -456,6 +548,19 @@ mod tests {
     }
 
     const GB: u64 = 1_000_000_000;
+
+    #[test]
+    fn disk_free_leo_to_tien_khi_duong_dan_chua_ton_tai() {
+        // `library/` chưa tạo (job đầu trên data dir mới) vẫn phải đo được
+        // chỗ trống qua tổ tiên tồn tại — không trả 0 rồi UI tưởng hết chỗ.
+        let base = std::env::temp_dir();
+        let kid = base.join("chua-tao-nhe_diskfree");
+        assert!(!kid.exists());
+        let free = disk_free_bytes(&kid).expect("phải đo được qua tổ tiên");
+        assert!(free > 0, "sẽ không bao giờ đúng khi đĩa thật trống 0: {free}");
+        // Thư mục tồn tại vẫn đo như cũ.
+        assert!(disk_free_bytes(&base).unwrap() > 0);
+    }
 
     #[test]
     fn kho_rong_khong_xoa_gi() {

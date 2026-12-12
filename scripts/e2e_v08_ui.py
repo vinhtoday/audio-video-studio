@@ -94,8 +94,9 @@ def main():
 
             rep = L.Report("0.8 UI")
 
-            # 1) Đơn vị 1000: thanh kho hiện "5 GB"
-            page.wait_for_selector("#lib-usage-text")
+            # 1) Đơn vị 1000: thanh kho hiện "5 GB" (K1: kho là thẻ thu gọn —
+            #    phần tử tồn tại dù đang ẩn, đọc text bằng state=attached).
+            page.wait_for_selector("#lib-usage-text", state="attached")
             usage = page.text_content("#lib-usage-text") or ""
             rep.check("5 GB" in usage, "thanh kho hiện '5 GB' (hệ 1000)", usage)
             rep.check("5.00 GB" not in usage, "không hiện '5.00 GB'", usage)
@@ -130,7 +131,17 @@ def main():
                       "điểm UI khớp điểm job thật (≤ 0.05s)", f"ui={ui_cuts} job={job_cuts} lệch={diffs}")
 
             # 3) Esc trả focus về nút đã mở hộp
-            page.click("#lib-refresh")
+            def refresh_library():
+                # K1: Kho là thẻ thu gọn ở cuối trang; cột phải sticky hết dính
+                # khi cuộn về cuối — mở thẻ rồi bấm "Làm mới".
+                page.evaluate("document.getElementById('card-library').scrollIntoView({block:'end'})")
+                page.wait_for_timeout(400)
+                if not page.evaluate("document.getElementById('card-library').open"):
+                    page.click("#card-library .sec-title")
+                    page.wait_for_timeout(500)
+                page.click("#lib-refresh")
+
+            refresh_library()
             page.wait_for_selector('.out-view-btn[title="Xem"]', timeout=15000)
             view = page.query_selector('.out-view-btn[title="Xem"]')
             view.click()
@@ -141,7 +152,7 @@ def main():
             rep.check(focused, "Esc đóng hộp xem và trả focus về nút đã mở")
 
             # 3b) Phần tử đã mở bị gỡ khỏi DOM → focus về #btn-export
-            page.click("#lib-refresh")
+            refresh_library()
             page.wait_for_selector('.out-view-btn[title="Xem"]', timeout=15000)
             view2 = page.query_selector('.out-view-btn[title="Xem"]')
             view2.click()
@@ -207,7 +218,7 @@ def main():
             mp.goto(BASE, wait_until="networkidle")
             mp.evaluate("window.scrollTo(0, document.body.scrollHeight)")
             mp.wait_for_selector(".to-top.show", timeout=10000)
-            mp.wait_for_timeout(500)  # chờ transition transform kết thúc
+            mp.wait_for_timeout(1500)  # chờ transition spring (scale .9 → 1) hết hẳn
             box = mp.query_selector(".to-top").bounding_box()
             rep.check(box and box["width"] >= 44 and box["height"] >= 44,
                       ".to-top vùng bấm ≥ 44px ở 375px", str(box))

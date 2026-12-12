@@ -365,10 +365,15 @@ pub(super) async fn cancel_job(
     if state.store.cancel(&uuid).await {
         // A3: huỷ xong → xoá ngay thư mục input/trung gian của job (không
         // đợi tắt app) — fail() đã dọn cho job lỗi, đây là nhánh huỷ.
-        let dir = job_dir_abs(&uuid);
-        if let Err(e) = tokio::fs::remove_dir_all(&dir).await {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!(target: "radio_video_merger::routes", job = %uuid, "Không dọn được job dir sau huỷ: {e}");
+        // K3: job CHIA PHẦN giữ lại dir — "Tiếp tục các phần chưa xong" cần
+        // input + parts.json; dir được dọn khi xoá job hoặc khởi động sau
+        // (job mồ côi).
+        if !state.store.has_split_parts(&uuid).await {
+            let dir = job_dir_abs(&uuid);
+            if let Err(e) = tokio::fs::remove_dir_all(&dir).await {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(target: "radio_video_merger::routes", job = %uuid, "Không dọn được job dir sau huỷ: {e}");
+                }
             }
         }
         Ok(Json(json!({ "cancelled": true })))
@@ -414,11 +419,14 @@ pub(super) async fn cancel_all_jobs(State(state): State<AppState>) -> AppResult<
     for id in ids {
         let Ok(uuid) = id.parse::<Uuid>() else { continue };
         if state.store.cancel(&uuid).await {
-            // Giống route huỷ 1 job: dọn luôn dir input/trung gian.
-            let dir = job_dir_abs(&uuid);
-            if let Err(e) = tokio::fs::remove_dir_all(&dir).await {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    tracing::warn!(target: "radio_video_merger::routes", job = %uuid, "Không dọn được job dir sau huỷ tất cả: {e}");
+            // Giống route huỷ 1 job: dọn dir input/trung gian — trừ job chia
+            // phần (còn parts.json + input để "Tiếp tục các phần chưa xong").
+            if !state.store.has_split_parts(&uuid).await {
+                let dir = job_dir_abs(&uuid);
+                if let Err(e) = tokio::fs::remove_dir_all(&dir).await {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        tracing::warn!(target: "radio_video_merger::routes", job = %uuid, "Không dọn được job dir sau huỷ tất cả: {e}");
+                    }
                 }
             }
             cancelled += 1;
@@ -456,6 +464,116 @@ pub(super) async fn retry_job(
         }
     });
     Ok(Json(json!({ "job_id": uuid.to_string() })))
+}
+
+/// POST /api/jobs/{id}/resume — K3: tiếp tục các phần CHƯA XONG của job bị
+/// huỷ/lỗi (input còn nguyên trong job dir như "Thử lại"). Phần đã xong và
+/// còn hợp lệ (ffprobe đọc được, có stream, thời lượng > 0) được BỎ QUA —
+/// file trong kho hardlink về workspace để vào zip; input đã đổi so với
+/// lần chạy trước → từ chối rõ ràng theo đề bài.
+pub(super) async fn resume_job(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    let uuid = parse_uuid(&id)?;
+    let manifest = crate::jobs::PartsManifest::load(&uuid).ok_or_else(|| {
+        AppError::not_found(
+            "Không tiếp tục được: job không có parts.json (không phải job chia phần, đã hoàn tất sạch hoặc workspace đã dọn).",
+        )
+    })?;
+    let payload = state.store.peek_retry(&uuid).await.ok_or_else(|| {
+        AppError::not_found("Không tiếp tục được: chỉ job bị huỷ/lỗi và còn giữ input mới tiếp tục được.")
+    })?;
+    // Vân tay input phải KHÔNG đổi so với lần chạy trước.
+    let mut fp_files: Vec<std::path::PathBuf> = payload.video_paths.clone();
+    fp_files.extend(payload.audio_paths.iter().cloned());
+    let fp = crate::jobs::PartsManifest::fingerprint(
+        &serde_json::to_string(&payload.options).unwrap_or_default(),
+        &fp_files,
+    );
+    if fp != manifest.input_fingerprint {
+        return Err(AppError::bad_request(
+            "Input đã đổi so với lần chạy trước (video / audio / tuỳ chọn) — không tiếp tục được. Hãy tạo job mới.",
+        ));
+    }
+
+    // Phần đã xong: ffprobe kiểm file trong kho; hợp lệ → bỏ qua render.
+    let mut skip: Vec<String> = Vec::new();
+    let mut outs: Vec<(String, std::path::PathBuf)> = Vec::new();
+    let ws_dir = crate::jobs::job_dir_abs(&uuid);
+    for (key, filename) in manifest.done_keys() {
+        let lib = manifest.library_file(&uuid, &key, &filename);
+        if !tokio::fs::try_exists(&lib).await.unwrap_or(false) {
+            continue;
+        }
+        match crate::ffmpeg::probe(&lib).await {
+            Ok(info) if info.duration > 0.0 => {}
+            _ => continue, // file hỏng / thiếu stream → render lại phần này
+        }
+        // Kéo video + file đi kèm (cùng stem) về workspace bằng hardlink
+        // (cùng filesystem → không tốn đĩa; lỗi thì copy) để vào zip.
+        let link = |from: std::path::PathBuf, to: std::path::PathBuf| async move {
+            // Phần dở dang từ lần chạy trước có thể còn nằm ở đích với đúng
+            // tên file → phải xoá trước, không được giữ lại (zip sẽ chứa
+            // file hỏng nhưng vẫn được đánh dấu "đã xong").
+            let _ = tokio::fs::remove_file(&to).await;
+            if tokio::fs::hard_link(&from, &to).await.is_ok() {
+                return Ok(());
+            }
+            match tokio::fs::copy(&from, &to).await {
+                Ok(_) => Ok(()),
+                Err(e) => Err(e),
+            }
+        };
+        if link(lib, ws_dir.join(&filename)).await.is_err() {
+            continue;
+        }
+        if let Some(stem) = std::path::Path::new(&filename)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+        {
+            let preset = key.split_once(".phan").map(|(b, _)| b).unwrap_or(key.as_str());
+            for ext in ["jpg", "txt", "credits.txt"] {
+                let side = format!("{stem}.{ext}");
+                let from = crate::jobs::library_dir()
+                    .join(uuid.to_string())
+                    .join(format!("{preset}__{side}"));
+                if tokio::fs::try_exists(&from).await.unwrap_or(false) {
+                    let _ = link(from, ws_dir.join(&side)).await;
+                }
+            }
+        }
+        skip.push(key.clone());
+        outs.push((key, ws_dir.join(&filename)));
+    }
+    let skipped = skip.len();
+    if state
+        .store
+        .reset_for_resume(&uuid, std::sync::Arc::new(skip), outs)
+        .await
+        .is_none()
+    {
+        return Err(AppError::bad_request(
+            "Không đưa lại job vào hàng đợi được — job không còn ở trạng thái huỷ/lỗi.",
+        ));
+    }
+    let store = state.store.clone();
+    let registry = state.registry.clone();
+    tokio::spawn(async move {
+        if let Some(_permit) = store.acquire_job_slot(&uuid).await {
+            run_job(
+                store.clone(),
+                registry,
+                uuid,
+                payload.options.clone(),
+                payload.uploads.clone(),
+                payload.video_paths.clone(),
+                payload.audio_paths.clone(),
+            )
+            .await;
+        }
+    });
+    Ok(Json(json!({ "job_id": uuid.to_string(), "skipped_done": skipped })))
 }
 
 /// C4: nhân bản input của job đầu sang dir của job anh em bằng hard-link

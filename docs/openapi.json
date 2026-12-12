@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Radio Video Studio",
-    "version": "0.9.0",
+    "version": "0.9.1",
     "description": "Engine ghép audio radio vào video (ffmpeg). Mọi response lỗi của `/api/*` đều có dạng `{\"error\":{\"code\",\"message\"}}` với `code` ổn định. Token API chỉ được yêu cầu khi server khởi động với biến môi trường `RVM_API_TOKEN`; CORS chỉ bật khi đặt `RVM_CORS_ORIGINS`. Tài liệu đầy đủ kèm ví dụ curl: `docs/API.md`."
   },
   "servers": [
@@ -131,7 +131,7 @@
                 },
                 "example": {
                   "ok": true,
-                  "version": "0.9.0",
+                  "version": "0.9.1",
                   "ffmpeg": true,
                   "encoders": [
                     "libx264"
@@ -172,7 +172,7 @@
                 },
                 "example": {
                   "name": "Radio Video Studio",
-                  "version": "0.9.0"
+                  "version": "0.9.1"
                 }
               }
             }
@@ -1171,6 +1171,165 @@
         }
       }
     },
+    "/api/jobs/{id}/resume": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Tiếp tục các phần chưa xong của job bị huỷ/lỗi",
+        "description": "Chỉ render lại phần dở dang/thiếu; phần đã hoàn tất và còn hợp lệ (kiểm bằng ffprobe) được bỏ qua — file trong kho được nạp lại vào zip. Input đổi so với lần chạy trước → 400.",
+        "responses": {
+          "200": {
+            "description": "Job đã quay lại hàng đợi",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "job_id": { "type": "string" },
+                    "skipped_done": {
+                      "type": "integer",
+                      "description": "Số phần đã xong được bỏ qua"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Input đã đổi / job không tiếp tục được"
+          },
+          "404": {
+            "description": "Không có parts.json hoặc không còn input"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/render-stats": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Tốc độ render đã đo từ các job trước (K3)",
+        "description": "Trả về bytes_per_sec (byte output / giây audio), sec_per_sec (giây render / giây audio) và số job đã góp; samples = 0 là chưa đo — hộp ước tính trước khi xuất dùng số này.",
+        "responses": {
+          "200": {
+            "description": "Thống kê tốc độ render",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "bytes_per_sec": { "type": "number" },
+                    "sec_per_sec": { "type": "number" },
+                    "samples": { "type": "integer" },
+                    "updated_at": { "type": "integer" }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/render-stats/probe": {
+      "post": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Đo nhanh 3 giây tốc độ render (K3, job đầu chưa có số đo)",
+        "description": "Render mẫu 3 giây đúng thông số encode phổ biến (1080×1920, libx264 veryfast crf 23, aac 192k) rồi ghi tốc độ vào render_stats.json — hộp ước tính của lần xuất đầu tiên có số ngay. Thân rỗng; trả về stats sau khi ghi.",
+        "responses": {
+          "200": {
+            "description": "Đã đo và ghi — trả tốc độ hiện tại",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": { "type": "boolean" },
+                    "bytes_per_sec": { "type": "number" },
+                    "sec_per_sec": { "type": "number" },
+                    "samples": { "type": "integer" },
+                    "probe_seconds": { "type": "number" }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "ffmpeg lỗi / quá 30 giây không xong"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/preset-limits": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Tier / số phút tuỳ chỉnh giới hạn theo từng nền tảng",
+        "description": "Lựa chọn giới hạn của người dùng lưu trong settings.json (không sửa presets_config.json). Trả về object {preset_id: {tier?, custom_sec?}}; preset vắng mặt = đang dùng mặc định.",
+        "responses": {
+          "200": {
+            "description": "Lựa chọn giới hạn hiện có",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/PresetLimitChoice"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Đổi lựa chọn giới hạn nền tảng (thay toàn bộ)",
+        "description": "Body {preset_id: {tier?, custom_sec?}}. custom_sec 0-86400 giây (0 = không giới hạn, có giá trị thì thắng tier); object rỗng = về mặc định. Lỗi 400 khi preset không có, tier lạ, hoặc custom_sec ngoài khoảng.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/PresetLimitChoice"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Đã lưu"
+          },
+          "400": {
+            "description": "preset / tier / custom_sec không hợp lệ"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
     "/api/settings": {
       "get": {
         "tags": [
@@ -2056,6 +2215,23 @@
       }
     },
     "schemas": {
+      "PresetLimitChoice": {
+        "type": "object",
+        "description": "Lựa chọn giới hạn của một nền tảng: tier hoặc số giây tuỳ chỉnh.",
+        "properties": {
+          "tier": {
+            "type": "string",
+            "description": "id tier trong tiers của preset (xem GET /api/presets)"
+          },
+          "custom_sec": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400,
+            "description": "Số giây; 0 = không giới hạn; có giá trị thì thắng tier"
+          }
+        }
+      },
+
       "Error": {
         "type": "object",
         "required": [

@@ -80,9 +80,10 @@ pub(super) async fn preview_output_names(
             // Preset lạ/không resolve được vẫn hiện đúng quy tắc tên (UI đã có
             // id từ /api/presets).
             let render = |part: Option<usize>| -> String {
-                match plan.render(p, multi, part) {
+                // K3: truyền tổng số phần để _phanN/{phan} đệm số 0 đúng.
+                match plan.render(p, multi, part, parts) {
                     Some(stem) => format!("{stem}.{ext}"),
-                    None => default_output_name(&state.registry, p, part),
+                    None => default_output_name(&state.registry, p, part, parts),
                 }
             };
             let first = render(if parts > 0 { Some(1) } else { None });
@@ -108,7 +109,7 @@ pub(super) async fn preview_output_names(
 
 /// C2: tên mặc định `radio_<preset>_<WxH>.mp4` khi kế hoạch đặt tên không ra
 /// tên (fallback cho bản xem trước — render thật dùng đúng cùng quy tắc).
-fn default_output_name(registry: &Registry, preset_id: &str, part: Option<usize>) -> String {
+fn default_output_name(registry: &Registry, preset_id: &str, part: Option<usize>, total: usize) -> String {
     let ext = if crate::presets::is_audio_only(preset_id) { "mp3" } else { "mp4" };
     let base = match registry.resolve_target(preset_id, None, None) {
         Ok(t) => match (t.width, t.height) {
@@ -118,7 +119,7 @@ fn default_output_name(registry: &Registry, preset_id: &str, part: Option<usize>
         Err(_) => format!("radio_{preset_id}.{ext}"),
     };
     match part {
-        Some(n) => crate::naming::part_filename(&base, n),
+        Some(n) => crate::naming::part_filename(&base, n, total),
         None => base,
     }
 }
@@ -172,7 +173,7 @@ pub(super) fn preview_target(registry: &Registry, options: &JobOptions, wanted: 
         ));
     }
     registry
-        .resolve_target(&choice.id, choice.custom_width, choice.custom_height)
+        .resolve_with_limit(&choice.id, choice.custom_width, choice.custom_height, choice.max_duration_sec)
         .map_err(AppError::bad_request)
 }
 
@@ -288,6 +289,8 @@ pub(super) async fn create_preview(
         seq: 0,
         label: format!("{} — {}", preview::PREVIEW_LABEL, target.label),
         retry: None,
+        resume_skip: None,
+        resume_outputs: None,
         error_kind: crate::jobs::JobErrorKind::Render,
     };
     state.store.insert(job).await;
@@ -474,7 +477,11 @@ pub(super) async fn split_preview(mut multipart: Multipart) -> AppResult<Json<se
         if !info.has_audio || info.duration <= 0.0 {
             return Err(AppError::bad_request("File không chứa stream audio hợp lệ."));
         }
-        let silences = crate::split::detect_silences(&audio_path, &tokio_util::sync::CancellationToken::new())
+        let silences = crate::split::detect_silences_cached(
+            &audio_path,
+            crate::split::SILENCE_FILTER,
+            &tokio_util::sync::CancellationToken::new(),
+        )
             .await
             .map_err(|e| AppError::bad_request(format!("Dò im lặng lỗi: {e:#}")))?;
         let plan = crate::split::plan_splits_detailed(info.duration, max_sec, &silences);

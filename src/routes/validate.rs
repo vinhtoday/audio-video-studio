@@ -142,8 +142,10 @@ pub(crate) fn plan_export(
     let mut children: Vec<ChildJob> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for choice in &options.presets {
+        // K2: dùng giới hạn job gửi kèm (choice.max_duration_sec), không đọc
+        // lại file cấu hình lúc chạy.
         let target = registry
-            .resolve_target(&choice.id, choice.custom_width, choice.custom_height)
+            .resolve_with_limit(&choice.id, choice.custom_width, choice.custom_height, choice.max_duration_sec)
             .map_err(AppError::bad_request)?;
         if !seen.insert(target.preset_id.clone()) {
             return Err(AppError::bad_request(format!(
@@ -299,6 +301,20 @@ pub(crate) async fn validate_job_options(
     if options.presets.len() > MAX_PRESETS {
         return Err(AppError::bad_request("Tối đa 8 preset mỗi lần xuất."));
     }
+    // K2: giới hạn job mang theo phải trong 0–86400 giây (0 = không giới hạn).
+    for c in &options.presets {
+        for (field, v) in
+            [("max_duration_sec", c.max_duration_sec), ("recommended_sec", c.recommended_sec)]
+        {
+            if v.is_some_and(|n| n > crate::presets::MAX_PRESET_LIMIT_SEC) {
+                return Err(AppError::bad_request(format!(
+                    "`{field}` của preset \"{}\" phải từ 0 đến {} giây.",
+                    c.id,
+                    crate::presets::MAX_PRESET_LIMIT_SEC
+                )));
+            }
+        }
+    }
 
     // Bật overlay mà bật fast_mode → tự tắt copy và báo lại cho UI.
     let overlay_on = options.text.active()
@@ -345,6 +361,17 @@ pub(crate) async fn validate_job_options(
     if !matches!(options.split.mode.as_str(), "cut" | "split") {
         return Err(AppError::bad_request(
             "Chế độ khi audio vượt giới hạn chỉ nhận \"cut\" hoặc \"split\".",
+        ));
+    }
+    // K3: chiến lược chia + số phút mục tiêu.
+    if !crate::jobs::SPLIT_STRATEGIES.contains(&options.split.strategy.as_str()) {
+        return Err(AppError::bad_request(
+            "Chiến lược chia chỉ nhận \"platform_max\", \"recommended\", \"target_minutes\" hoặc \"none\".",
+        ));
+    }
+    if options.split.target_minutes.is_some_and(|n| !(1..=600).contains(&n)) {
+        return Err(AppError::bad_request(
+            "Số phút mục tiêu của chiến lược \"target_minutes\" phải từ 1 đến 600.",
         ));
     }
     for (pid, cuts) in &options.split.cuts {

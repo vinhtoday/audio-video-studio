@@ -17,6 +17,7 @@ mod model;
 mod post;
 mod prepare;
 mod queue;
+mod manifest;
 mod run;
 mod srt;
 
@@ -61,7 +62,9 @@ pub use model::{
 };
 #[allow(unused_imports)]
 pub use model::SplitOptions;
+pub use model::SPLIT_STRATEGIES;
 pub use queue::JobStore;
+pub(crate) use manifest::PartsManifest;
 #[allow(unused_imports)]
 pub use queue::{parse_max_jobs, parent_progress};
 pub(crate) use prepare::{ClipInfo, merge_audios, mix_audio, original_size_mismatch};
@@ -73,7 +76,8 @@ use prepare::needs_split;
 #[cfg(test)]
 use cleanup::cleanup_orphans_in;
 pub(crate) use filters::{registry_safe, ChainOpts, build_common_chain, build_overlay_spec};
-use queue::{max_parallel_presets, PartResult, drain_preset_results};
+use queue::{PartResult, drain_preset_results};
+pub(crate) use queue::part_parallel;
 pub(crate) use srt::{asr_render_opts, generate_srt_auto, asr_online_segments, cut_to_wav16k};
 use post::{generate_side_files, library_taken_display_names, headless_save, library_save, write_outputs_zip};
 pub(crate) use post::AsrRenderOpts;

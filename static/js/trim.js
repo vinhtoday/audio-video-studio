@@ -83,6 +83,13 @@ import { onAudioChanged } from "./clips.js";
   }
   export async function loadWaveform(a) {
     if (a.waveState !== null) return;
+    // Ô trim chỉ hiện ở Nâng cao: không giải mã hàng GB PCM vô ích trong
+    // chế độ Cơ bản. Khi bật Nâng cao, clips.js sẽ gọi lại hàm này.
+    if (state.uiMode !== "advanced") {
+      a.waveState = "deferred";
+      paintTrimBox(a);
+      return;
+    }
     if (a.file.size > WAVE_MAX_BYTES || (a.duration || 0) > WAVE_MAX_SEC) { a.waveState = "skipped"; paintTrimBox(a); return; }
     a.waveState = "loading";
     paintTrimBox(a);
@@ -205,7 +212,8 @@ import { onAudioChanged } from "./clips.js";
     box.querySelector('.trim-btn[data-act="reset"]').disabled = !a.trim;
     box.querySelector('.trim-btn[data-act="preview"]').disabled = disabled;
     box.querySelector('.trim-btn[data-act="silence"]').disabled = disabled || a.silenceBusy;
-    wave.title = a.waveState === "skipped" ? "File > 200MB — không vẽ dạng sóng, nhập thời gian để chọn đoạn"
+    wave.title = a.waveState === "deferred" ? "Bật chế độ Nâng cao để vẽ dạng sóng và kéo chọn đoạn"
+      : a.waveState === "skipped" ? "File > 200MB — không vẽ dạng sóng, nhập thời gian để chọn đoạn"
       : a.waveState === "error" ? "Không giải mã được dạng sóng — nhập thời gian để chọn đoạn"
       : a.waveState === "loading" ? "Đang vẽ dạng sóng…" : "Kéo 2 tay để chọn đoạn giữ (phím ← → ±0.1s, Shift ±1s)";
     drawWave(a, wave, s, e, d);
@@ -224,6 +232,7 @@ import { onAudioChanged } from "./clips.js";
       if (e.pointerType === "mouse" && e.button !== 0) return;
       e.preventDefault();
       if (card()) card().draggable = false;
+      state.trimDragging = true;
       const t = timeAt(e.clientX);
       const [s, en] = trimRange(a);
       let handle = e.target.closest(".trim-handle");
@@ -256,6 +265,9 @@ import { onAudioChanged } from "./clips.js";
       if (drag.handle) drag.handle.classList.remove("dragging");
       if (card()) card().draggable = true;
       drag = null;
+      state.trimDragging = false;
+      // Báo cho split.js chạy lại dò im lặng sau khi tay kéo đã rời.
+      window.dispatchEvent(new Event("rvm:trim-end"));
     };
     wave.addEventListener("pointerup", end);
     wave.addEventListener("pointercancel", end);

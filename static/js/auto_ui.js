@@ -3,8 +3,8 @@
 // giới thiệu sau lần xuất thành công đầu tiên, kho video 5 mục mới nhất.
 import { $, toast, pokeAuto, updateStats } from "./ui.js";
 import { state, saveSettingsNow } from "./state.js";
-import { summaryLines, LIB_PREVIEW_COUNT } from "./auto.js";
-import { currentContext, unlockRules } from "./auto_rules.js";
+import { LIB_PREVIEW_COUNT } from "./auto.js";
+import { autoPlan, unlockRules } from "./auto_rules.js";
 import { syncMirrors } from "./auto_controls.js";
 
   // Dòng tóm tắt nào thuộc quy tắc khoá nào (nút "Tự động" bỏ khoá các quy tắc đó).
@@ -41,6 +41,7 @@ import { syncMirrors } from "./auto_controls.js";
     applyOpenState();
     if (next === "basic" && $("tab-mix").classList.contains("show")) activateTab("text");
     $("auto-mode").querySelectorAll(".mode-btn").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.mode === next)));
+    window.dispatchEvent(new CustomEvent("rvm:mode", { detail: { mode: next } }));
     pokeAuto("mode");
     toast(next === "basic"
       ? "Chế độ Cơ bản: app tự quyết định phần còn lại — xem và đổi ở thẻ “Tóm tắt tự động”."
@@ -60,10 +61,12 @@ import { syncMirrors } from "./auto_controls.js";
     more.setAttribute("aria-expanded", String(open));
   }
 
-  function renderSummary(c) {
+  // `summary` là các dòng do autoPlan() dựng (cùng lúc với options gửi server);
+  // `locks` là các quy tắc đang bị khoá (để hiện nút "Tự động").
+  function renderSummary(summary, locks) {
     const ul = $("auto-summary-list");
-    const L = summaryLines(c);
-    const locks = c.locks || [];
+    const L = summary || [];
+    locks = locks || [];
     ul.innerHTML = "";
     if (!L.length) {
       ul.innerHTML = '<li class="as-empty">Chưa có gì để tóm tắt — tải video, audio và chọn nền tảng.</li>';
@@ -123,9 +126,10 @@ import { syncMirrors } from "./auto_controls.js";
     target.classList.add("auto-flash");
   }
 
-  /** Được auto_rules gọi mỗi khi đầu vào / quy tắc đổi: đồng bộ giao diện hai chế độ. */
-  export function onAutoEvent(c) {
-    const ctx = c || currentContext();
+  /** Được auto_rules gọi mỗi khi đầu vào / quy tắc đổi: đồng bộ giao diện hai chế độ.
+   *  `plan` = kết quả autoPlan() (context + summary + options dựng cùng nhau). */
+  export function onAutoEvent(plan) {
+    const p = plan || autoPlan();
     setHtmlMode(state.uiMode);
     $("auto-mode").querySelectorAll(".mode-btn").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.mode === state.uiMode)));
     // Cơ bản: ô "Kiểu watermark" chỉ cần khi có cả tên và logo.
@@ -136,7 +140,7 @@ import { syncMirrors } from "./auto_controls.js";
       ? "Tự tạo phụ đề — nhận diện giọng nói trên máy bạn"
       : "Tự tạo phụ đề — engine trực tuyến (gửi audio ra ngoài)";
     syncMirrors();
-    renderSummary(ctx);
+    renderSummary(p.summary, p.context.locks);
     applyLibraryTier();
     updateStats(); // cũng cập nhật hero + nút "Xem lại hướng dẫn"
   }
@@ -165,5 +169,21 @@ import { syncMirrors } from "./auto_controls.js";
       applyLibraryTier();
     });
     applyOpenState();
-    onAutoEvent(currentContext());
+    onAutoEvent(autoPlan());
   }
+
+
+// K3: nút "Đổi" ở dòng Giới hạn (Cơ bản) gửi sự kiện — chuyển sang Nâng cao,
+// mở bảng "Giới hạn nền tảng", cuộn tới đúng nền tảng và tập trung ô đầu.
+document.addEventListener("rvm:open-limits", (e) => {
+  setUiMode("advanced");
+  const g = document.getElementById("pg-limits");
+  if (g) g.open = true;
+  const row = document.querySelector(`.limit-row[data-id="${e.detail}"]`);
+  const target = row || g;
+  if (target) {
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    const el = target.querySelector("select:not([disabled]), input, button");
+    if (el) el.focus({ preventScroll: true });
+  }
+});

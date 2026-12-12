@@ -202,7 +202,7 @@ pub fn render_pattern(pattern: &str, v: &CaptionVars) -> String {
         .replace("{kenh}", &v.kenh)
         .replace("{ngay}", &v.ngay)
         .replace("{preset}", &v.preset)
-        .replace("{phan}", &v.phan.map(|n| n.to_string()).unwrap_or_default())
+        .replace("{phan}", &v.phan.map(|n| crate::naming::part_num(n, v.tong_phan.unwrap_or(n))).unwrap_or_default())
         .replace("{tong_phan}", &v.tong_phan.map(|n| n.to_string()).unwrap_or_default())
 }
 
