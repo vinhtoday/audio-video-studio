@@ -1,6 +1,6 @@
 // overlay.js — Chữ overlay, phụ đề, watermark, ASR engine + bảng cue (F3).
 
-import { $, fetchRetry, formatBytes, toast, updateStats } from "./ui.js";
+import { $, fetchRetry, formatBytes, syncSegAria, toast, updateStats } from "./ui.js";
 import { state } from "./state.js";
 import { updateDurationWarnings } from "./split.js";
 import { updateLoopNote } from "./clips.js";
@@ -39,6 +39,7 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
       const btn = e.target.closest(".seg-btn");
       if (!btn) return;
       $(rowId).querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("selected", b === btn));
+      syncSegAria($(rowId));
       cb(btn.dataset);
       updateOverlayPreview();
     });
@@ -138,6 +139,7 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
     const btn = e.target.closest("[data-subsrc]");
     if (!btn) return;
     $("sub-source-row").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("selected", b === btn));
+    syncSegAria($("sub-source-row"));
     state.subSource = btn.dataset.subsrc;
     $("sub-file-field").style.display = state.subSource === "file" ? "" : "none";
     $("sub-auto-note").style.display = state.subSource === "auto" ? "" : "none";
@@ -164,6 +166,7 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
     state.subSource = "file";
     $("sub-enable").checked = true;
     $("sub-source-row").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("selected", b.dataset.subsrc === "file"));
+    syncSegAria($("sub-source-row"));
     pokeAuto("sub");
   });
 
@@ -389,6 +392,7 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
     // Đổi sang nguồn "Tệp .srt" để lần xuất dùng đúng phụ đề đã sửa.
     state.subSource = "file";
     $("sub-source-row").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("selected", b.dataset.subsrc === "file"));
+    syncSegAria($("sub-source-row"));
     $("sub-file-field").style.display = "";
     $("sub-auto-note").style.display = "none";
     $("sub-engine-block").style.display = "none";

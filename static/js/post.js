@@ -1,6 +1,6 @@
 // post.js — Đăng bài (F4): ảnh bìa, caption/hashtag, ghi công nguồn audio.
 
-import { $, escapeHtml, formatBytes, toast } from "./ui.js";
+import { $, escapeHtml, formatBytes, syncSegAria, toast } from "./ui.js";
 import { state } from "./state.js";
 import { bindSegRow, segValue } from "./overlay.js";
 import { hexOrPicker, updateOverlayPreview } from "./fonts.js";
@@ -241,6 +241,7 @@ import { hexOrPicker, updateOverlayPreview } from "./fonts.js";
     const btn = e.target.closest("[data-pos]");
     if (!btn) return;
     $("th-pos-row").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("selected", b === btn));
+    syncSegAria($("th-pos-row"));
     renderCaptionPreview();
   });
 

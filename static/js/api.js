@@ -113,6 +113,17 @@ import { $, toast } from "./ui.js";
     }
     return blobUrls.get(url);
   }
+  /** Thu hồi mọi blob URL đang giữ (gọi khi đóng hộp xem / định kỳ) — mỗi URL
+   * là một video đã tải nguyên con vào RAM; không thu hồi thì mở 10 video là
+   * tích 10 bản. Lần phát sau sẽ fetch lại bình thường. */
+  export function revokeMediaUrls() {
+    for (const p of blobUrls.values()) {
+      Promise.resolve(p).then((u) => URL.revokeObjectURL(u)).catch(() => {});
+    }
+    blobUrls.clear();
+  }
+  // ui.js phát khi đóng hộp xem (không import ngược — tránh chu trình TDZ).
+  window.addEventListener("rvm:media-close", () => revokeMediaUrls());
   export function triggerDownload(url) {
     if (!apiToken()) {
       const a = document.createElement("a");

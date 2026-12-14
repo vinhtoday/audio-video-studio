@@ -17,7 +17,7 @@ use crate::error::{AppError, AppResult};
 use crate::jobs::{AudioOptions, ChildJob, JobOptions, JobRequest, JobStore, Uploads};
 use crate::presets::{Registry};
 
-use super::{AppState, MAX_AUDIO_FILES, MAX_CUTS_PER_PRESET, MAX_PRESETS};
+use super::{AppState, MAX_AUDIO_FILES, MAX_CUTS_PER_PRESET, MAX_PRESETS, MAX_VIDEO_FILES};
 
 /// Kết quả kiểm tra đầu vào — chung cho mọi đường tạo job (multipart, API dự
 /// án, CLI headless).
@@ -54,6 +54,14 @@ pub(crate) fn check_inputs(req: &JobRequest) -> AppResult<()> {
     }
     if req.audio_paths.len() > MAX_AUDIO_FILES {
         return Err(AppError::bad_request("Tối đa 16 file audio."));
+    }
+    // K3 (chống lạm dụng): không có trần video thì một request có thể mang
+    // hàng nghìn field `videos` (phình bộ nhớ + hàng nghìn ffprobe).
+    if req.video_paths.len() > MAX_VIDEO_FILES {
+        return Err(AppError::bad_request(format!(
+            "Tối đa {} file video mỗi lần xuất.",
+            MAX_VIDEO_FILES
+        )));
     }
     // A1: chỉ chọn "Tách âm thanh" thì không cần video — bỏ qua bắt buộc.
     let audio_only_job = req
@@ -267,6 +275,9 @@ pub(crate) async fn validate_job_options(
     if let Err(e) = crate::ffmpeg::validate_xfade_transition(&options.xfade_transition) {
         return Err(AppError::bad_request(e));
     }
+    // Bảo mật: mọi màu phải là hex #RRGGBB (giá trị lạ có thể chèn filter vào
+    // filtergraph ffmpeg — xem JobOptions::validate_colors).
+    options.validate_colors().map_err(AppError::bad_request)?;
     // B4: crossfade điểm nối 0–2 giây.
     if !(0.0..=2.0).contains(&options.loop_crossfade_sec) {
         return Err(AppError::bad_request("Crossfade điểm nối phải từ 0 đến 2 giây."));

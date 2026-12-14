@@ -152,6 +152,13 @@ pub(super) async fn prepare_job(
     store
         .update(&job_id, |j| j.cancel = Some(parent_token.clone()))
         .await;
+    // Cửa sổ hẹp: huỷ rơi vào khoảng giữa kiểm tra ở trên và dòng đăng ký
+    // token này (token cũ chưa từng có → không có gì để kill) → kiểm tra lại
+    // một lần nữa ngay sau khi đăng ký để không nuốt lệnh huỷ.
+    if store.was_cancelled(&job_id).await {
+        tracing::info!(target: "radio_video_merger::jobs", job = %job_id, "Job bị huỷ ngay trước khi chạy (cửa sổ đăng ký token)");
+        return None;
+    }
 
     // 1b. Nhiều file audio → ghép nối tiếp thành MỘT file chung bằng concat
     //     filter (chuẩn hoá sample-rate/channel để không lệch nhịp), rồi mọi
@@ -160,21 +167,48 @@ pub(super) async fn prepare_job(
     //     chỉ có 1 file — `audio_info.duration` bên dưới luôn là độ dài SAU trim.
     let has_trim = options.audio_trim.iter().any(|t| t.index < audio_paths.len());
     // C2: `audio_path` có thể được thay bằng bản đã trộn nhạc nền ở bước 2c.
+    let merged_out = job_dir.join("audio_merged.m4a");
     let mut audio_path: PathBuf = if audio_paths.len() > 1 || has_trim {
-        tracing::info!(target: "radio_video_merger::jobs", job = %job_id, count = audio_paths.len(), trimmed = has_trim, "Ghép {} file audio", audio_paths.len());
-        match merge_audios(&store, &job_id, &audio_paths, &options.audio_trim, &audio_durations, &job_dir, &parent_token).await {
-            Ok(p) => {
+        // K3: job "Tiếp tục"/"Thử lại" chạy lại prepare — nếu bản ghép của lần
+        // trước còn nguyên trong workspace (tên cố định) thì DÙNG LẠI, không
+        // encode lại hàng phút audio chỉ để rồi bỏ qua mọi phần đã xong.
+        let expected: f64 = (0..audio_paths.len())
+            .map(|i| ffmpeg::trimmed_len(&options.audio_trim, i, audio_durations[i]))
+            .sum();
+        let reused = if merged_out.is_file() {
+            match probe(&merged_out).await {
+                Ok(info) if info.duration > 0.0 && (info.duration - expected).abs() <= 0.5 => {
+                    tracing::info!(target: "radio_video_merger::jobs", job = %job_id,
+                        "Ghép audio: dùng lại {} của lần chạy trước", merged_out.display());
+                    Some(merged_out.clone())
+                }
+                _ => None, // file dở / lệch độ dài → ghép lại
+            }
+        } else {
+            None
+        };
+        match reused {
+            Some(p) => {
                 intermediates.push(p.clone());
                 p
             }
-            Err(PresetError::Cancelled) => return None,
-            Err(e) => {
-                let msg = match e {
-                    PresetError::Fatal(m) | PresetError::Preset(m) => m,
-                    PresetError::Cancelled => String::new(),
-                };
-                fail(&store, &job_id, &msg).await;
-                return None;
+            None => {
+                tracing::info!(target: "radio_video_merger::jobs", job = %job_id, count = audio_paths.len(), trimmed = has_trim, "Ghép {} file audio", audio_paths.len());
+                match merge_audios(&store, &job_id, &audio_paths, &options.audio_trim, &audio_durations, &job_dir, &parent_token).await {
+                    Ok(p) => {
+                        intermediates.push(p.clone());
+                        p
+                    }
+                    Err(PresetError::Cancelled) => return None,
+                    Err(e) => {
+                        let msg = match e {
+                            PresetError::Fatal(m) | PresetError::Preset(m) => m,
+                            PresetError::Cancelled => String::new(),
+                        };
+                        fail(&store, &job_id, &msg).await;
+                        return None;
+                    }
+                }
             }
         }
     } else {
@@ -338,7 +372,10 @@ pub(super) async fn prepare_job(
     if !split_plans.is_empty() {
         store.expand_children(&job_id, &split_plans).await;
         // K3: manifest parts.json — ghi danh sách phần + vân tay input để
-        // "Tiếp tục các phần chưa xong" sau khi huỷ / tắt app / lỗi.
+        // "Tiếp tục các phần chưa xong" sau khi huỷ / lỗi. TÁI DỤNG manifest
+        // cũ khi vân tay + khoá không đổi: cờ `done` của các phần đã xong phải
+        // sống sót qua các lần "Tiếp tục" nối tiếp nhau, nếu không chúng bị
+        // render lại và kho sinh bản trùng tên.
         let keys = store.child_keys(&job_id).await;
         let mut fp_files: Vec<std::path::PathBuf> = video_paths.clone();
         fp_files.extend(audio_paths.iter().cloned());
@@ -346,7 +383,8 @@ pub(super) async fn prepare_job(
             &serde_json::to_string(&options).unwrap_or_default(),
             &fp_files,
         );
-        let manifest = crate::jobs::PartsManifest::new(&job_id, fp, keys);
+        let old = crate::jobs::PartsManifest::load(&job_id);
+        let manifest = crate::jobs::PartsManifest::reuse_or_new(&job_id, old, fp, &keys);
         if let Err(e) = manifest.save(&job_id) {
             tracing::warn!(target: "radio_video_merger::jobs", job = %job_id, "Không ghi parts.json: {e}");
         }
@@ -362,20 +400,43 @@ pub(super) async fn prepare_job(
     let mut options = options;
     if options.mix.needed(uploads.bgm.is_some()) {
         let radio_volume = options.audio().volume;
-        match mix_audio(
-            &store,
-            &job_id,
-            &audio_path,
-            uploads.bgm.as_deref(),
-            audio_info.duration,
-            &options.mix,
-            radio_volume,
-            &job_dir,
-            &parent_token,
-            None,
-        )
-        .await
-        {
+        // K3: bản trộn của lần chạy trước còn nguyên (tên cố định audio_mix.wav)
+        // và đúng độ dài radio → DÙNG LẠI, không trộn lại khi "Tiếp tục".
+        let mix_out = job_dir.join("audio_mix.wav");
+        let reused_mix = if mix_out.is_file() {
+            match probe(&mix_out).await {
+                Ok(info) if info.has_audio
+                    && info.duration > 0.0
+                    && (info.duration - audio_info.duration).abs() <= 0.5 =>
+                {
+                    tracing::info!(target: "radio_video_merger::jobs", job = %job_id,
+                        "Trộn nhạc nền: dùng lại {} của lần chạy trước", mix_out.display());
+                    Some(mix_out)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let mixed: Result<PathBuf, PresetError> = match reused_mix {
+            Some(p) => Ok(p),
+            None => {
+                mix_audio(
+                    &store,
+                    &job_id,
+                    &audio_path,
+                    uploads.bgm.as_deref(),
+                    audio_info.duration,
+                    &options.mix,
+                    radio_volume,
+                    &job_dir,
+                    &parent_token,
+                    None,
+                )
+                .await
+            }
+        };
+        match mixed {
             Ok(p) => {
                 // Bản trộn phải đúng độ dài radio (±0.5s) — lệch là lỗi của
                 // ffmpeg/bản ghi, không âm thầm cắt mất nội dung.
@@ -607,7 +668,22 @@ async fn plan_splits_for_job(
             None => split::plan_splits(audio_duration, max, &silences),
         };
         if plan.len() > 1 {
-            tracing::info!(target: "radio_video_merger::jobs", 
+            // K3 (chống lạm dụng): audio cực dài + giới hạn cực nhỏ có thể tạo
+            // hàng chục nghìn job con (CPU/đĩa/kho). Trần 500 phần ≈ 25 giờ
+            // video với các phần 3 phút — đủ cho mọi nhu cầu thật.
+            if plan.len() > split::MAX_SPLIT_PARTS {
+                let msg = format!(
+                    "Chia phần cho \"{}\" tạo {} phần — vượt trần {} phần mỗi job. Hãy chọn chiến lược \"Không chia\", dùng preset giới hạn dài hơn (hoặc số phút mục tiêu lớn hơn), hoặc cắt audio ngắn hơn.",
+                    t.label,
+                    plan.len(),
+                    split::MAX_SPLIT_PARTS
+                );
+                tracing::warn!(target: "radio_video_merger::jobs", job = %job_id, "{msg}");
+                fail(store, job_id, &msg).await;
+                parent_token.cancel();
+                return plans;
+            }
+            tracing::info!(target: "radio_video_merger::jobs",
                 job = %job_id,
                 preset = %t.preset_id,
                 parts = plan.len(),

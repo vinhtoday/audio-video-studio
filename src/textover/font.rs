@@ -134,11 +134,13 @@ pub fn parse_hex_color(s: &str) -> Option<(u8, u8, u8)> {
 }
 
 /// Màu + alpha cho `fontcolor`/`bordercolor` của drawtext.
-/// Hex "#RRGGBB" → "0xRRGGBB"; giá trị khác coi là tên màu ffmpeg.
+/// Hex "#RRGGBB" → "0xRRGGBB"; giá trị khác rơi về TRẮNG — không bao giờ
+/// đưa chuỗi gốc vào filtergraph (kể cả template cũ chưa qua validate:
+/// `red,drawtext=…` có thể chấm dứt filter này và chèn filter mới).
 pub fn drawtext_color(color: &str, alpha: f64) -> String {
     let base = match parse_hex_color(color) {
         Some((r, g, b)) => format!("0x{r:02X}{g:02X}{b:02X}"),
-        None => color.trim().to_string(),
+        None => "0xFFFFFF".to_string(),
     };
     if (alpha - 1.0).abs() < f64::EPSILON {
         base

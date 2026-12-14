@@ -625,7 +625,10 @@ fn recompute_parent(job: &mut Job) {
     }
     // Mọi job con đều xong: zip được tạo ở cuối run_job (cần file thật) —
     // khi còn `finalizing` chỉ nâng tiến độ lên 100, trạng thái "done" chờ
-    // `finish()` để UI không thấy "xong" khi chưa có file zip.
+    // `finish()` để UI không thấy "xong" khi chưa có file zip. Huỷ TRONG pha
+    // nén zip: cleanup_job_dir buộc lại "đã huỷ" SAU finish() (recompute theo
+    // job con lật thành Done); huỷ QUÁ MUỘN (mọi job con xong từ trước) vẫn
+    // "xong" — không mất kết quả (queue_tests::huy_roi_khong_bi_ghi_de…).
     if job.finalizing {
         return;
     }
@@ -654,6 +657,12 @@ pub(crate) fn part_parallel() -> usize {
 
 /// Kết quả một job con trả về từ task render: (khoá job con, output).
 pub(super) type PartResult = (String, Result<PathBuf, PresetError>);
+
+/// K3: khoá toàn cục của pha "chọn tên hiển thị duy nhất + lưu kho" — hai
+/// job chạy song song (RVM_MAX_JOBS > 1) nếu cùng nạp danh sách tên rồi mới
+/// lưu, cả hai nhận được cùng một tên gốc → kho có 2 file trùng tên hiển
+/// thị. Khoá được giữ quanh MỖI lần lưu output (ngắn), không chặn render.
+static LIBRARY_NAME_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Thu kết quả các task preset đã spawn (4b/4c): cập nhật status từng job con
 /// ngay khi nó xong. Mỗi task trả về 1 hoặc nhiều job con (B2: task của preset
@@ -712,7 +721,15 @@ pub(super) async fn drain_preset_results(
                     out_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 // Trùng tên trong kho → đổi thành "tên (2).mp4"… (đổi cả file
                 // trong workspace để child.filename / zip entry khớp tên tải về).
-                filename = crate::naming::unique_display_name(&filename, &taken_names);
+                // K3: khoá + nạp lại tên kho TRONG khoá — job khác chạy song song
+                // (RVM_MAX_JOBS > 1) có thể vừa lưu tên trùng sau lần nạp đầu.
+                let _save_lock = LIBRARY_NAME_LOCK.lock().await;
+                let mut occupied: Vec<String> = match store.output_dir() {
+                    Some(_) => Vec::new(), // headless: thư mục --out theo lần chạy
+                    None => library_taken_display_names(),
+                };
+                occupied.extend(taken_names.iter().cloned());
+                filename = crate::naming::unique_display_name(&filename, &occupied);
                 taken_names.push(filename.clone());
                 if out_path.file_name().map(|n| n.to_string_lossy() != filename).unwrap_or(false) {
                     let renamed = out_path
@@ -766,6 +783,7 @@ pub(super) async fn drain_preset_results(
                 if let Ok(Some(dest)) = saved {
                     out_path = dest;
                 }
+                drop(_save_lock); // hết phần chạm kho — thả khoá cho job khác
                 // CLI headless: báo file đã xong (`{"event":"output",...}`)
                 // với đường dẫn file đã chuyển ra thư mục đích.
                 let output_path = out_path.clone();
@@ -787,14 +805,37 @@ pub(super) async fn drain_preset_results(
                 }
                 // A3: sau mỗi job con hoàn tất → dọn kho nếu vượt giới hạn.
                 // Bảo vệ: job cha này (và mọi job khác đang chạy) không bị xoá.
+                // K3: job dài có thể có HÀNG NGHÌN phần — quét toàn bộ kho sau
+                // mỗi phần là phản chủ: throttle tối thiểu 1 lần / 5 giây (bộ
+                // đếm vẫn được bảo vệ nhờ lần quét cuối cùng lúc khởi động và
+                // sau job kế tiếp; file vượt ngưỡng chỉ tồn tại thêm vài giây).
                 if let Some(settings) = store.settings_snapshot() {
-                    let mut protected = store.protected_job_ids().await;
-                    if !protected.contains(&job_id.to_string()) {
-                        protected.push(job_id.to_string());
-                    }
-                    let res = crate::storage::enforce_library_limits(settings, protected).await;
-                    for w in &res.warnings {
-                        tracing::warn!(target: "radio_video_merger::jobs", "Dọn kho: {w}");
+                    const ENFORCE_MIN_INTERVAL_MS: u64 = 5_000;
+                    static LAST_ENFORCE_MS: std::sync::atomic::AtomicU64 =
+                        std::sync::atomic::AtomicU64::new(0);
+                    let now_ms: u64 = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0);
+                    let last = LAST_ENFORCE_MS.load(std::sync::atomic::Ordering::Relaxed);
+                    let due = now_ms.saturating_sub(last) >= ENFORCE_MIN_INTERVAL_MS
+                        && LAST_ENFORCE_MS
+                            .compare_exchange(
+                                last,
+                                now_ms,
+                                std::sync::atomic::Ordering::Relaxed,
+                                std::sync::atomic::Ordering::Relaxed,
+                            )
+                            .is_ok();
+                    if due {
+                        let mut protected = store.protected_job_ids().await;
+                        if !protected.contains(&job_id.to_string()) {
+                            protected.push(job_id.to_string());
+                        }
+                        let res = crate::storage::enforce_library_limits(settings, protected).await;
+                        for w in &res.warnings {
+                            tracing::warn!(target: "radio_video_merger::jobs", "Dọn kho: {w}");
+                        }
                     }
                 }
             }

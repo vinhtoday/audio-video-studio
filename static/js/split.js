@@ -63,9 +63,11 @@
     return t.id === "custom" ? "Tuỳ chỉnh" : t.preset.name || t.preset.label || t.id;
   }
 
-  // Thời lượng một phần: dưới 1 phút hiện "8.3s" cho chính xác, lâu hơn "8:20".
+  // Thời lượng một phần: dưới 1 phút hiện "8.3s" cho chính xác, lâu hơn "8:20"
+  // (làm tròn tổng trước — 59.96s là "1:00", không phải "60.0s").
   function fmtPart(sec) {
-    return sec < 60 ? `${sec.toFixed(1)}s` : formatDuration(sec);
+    if (!Number.isFinite(sec) || sec <= 0) return "0.0s";
+    return sec < 59.95 ? `${sec.toFixed(1)}s` : formatDuration(sec);
   }
 
   // 0.8: kết quả POST /api/split-preview theo `duration|max` — điểm cắt do
@@ -159,6 +161,11 @@
       scheduleNamePreview();
       pokeAuto("split");
     }
+    // Không ghi cache khi lỗi → khoá nào còn thiếu là vừa dò hỏng (mạng /
+    // server): báo rõ đang dùng chia đều ước lượng, lần đổi kế tiếp dò lại.
+    if (maxes.some((max) => !splitPreviewCache.has(previewKey(duration, max)))) {
+      toast("Không dò được im lặng — tạm chia đều theo mốc (ước lượng).", "info", 6000);
+    }
   }
 
   async function fetchSplitPreview(duration, max, signal) {
@@ -182,9 +189,14 @@
         snapped: Array.isArray(d.silence_snapped) ? d.silence_snapped : [],
         estimated: false,
       });
-    } catch {
-      // Lỗi mạng/server → quay về chia đều và ghi rõ là ước lượng.
-      splitPreviewCache.set(key, { cuts: autoCuts(duration, max), parts: [], snapped: [], estimated: true });
+    } catch (e) {
+      // Bấm "Huỷ" → KHÔNG ghi gì vào cache (để lần gọi sau dò lại được) —
+      // ném tiếp cho runSplitPreview bắt và hiện toast.
+      if (signal && signal.aborted) throw e;
+      // Lỗi mạng/server: KHÔNG ghi cache — ghi "ước lượng" vào cache sẽ
+      // khiến mọi lần sau xem cache là trúng và không bao giờ dò lại dù
+      // mạng đã ổn định. UI vẫn hiện chia đều (estimated) qua effectiveCuts.
+      console.warn("Dò im lặng lỗi — dùng chia đều (ước lượng):", e && e.message ? e.message : e);
     }
   }
 

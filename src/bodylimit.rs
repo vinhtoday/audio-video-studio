@@ -153,6 +153,43 @@ pub(crate) async fn preamble_limit(req: Request, next: Next) -> Response {
     resp
 }
 
+/// Middleware: từ chối SỚM — trước khi đọc một byte nào của body — khi
+/// `Content-Length` vượt trần upload (`RVM_MAX_UPLOAD_GB`) hoặc vượt dung
+/// lượng đĩa trống. Không có guard này, request lớn vẫn được stream hết
+/// xuống đĩa (khi trần được nâng lên 512 GB) rồi mới nhận 413/507 → đầy
+/// đĩa là hỏng cả job khác đang chạy.
+pub(crate) async fn upload_guard(req: Request, next: Next) -> Response {
+    if req.method() == axum::http::Method::POST {
+        let len = req
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<usize>().ok());
+        if let Some(len) = len {
+            let max = crate::routes::max_upload_bytes();
+            if len > max {
+                return AppError::payload_too_large(format!(
+                    "Upload vượt giới hạn tổng {} GB.",
+                    max / (1024 * 1024 * 1024)
+                ))
+                .into_response();
+            }
+            if let Ok(free) = crate::storage::disk_free_bytes(std::path::Path::new(".")) {
+                // Chừa 512 MB đệm cho file trung gian của hệ thống.
+                if len as u64 + 512 * 1024 * 1024 > free {
+                    return AppError::disk_full(format!(
+                        "Ổ đĩa chỉ còn khoảng {:.1} GB trống — không đủ cho lần upload {:.1} GB này.",
+                        free as f64 / 1e9,
+                        len as f64 / 1e9
+                    ))
+                    .into_response();
+                }
+            }
+        }
+    }
+    next.run(req).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

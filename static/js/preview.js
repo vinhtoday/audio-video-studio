@@ -1,6 +1,6 @@
 // preview.js — Khung xem trước theo preset + xem thử 10 giây (C3) + lựa chọn preset bản xem thử.
 
-import { $, autoPlanNow, closeVideoModal, hideError, showError, toast } from "./ui.js";
+import { syncSegAria,  $, autoPlanNow, closeVideoModal, hideError, showError, toast } from "./ui.js";
 import { state } from "./state.js";
 import { customPresetError, scheduleNamePreview, selectedTargets } from "./presets.js";
 import { refreshExportButton } from "./export.js";
@@ -12,6 +12,7 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
     const btn = e.target.closest("[data-fit]");
     if (!btn) return;
     $("fit-row").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("selected", b === btn));
+    syncSegAria($("fit-row"));
     state.fitMode = btn.dataset.fit;
     updatePreviewFrame();
   });

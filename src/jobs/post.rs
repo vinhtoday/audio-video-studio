@@ -79,6 +79,36 @@ pub(super) async fn write_outputs_zip(done: RenderDone) -> Option<RenderDone> {
                 }
             }
         }
+        // K3: chặn entry TRÙNG TÊN trong zip (hai bản "tên (2)" cùng nội dung,
+        // bug cũ của resume) — quy tắc đặt tên bình thường không bao giờ trùng,
+        // còn nếu đổi công thức naming thì đây là lưới an toàn: đổi " (2)".
+        {
+            let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for e in &mut entries {
+                if !seen.insert(e.0.clone()) {
+                    let original = e.0.clone();
+                    let mut n = 2;
+                    let stem = std::path::Path::new(&original)
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| original.clone());
+                    let ext = std::path::Path::new(&original)
+                        .extension()
+                        .map(|x| format!(".{}", x.to_string_lossy()))
+                        .unwrap_or_default();
+                    loop {
+                        let cand = format!("{stem} ({n}){ext}");
+                        if seen.insert(cand.clone()) {
+                            tracing::warn!(target: "radio_video_merger::jobs", job = %job_id,
+                                "Entry zip trùng tên \"{original}\" → đổi thành \"{cand}\"");
+                            e.0 = cand;
+                            break;
+                        }
+                        n += 1;
+                    }
+                }
+            }
+        }
         // K3: nén STREAM TỪ ĐĨA (không dựng từng file hay cả zip trong RAM),
         // hỗ trợ ZIP64 cho output lớn. Mở file + đo kích thước ở pha async;
         // toàn bộ ghi chạy trong spawn_blocking. File đang bị khoá / rỗng /

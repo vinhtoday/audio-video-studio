@@ -19,7 +19,7 @@ fn hex_color_parsing() {
 #[test]
 fn drawtext_color_hex_named_alpha() {
     assert_eq!(drawtext_color("#FFFFFF", 1.0), "0xFFFFFF");
-    assert_eq!(drawtext_color("white", 1.0), "white");
+    assert_eq!(drawtext_color("white", 1.0), "0xFFFFFF", "giá trị không phải hex rơi về trắng — không chui vào filtergraph");
     assert_eq!(drawtext_color("#FF8040", 0.7), "0xFF8040@0.700");
 }
 

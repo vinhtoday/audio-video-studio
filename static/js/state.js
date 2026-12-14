@@ -1,6 +1,6 @@
 // state.js — Trạng thái ứng dụng (state) + lưu/nạp/đặt lại cấu hình qua localStorage (M3).
 
-import { $, pokeAuto, toast } from "./ui.js";
+import { $, pokeAuto, syncSegAria, toast } from "./ui.js";
 import { syncSplitControls } from "./split.js";
 import { refreshOptionUI } from "./mix.js";
 import { segValue } from "./overlay.js";
@@ -161,15 +161,18 @@ import { sanitizeLocks } from "./auto.js";
     if (s.__txtPosition) {
       $("txt-position").querySelectorAll(".seg-btn").forEach((b) =>
         b.classList.toggle("selected", b.dataset.pos === s.__txtPosition));
+      syncSegAria($("txt-position"));
     }
     if (s.__wmKind) {
       $("wm-kind").querySelectorAll(".seg-btn").forEach((b) =>
         b.classList.toggle("selected", b.dataset.kind === s.__wmKind));
+      syncSegAria($("wm-kind"));
     }
     if (s.__subSource === "auto" || s.__subSource === "file") {
       state.subSource = s.__subSource;
       $("sub-source-row").querySelectorAll(".seg-btn").forEach((b) =>
         b.classList.toggle("selected", b.dataset.subsrc === s.__subSource));
+      syncSegAria($("sub-source-row"));
       $("sub-file-field").style.display = state.subSource === "file" ? "" : "none";
       $("sub-auto-note").style.display = state.subSource === "auto" ? "" : "none";
     }

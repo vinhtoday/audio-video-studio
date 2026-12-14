@@ -74,6 +74,29 @@ impl PartsManifest {
         }
     }
 
+    /// Dựng manifest cho lần chạy mới, nhưng **tái dùng** manifest cũ khi nó
+    /// còn hợp lệ: cùng job, cùng vân tay input và cùng danh sách khoá. Đây là
+    /// điều kiện để "Tiếp tục" nhiều lần nối tiếp nhau (huỷ → tiếp tục → huỷ
+    /// → tiếp tục): nếu dựng mới mỗi lần, cờ `done` của các phần đã xong từ
+    /// lần trước bị xoá mất và chúng bị render lại.
+    pub fn reuse_or_new(
+        job_id: &Uuid,
+        old: Option<Self>,
+        input_fingerprint: String,
+        keys: &[String],
+    ) -> Self {
+        if let Some(m) = old {
+            let same_job = m.job_id == job_id.to_string();
+            let same_fp = m.input_fingerprint == input_fingerprint;
+            let same_keys = m.parts.len() == keys.len()
+                && m.parts.iter().zip(keys).all(|(p, k)| &p.key == k);
+            if same_job && same_fp && same_keys {
+                return m; // giữ nguyên done/filename của các phần đã xong
+            }
+        }
+        Self::new(job_id, input_fingerprint, keys.to_vec())
+    }
+
     /// Đọc manifest của job; thiếu file / JSON hỏng / version lạ → None.
     pub fn load(job_id: &Uuid) -> Option<Self> {
         let text = std::fs::read_to_string(Self::path(job_id)).ok()?;
@@ -155,6 +178,29 @@ mod tests {
         assert_eq!(m.done_keys(), vec![("fb.phan2".to_string(), "ten_phan02.mp4".to_string())]);
         m.mark_done("khong-co", "x"); // khoá lạ bị bỏ qua
         assert_eq!(m.done_keys().len(), 1);
+    }
+
+    #[test]
+    fn reuse_giu_dung_khi_fingerprint_va_keys_khop() {
+        let id = Uuid::new_v4();
+        let keys = vec!["a.phan1".to_string(), "a.phan2".to_string()];
+        let mut old = PartsManifest::new(&id, "fp".into(), keys.clone());
+        old.mark_done("a.phan1", "phan01.mp4");
+
+        // Cùng job + fingerprint + keys → GIỮ manifest cũ (done không mất).
+        let reused = PartsManifest::reuse_or_new(&id, Some(old.clone()), "fp".into(), &keys);
+        assert_eq!(reused.done_keys(), old.done_keys());
+        assert_eq!(reused.pending_keys(), vec!["a.phan2".to_string()]);
+
+        // Khác fingerprint (input đổi) / khác keys (kế hoạch đổi) / None → mới.
+        let moi = PartsManifest::reuse_or_new(&id, Some(old.clone()), "khac".into(), &keys);
+        assert!(moi.done_keys().is_empty());
+        let keys2 = vec!["a.phan1".to_string(), "a.phan2".to_string(), "a.phan3".to_string()];
+        let moi2 = PartsManifest::reuse_or_new(&id, Some(old), "fp".into(), &keys2);
+        assert!(moi2.done_keys().is_empty());
+        assert_eq!(moi2.parts.len(), 3);
+        let moi3 = PartsManifest::reuse_or_new(&id, None, "fp".into(), &keys);
+        assert!(moi3.done_keys().is_empty());
     }
 
     #[test]

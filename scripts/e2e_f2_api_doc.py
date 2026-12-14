@@ -33,7 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from e2e_lib import Report, ensure_media, font_src  # noqa: E402
+from e2e_lib import Report, ensure_media, font_src, MEDIA  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "target/release/radio-video-merger"
@@ -211,7 +211,9 @@ def start_hook():
 def main():
     WORK.mkdir(parents=True)
     ensure_media()
-    media = ROOT / "e2e_media"
+    # Cùng thư mục media với e2e_lib (tôn trọng RVM_E2E_MEDIA) — ensure_media đã
+    # sinh đủ file ở đó, không phụ thuộc thư mục repo.
+    media = Path(MEDIA)
     version = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M).group(1)
 
     # ============================================================ 1. server mặc định
@@ -266,7 +268,7 @@ def main():
 
     lim = caps.get("limits", {})
     want_limits = {
-        "max_body_bytes": 4 * 1024 ** 3, "max_audio_files": 16, "max_presets_per_job": 8,
+        "max_body_bytes": 8 * 1024 ** 3, "max_audio_files": 16, "max_presets_per_job": 8,
         "max_jobs_parallel": 1, "max_projects": 50, "projects_max_gb": 10, "library_max_gb": 5,
         "library_max_files": 200, "library_max_gb_range": [1, 500], "library_max_files_range": [10, 5000],
         "max_cuts_per_preset": 200, "preview_seconds": 10,
@@ -278,11 +280,13 @@ def main():
         "mục 12: limits.max_duration_sec = [{preset, max_duration_sec}]", str(lim.get("max_duration_sec")))
 
     st, data, _ = jreq(base, "GET", "/api/presets")
-    # width/height/safe_zone/max_duration_sec chỉ có khi preset có giá trị đó (serde bỏ qua khi None).
-    preset_keys = {"id", "name", "ratio", "width", "height", "fps", "note", "safe_zone", "max_duration_sec"}
+    # width/height/safe_zone/max_duration_sec chỉ có khi preset có giá trị đó (serde bỏ qua khi None);
+    # K2: tiers/default_tier/recommended_sec/limit_note/verified_at cũng tuỳ chọn.
+    preset_keys = {"id", "name", "ratio", "width", "height", "fps", "note", "safe_zone", "max_duration_sec",
+                  "tiers", "default_tier", "recommended_sec", "limit_note", "verified_at"}
     ok = st == 200 and isinstance(data.get("presets"), list) and data["presets"] and all(
         {"id", "name", "ratio", "fps", "note"} <= set(p) <= preset_keys for p in data["presets"])
-    R.check(ok, "mục 5: /api/presets → {presets:[{id,name,ratio,fps,note, width?,height?,safe_zone?,max_duration_sec?}]}",
+    R.check(ok, "mục 5: /api/presets → {presets:[{id,name,ratio,fps,note, width?,height?,safe_zone?,max_duration_sec?,tiers?,default_tier?,recommended_sec?,limit_note?,verified_at?}]}",
             f"HTTP {st} {sorted(data['presets'][0]) if isinstance(data, dict) and data.get('presets') else data}")
     R.check(ok and [p["id"] for p in data["presets"]] == [p["id"] for p in caps["presets"]],
             "mục 5: preset của /api/presets và /api/capabilities giống nhau", "")
@@ -304,8 +308,8 @@ def main():
     st, spec, _ = jreq(base, "GET", "/api/openapi.json")
     on_disk = json.loads((ROOT / "docs" / "openapi.json").read_text(encoding="utf-8"))
     ops = sum(1 for item in spec.get("paths", {}).values() for m in item if m in HTTP_METHODS)
-    R.check(st == 200 and spec == on_disk and str(spec.get("openapi", "")).startswith("3.0") and ops == 46,
-            "mục 5: /api/openapi.json == docs/openapi.json (39 path, 46 thao tác)", f"HTTP {st} thao_tác={ops}")
+    R.check(st == 200 and spec == on_disk and str(spec.get("openapi", "")).startswith("3.0") and ops == 51,
+            "mục 5: /api/openapi.json == docs/openapi.json (43 path, 51 thao tác)", f"HTTP {st} thao_tác={ops}")
 
     # --- mục 6.1: tạo job (2 video + audio, tiktok_9x16)
     options = json.dumps({"presets": [{"id": "tiktok_9x16"}], "volume": 80, "fade_out": 1})

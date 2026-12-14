@@ -34,7 +34,9 @@ import { collectOverlayOptions } from "./fonts.js";
     if (!state.selectedPresets.size) hints.push("preset");
     $("export-hint").textContent = hints.length ? `cần thêm: ${hints.join(" + ")}` : "sẵn sàng xuất";
   }
-  window.setInterval(refreshExportButton, 500);
+  // Mạng an toàn (mọi thay đổi thật đều gọi refreshExportButton trực tiếp):
+  // tab ẩn thì bỏ qua vòng này — không đụng DOM 2 lần/giây vô ích.
+  window.setInterval(() => { if (!document.hidden) refreshExportButton(); }, 500);
 
   /** JobOptions đọc từ các ô gốc. Chỉ autoPlan() (auto_rules.js) gọi hàm này:
    *  mọi request (xuất, xem thử, template, dự án) lấy options qua

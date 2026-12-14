@@ -13,6 +13,10 @@ use tokio_util::sync::CancellationToken;
 /// Không phần nào ngắn hơn mức này; phần quá ngắn được gộp vào phần trước
 /// (khi gộp vẫn không vượt giới hạn).
 pub const MIN_PART_SEC: f64 = 5.0;
+/// K3 (chống lạm dụng): trần số phần mỗi preset mỗi job — "audio 10 giờ +
+/// giới hạn 1 giây" nếu không bị chặn sẽ tạo ~36.000 job con (CPU/đĩa/kho).
+/// 500 phần ≈ 25 giờ video với các phần 3 phút — đủ cho mọi nhu cầu thật.
+pub const MAX_SPLIT_PARTS: usize = 500;
 /// Chỉ dời điểm cắt tới đoạn im lặng trong khoảng ±15% độ dài phần quanh mốc.
 pub const SILENCE_WINDOW_FRAC: f64 = 0.15;
 /// Fade-in ở đầu mỗi phần (trừ phần đầu) để không bị "bụp".

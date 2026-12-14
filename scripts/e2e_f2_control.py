@@ -323,12 +323,12 @@ def part_a(media):
             and isinstance(body.get("encoders", {}).get("available"), list),
             "GET /api/capabilities → presets, merge_modes, fit_modes, split_modes, encoders",
             f"HTTP {st} preset={len(body.get('presets', []))}")
-    R.check(limits.get("max_body_bytes") == 4 * 1024 ** 3 and limits.get("max_audio_files") == 16
+    R.check(limits.get("max_body_bytes") == 8 * 1024 ** 3 and limits.get("max_audio_files") == 16
             and limits.get("max_presets_per_job") == 8 and limits.get("max_jobs_parallel") == 1
             and limits.get("max_projects") == 50 and limits.get("max_cuts_per_preset") == 200
             and limits.get("preview_seconds") == 10 and limits.get("library_max_files_range") == [10, 5000]
             and limits.get("library_max_gb_range") == [1, 500] and isinstance(limits.get("max_duration_sec"), list),
-            "capabilities.limits: body 4 GiB, 16 audio, 8 preset, song song = RVM_MAX_JOBS, 50 dự án, khoảng cài đặt",
+            "capabilities.limits: body 8 GiB (RVM_MAX_UPLOAD_GB), 16 audio, 8 preset, song song = RVM_MAX_JOBS, 50 dự án, khoảng cài đặt",
             short(limits, 260))
 
     st, raw, hdrs = request(base, "GET", "/api/openapi.json", headers=bearer())
@@ -336,7 +336,7 @@ def part_a(media):
         spec = json.loads(raw)
     except ValueError:
         spec = {}
-    # Bản server phục vụ phải trùng đúng file trong repo (36 path, 43 thao tác),
+    # Bản server phục vụ phải trùng đúng file trong repo (43 path, 51 thao tác),
     # có đủ hai route mới của F2 và khai báo đúng kiểu nội dung.
     try:
         on_disk = json.load(open(ROOT / "docs" / "openapi.json", encoding="utf-8"))
@@ -346,7 +346,7 @@ def part_a(media):
     ops = sum(1 for item in spec.get("paths", {}).values() for m in item if m in http_methods)
     R.check(st == 200 and str(spec.get("openapi", "")).startswith("3.0")
             and "/api/health" in spec.get("paths", {}) and "/api/jobs/{id}/events" in spec.get("paths", {})
-            and spec.get("paths") == on_disk.get("paths") and len(spec.get("paths", {})) == 39 and ops == 46
+            and spec.get("paths") == on_disk.get("paths") and len(spec.get("paths", {})) == 43 and ops == 51
             and "application/json" in hdrs.get("content-type", ""),
             "GET /api/openapi.json → OpenAPI 3.0 parse được, trùng file trong repo, đủ route mới",
             f"HTTP {st} openapi={spec.get('openapi')} paths={len(spec.get('paths', {}))} thao_tác={ops}")

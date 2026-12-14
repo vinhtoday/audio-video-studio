@@ -1,9 +1,10 @@
 // queue.js — Hàng đợi (C4): polling tiến độ, vẽ thẻ job, nút xem/tải/huỷ.
 
 import { bindAuthDownload } from "./api.js";
-import { $, formatDuration, openVideoModal, toast } from "./ui.js";
+import { $, formatDuration, openVideoModal, pokeAuto, toast } from "./ui.js";
 import { state } from "./state.js";
 import { poll } from "./progress.js";
+import { loadLibrary } from "./library.js";
 import { etaSeconds, etaClock } from "./auto.js";
   const STATUS_TEXT = {
     queued: "Chờ…", running: "Đang chạy…", done: "Xong ✓",
@@ -16,12 +17,15 @@ import { etaSeconds, etaClock } from "./auto.js";
     return (children || []).some((c) => c.part) ? "file" : "preset";
   }
 
-  /** Vẽ thẻ job con (output từng preset) trong thẻ job cha. */
-  export function renderChildren(children) {
+  /** Vẽ thẻ job con (output từng preset) trong thẻ job cha.
+   * `force` = vẽ NGAY cả khi focus đang nằm trong danh sách (dùng cho lần
+   * cập nhật CUỐI — done/error/cancelled — nếu không, focus guard sẽ nuốt
+   * mất nút Xem/Tải vì polling đã dừng, không còn vòng sau). */
+  export function renderChildren(children, force) {
     const list = $("child-list");
     // Đang focus một nút trong danh sách (bàn phím) → không dựng lại DOM,
     // tránh mất focus mỗi 700 ms; vòng sau (sau khi rời focus) sẽ cập nhật.
-    if (list.contains(document.activeElement)) return;
+    if (!force && list.contains(document.activeElement)) return;
     list.innerHTML = "";
     for (const c of children) {
       // B2: khoá job con — `<preset>.phanN` khi chia phần, không thì preset_id.
@@ -121,18 +125,31 @@ import { etaSeconds, etaClock } from "./auto.js";
   // ETA theo tốc độ thực tế và đảm bảo tiến độ hiển thị KHÔNG BAO GIỜ lùi.
   const jobFirstSeen = new Map();
   const jobMaxProgress = new Map();
+  // Job đã thấy ở trạng thái done — dùng phát hiện "job vừa xong" để nạp lại
+  // kho video và thu gọn giới thiệu (job Tiếp tục/Thử lại xong ngoài luồng xuất).
+  const seenDoneJobs = new Set();
 
   function renderQueue(d) {
     const list = $("queue-list");
     if (!list) return;
-    // Giữ focus cho người dùng bàn phím (nút Huỷ / Tiếp tục / Tải).
-    if (list.contains(document.activeElement)) return;
+    // Dọn bộ đếm ETA TRƯỚC guard focus — không thì khi focus nằm trong thẻ,
+    // job đã biến mất vẫn ở lại trong Map mãi mãi.
     const ids = new Set((d.jobs || []).map((j) => j.id));
     for (const k of [...jobFirstSeen.keys()]) {
       if (!ids.has(k)) {
         jobFirstSeen.delete(k);
         jobMaxProgress.delete(k);
       }
+    }
+    const newlyDone = (d.jobs || []).filter((j) => j.status === "done" && !seenDoneJobs.has(j.id));
+    for (const j of d.jobs || []) {
+      if (j.status === "done") seenDoneJobs.add(j.id);
+      else seenDoneJobs.delete(j.id);
+    }
+    // Giữ focus cho người dùng bàn phím (nút Huỷ / Tiếp tục / Tải).
+    if (list.contains(document.activeElement)) {
+      if (newlyDone.length) scheduleQueueRefreshOnBlur();
+      return;
     }
     const jobs = (d.jobs || []).slice(0, 12);
     const running = (d.jobs || []).filter((j) => j.status === "running").length;
@@ -195,20 +212,65 @@ import { etaSeconds, etaClock } from "./auto.js";
         row.appendChild(queueBtn("✖ Huỷ", `/api/jobs/${j.id}/cancel`, "POST", false));
       } else if (j.status === "error") {
         if ((j.children || []).some((c) => c.part)) {
-          row.appendChild(queueBtn("▶ Tiếp tục các phần chưa xong", `/api/jobs/${j.id}/resume`, "POST", true));
+          row.appendChild(queueBtn("▶ Tiếp tục các phần chưa xong", `/api/jobs/${j.id}/resume`, "POST", true, j.id));
         }
         row.appendChild(queueBtn("↻ Thử lại", `/api/jobs/${j.id}/retry`, "POST", true));
         row.appendChild(queueBtn("Xoá", `/api/jobs/${j.id}`, "DELETE", false));
       } else {
         if (j.status === "cancelled" && (j.children || []).some((c) => c.part)) {
-          row.appendChild(queueBtn("▶ Tiếp tục các phần chưa xong", `/api/jobs/${j.id}/resume`, "POST", true));
+          row.appendChild(queueBtn("▶ Tiếp tục các phần chưa xong", `/api/jobs/${j.id}/resume`, "POST", true, j.id));
+        }
+        if (j.status === "done") {
+          // K3: job Tiếp tục/Thử lại xong ngoài luồng xuất cũng phải có nút
+          // Xem/Tải ngay trong thẻ Hàng đợi (children đã mang key + filename).
+          const firstDone = (j.children || []).find((c) => c.filename);
+          if (firstDone) {
+            const key = firstDone.key || firstDone.preset_id;
+            const view = document.createElement("button");
+            view.type = "button";
+            view.className = "q-btn";
+            view.textContent = "▶ Xem";
+            view.addEventListener("click", () => {
+              openVideoModal(
+                `Xem — ${firstDone.label || j.label || "Output"}`,
+                `/api/jobs/${j.id}/stream/${encodeURIComponent(key)}`,
+                `/api/jobs/${j.id}/download/${encodeURIComponent(key)}`,
+              );
+            });
+            row.appendChild(view);
+          }
+          const dlUrl = j.has_zip ? `/api/jobs/${j.id}/download`
+            : (firstDone ? `/api/jobs/${j.id}/download/${encodeURIComponent(firstDone.key || firstDone.preset_id)}` : null);
+          if (dlUrl) {
+            const dl = document.createElement("a");
+            dl.className = "q-btn";
+            bindAuthDownload(dl, dlUrl);
+            dl.textContent = "Tải ↓";
+            row.appendChild(dl);
+          }
         }
         row.appendChild(queueBtn("Xoá", `/api/jobs/${j.id}`, "DELETE", false));
       }
       list.appendChild(row);
     }
+    // Job vừa chuyển sang done (Tiếp tục/Thử lại ở thẻ Hàng đợi) → nạp lại
+    // kho video + pokeAuto("exported") như khi xuất bình thường.
+    if (newlyDone.length) {
+      loadLibrary();
+      pokeAuto("exported");
+    }
   }
-  function queueBtn(text, url, method, isRetry) {
+  // Khi focus guard đã bỏ qua lần vẽ cuối: rời focus khỏi thẻ → vẽ lại NGAY.
+  let queueBlurTimer = null;
+  function scheduleQueueRefreshOnBlur() {
+    if (queueBlurTimer) return;
+    queueBlurTimer = setTimeout(() => {
+      queueBlurTimer = null;
+      pollQueue();
+    }, 120);
+  }
+  $("queue-list").addEventListener("focusout", () => scheduleQueueRefreshOnBlur());
+  function queueBtn(text, url, method, isRetry, jobId) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "q-btn";
@@ -223,7 +285,12 @@ import { etaSeconds, etaClock } from "./auto.js";
           b.disabled = false;
           return;
         }
-        if (isRetry) toast("Đã xếp lại job vào hàng đợi.", "info");
+        if (isRetry) {
+          toast("Đã xếp lại job vào hàng đợi.", "info");
+          // K3: job Tiếp tục/Thử lại cũng cần theo dõi tiến độ + nút tải như
+          // job xuất: progress.js nghe sự kiện này và bật polling nếu đang rảnh.
+          if (jobId) window.dispatchEvent(new CustomEvent("rvm:track-job", { detail: { id: jobId } }));
+        }
       } catch {
         b.disabled = false;
         return;

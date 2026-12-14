@@ -14,6 +14,8 @@ import { onAudioChanged } from "./clips.js";
 
   function fmtTrim(sec) {
     if (!Number.isFinite(sec) || sec < 0) sec = 0;
+    // Làm tròn trước khi tách (59.96s → "01:00.0", không phải "00:60.0").
+    sec = Math.round(sec * 10) / 10;
     const h = Math.floor(sec / 3600);
     const m = Math.floor((sec % 3600) / 60);
     const s = sec - h * 3600 - m * 60;
@@ -81,6 +83,10 @@ import { onAudioChanged } from "./clips.js";
     for (let b = 0; b < buckets; b++) peaks[b] = Math.min(1, peaks[b] * g);
     return peaks;
   }
+  // Hàng đợi giải mã dạng sóng: MỘT file mỗi lúc. decodeAudioData của file
+  // 80–90 phút có thể chiếm ~1,9 GB PCM — giải mã song song nhiều file lớn
+  // là nguyên nhân chính làm tab cạn bộ nhớ / crash trên máy 8 GB.
+  let waveQueue = Promise.resolve();
   export async function loadWaveform(a) {
     if (a.waveState !== null) return;
     // Ô trim chỉ hiện ở Nâng cao: không giải mã hàng GB PCM vô ích trong
@@ -93,15 +99,17 @@ import { onAudioChanged } from "./clips.js";
     if (a.file.size > WAVE_MAX_BYTES || (a.duration || 0) > WAVE_MAX_SEC) { a.waveState = "skipped"; paintTrimBox(a); return; }
     a.waveState = "loading";
     paintTrimBox(a);
-    try {
-      if (!waveCtx) waveCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const buf = await waveCtx.decodeAudioData(await a.file.arrayBuffer());
-      a.peaks = computePeaks(buf);
-      a.waveState = "ready";
-    } catch {
-      a.waveState = "error";
-    }
-    paintTrimBox(a);
+    waveQueue = waveQueue.then(async () => {
+      try {
+        if (!waveCtx) waveCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const buf = await waveCtx.decodeAudioData(await a.file.arrayBuffer());
+        a.peaks = computePeaks(buf);
+        a.waveState = "ready";
+      } catch {
+        a.waveState = "error";
+      }
+      paintTrimBox(a);
+    });
   }
   function drawWave(a, wave, s, e, d) {
     const canvas = wave.querySelector("canvas");

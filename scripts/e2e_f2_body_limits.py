@@ -131,9 +131,10 @@ def main():
         # 3. Phần đầu multipart 100 KiB không có delimiter > trần 64 KiB.
         expect_413(srv, "phần đầu multipart 100 KiB không delimiter", "/api/jobs",
                    "multipart/form-data; boundary=xyzb", zeros(100 * 1024), 100 * 1024)
-        # 4. Tổng body multipart 4 GiB + 1 MiB > trần 4 GiB (field lạ: đọc và bỏ, không ghi đĩa).
-        gen, n = multipart("junk", 4 * 1024 * MIB + MIB)
-        expect_413(srv, "tổng body multipart 4 GiB + 1 MiB", "/api/jobs", "multipart/form-data; boundary=rvmtest", gen(), n)
+        # 4. Tổng body multipart 8 GiB + 1 MiB > trần upload 8 GiB (RVM_MAX_UPLOAD_GB
+        #    mặc định 8) — upload_guard chặn SỚM qua Content-Length, không stream 8 GB.
+        gen, n = multipart("junk", 8 * 1024 * MIB + MIB)
+        expect_413(srv, "tổng body multipart 8 GiB + 1 MiB", "/api/jobs", "multipart/form-data; boundary=rvmtest", gen(), n)
         check("server còn sống sau 4 ca", srv.alive())
         # 5. Request bình thường vẫn chạy.
         small = json.dumps({"output_name": "Buổi sáng", "presets": ["original"]}).encode()

@@ -24,9 +24,11 @@ fn progress_spec_hinh_hoc() {
         }
     );
     // 720p: mọi thứ co theo hệ số khung, dính sát đáy (không có safe-zone).
+    // Màu không phải hex → trắng (bảo mật filtergraph: giá trị lạ không bao
+    // giờ chui vào filter; API đã chặn từ validate_colors, đây là lớp trong).
     let p = ProgressSpec::new(&frame_720p(), 0.0, "red");
     assert_eq!((p.track_y, p.track_h, p.bar_y, p.bar_h), (712, 8, 713, 5));
-    assert_eq!((p.duration, p.color), (0.1, "red".into()));
+    assert_eq!((p.duration, p.color), (0.1, "0xFFFFFF".into()));
 }
 
 /// C3: thanh tiến độ của bản xem thử đoạn giữa bài bắt đầu đúng mốc.

@@ -267,7 +267,7 @@ Mẹo:
 - Audio dài hơn giới hạn nền tảng → app tự chia phần; mở **Nâng cao** để chọn chiến lược (theo giới hạn / khuyến nghị / mỗi N phút / không chia), kéo điểm cắt, gắn nhãn "Phần i/n".
 - Muốn giữ đúng chất lượng gốc: chọn preset **Giữ nguyên gốc**.
 - Muốn chỉ xuất âm thanh: chọn **Tách âm thanh (MP3)** — không cần video.
-- Trước khi xuất audio vài giờ, dùng **Đo nhanh 3 s** để có ước tính dung lượng/thời gian; app từ chối nếu đĩa trống < 1,3× ước tính.
+- Trước khi xuất audio vài giờ, dùng **Đo nhanh 3 s** để có ước tính dung lượng/thời gian; app từ chối nếu đĩa trống < 3× ước tính (file render + bản kho + zip cùng lúc).
 
 ---
 
@@ -283,7 +283,7 @@ Mẹo:
 | Trình duyệt không tự mở | Máy không có GUI hoặc trình duyệt mặc định hỏng → tự mở URL in trong console. |
 | Máy khác trong LAN không mở được | Mặc định chỉ lắng nghe 127.0.0.1 → chạy `RVM_HOST=0.0.0.0`, mở cổng tường lửa, dùng IP LAN. |
 | Chọn GPU nhưng xuất bằng CPU | Encoder GPU không dò được (driver, bản ffmpeg thiếu `libvpl`/NVENC/AMF). `--check` xem danh sách; app tự rơi về libx264 và ghi chú trong job. |
-| `Cần trống … GB` khi tạo job | App kiểm đĩa còn `tổng input × 3`; dọn đĩa hoặc đặt `RVM_DATA_DIR` sang ổ khác. Với K3 còn kiểm 1,3× ước tính output. |
+| `Cần trống … GB` khi tạo job | App kiểm đĩa còn `tổng input × 3`; dọn đĩa hoặc đặt `RVM_DATA_DIR` sang ổ khác. Với K3 còn kiểm 3× ước tính output (file render + bản kho + zip). |
 | Kho video tự xoá file | Giới hạn kho mặc định 5 GB / 200 file; tăng trong UI hoặc bằng `RVM_LIBRARY_MAX_GB` / `RVM_LIBRARY_MAX_FILES`. File cũ nhất bị xoá sau mỗi job. |
 | Job lỗi giữa chừng | Thẻ **Hàng đợi** → **Thử lại** (chạy lại đúng input đã upload); với job chia phần dùng **Tiếp tục các phần chưa xong**. |
 | Muốn đặt lại cấu hình | Xoá `settings.json` + `templates/` trong thư mục dữ liệu (đường dẫn in ở `--check`); giữ `library/` nếu muốn giữ video. |

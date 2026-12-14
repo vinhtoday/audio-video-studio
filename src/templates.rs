@@ -187,6 +187,9 @@ pub fn validate_options(options: &JobOptions, registry: &Registry) -> Result<(),
         return Err("Thời lượng chuyển cảnh phải từ 0 đến 1 giây.".into());
     }
     crate::ffmpeg::validate_xfade_transition(&options.xfade_transition)?;
+    // Bảo mật: màu phải là hex #RRGGBB (chặn chèn filtergraph khi render
+    // template — màu nằm yên trong template.json và kích hoạt mỗi lần render).
+    options.validate_colors()?;
     if !(0.0..=2.0).contains(&options.loop_crossfade_sec) {
         return Err("Crossfade điểm nối phải từ 0 đến 2 giây.".into());
     }

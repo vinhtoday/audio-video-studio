@@ -116,9 +116,11 @@
   export function decideFast(wanted, o) {
     return overlayActive(o) ? false : !!wanted;
   }
-  // Chuỗi video ngắn hơn audio → phải lặp chuỗi.
+  // Chuỗi video ngắn hơn audio → phải lặp chuỗi. Ngưỡng 1ms KHỚP server
+  // (ffmpeg::needs_loop dùng 1e-3) — trước đây UI dùng 50ms nên audio dài
+  // hơn chuỗi 1–50ms thì server lặp mà tóm tắt không báo.
   export function needsLoop(videoSec, audioSec) {
-    return videoSec > 0 && audioSec > videoSec + 0.05;
+    return videoSec > 0 && audioSec > videoSec + 1e-3;
   }
 
   // ---- Hiệu ứng âm thanh ----

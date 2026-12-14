@@ -196,9 +196,17 @@ async fn k3_output_estimate_check(
         return Ok(None);
     }
     let stats = crate::renderstats::RenderStats::load().unwrap_or_default();
-    // Mỗi preset tạo một bộ output phủ kín audio (kể cả khi chia phần) →
-    // tổng dung lượng/thời gian tỷ lệ với số preset, không phải số phần.
-    let streams = plan.children.len() as u32;
+    // Mỗi preset VIDEO tạo một bộ output phủ kín audio (kể cả khi chia phần)
+    // → tổng dung lượng/thời gian tỷ lệ với số preset video. Preset MP3 nhỏ
+    // hơn hàng trăm lần — tính vào streams sẽ chặn oan job có MP3.
+    let streams = plan
+        .children
+        .iter()
+        .filter(|c| !crate::presets::is_audio_only(&c.preset_id))
+        .count() as u32;
+    if streams == 0 {
+        return Ok(None); // chỉ MP3 — ước tính đĩa không có ý nghĩa chặn
+    }
     let est = crate::renderstats::estimate_export(parts, audio_sec, streams, &stats);
     let free = crate::storage::disk_free_bytes(std::path::Path::new(".")).unwrap_or(0);
     if let Some(msg) = crate::renderstats::disk_refusal(free, &est) {

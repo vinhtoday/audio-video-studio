@@ -82,9 +82,13 @@ pub async fn run_job(
     if audio_sec > 0.0 && out_bytes > 0 {
         let preview = store.get_status(&job_id).await.map(|s| s.preview).unwrap_or(false);
         if !preview {
-            let mut s = crate::renderstats::RenderStats::load().unwrap_or_default();
-            s.record(out_bytes as f64 / audio_sec, started.elapsed().as_secs_f64() / audio_sec, streams);
-            s.save();
+            // record_job: load + record + save trong cùng khoá — hai job
+            // song song không ghi đè mất mẫu của nhau.
+            crate::renderstats::RenderStats::record_job(
+                out_bytes as f64 / audio_sec,
+                started.elapsed().as_secs_f64() / audio_sec,
+                streams,
+            );
         }
     }
 }
@@ -153,20 +157,41 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
         })
         .cloned()
         .collect();
+    // K3: các khoá còn PHẢI render ở lần "Tiếp tục" này (bỏ qua phần đã xong).
+    let pending_keys = |targets: &[RenderTarget]| -> Vec<String> {
+        targets
+            .iter()
+            .flat_map(|t| parts_for(t, &split_plans))
+            .map(|p| p.key)
+            .filter(|k| !resume_skip.contains(k))
+            .collect::<Vec<_>>()
+    };
+    let fixed_pending = pending_keys(&fixed);
+    let original_pending = pending_keys(&originals);
+    // Preset MP3 (khoá = preset_id) cũng phải được bỏ qua khi đã xong —
+    // nếu không job resume render lại MP3, ghi đè bản hardlink trong kho
+    // và zip nhận được hai bản cùng nội dung.
+    let audio_pending: Vec<String> = audio_only_targets
+        .iter()
+        .map(|t| t.preset_id.clone())
+        .filter(|k| !resume_skip.contains(k))
+        .collect();
+    // Không còn gì phải render (mọi phần đã xong, chỉ cần đóng lại zip):
+    // bỏ hẳn bước dựng chuỗi/đơn vị lặp — tiết kiệm hàng chục phút encode.
+    let nothing_to_render =
+        fixed_pending.is_empty() && original_pending.is_empty() && audio_pending.is_empty();
     // B2: tiến độ bước dựng chuỗi chung cộng dồn cho MỌI job con của các
     // preset cố định — kể cả các phần của preset được chia (khoá `.phanN`).
-    let fixed_keys: Vec<String> = fixed
-        .iter()
-        .flat_map(|t| parts_for(t, &split_plans))
-        .map(|p| p.key)
-        .collect();
+    // Chỉ tính các phần THẬT SỰ render (phần skip đã Done).
+    let fixed_keys: Vec<String> = fixed_pending.clone();
 
     // (intermediates đã khai báo ở Giai đoạn 3.)
 
     // 4a. Chuỗi ghép chung cho mọi preset cố định: chuẩn hoá + ghép MỘT lần
     //     ở khung lớn nhất của nhóm (thay vì lặp N lần cho từng preset).
+    //     K3: mọi phần đã xong → không dựng lại (chỉ cần đóng zip).
     let fps_common = fixed.iter().map(|t| t.fps).max().unwrap_or(30);
-    let chain_common: Option<PathBuf> = if fixed.is_empty() {
+    let chain_common: Option<PathBuf> = if fixed.is_empty() || nothing_to_render {
         None
     } else {
         let (gw, gh) = common_frame(&fixed, &clips);
@@ -205,6 +230,8 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
         .iter()
         .flat_map(|t| parts_for(t, &split_plans).into_iter().map(move |p| (t.max_duration_sec, p)))
         .filter(|(max, p)| needs_loop(chain_common_duration, part_out_duration(p.part.as_ref(), audio_info.duration, *max)))
+        // K3: phần đã xong (job "Tiếp tục") không cần đơn vị lặp — không dựng.
+        .filter(|(_, p)| !resume_skip.contains(&p.key))
         .map(|(_, p)| p.key)
         .collect();
     let loop_unit: Option<(PathBuf, f64)> = if loop_keys.is_empty() {
@@ -452,6 +479,11 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
     if !audio_only_targets.is_empty() {
         let mut set: tokio::task::JoinSet<Vec<PartResult>> = tokio::task::JoinSet::new();
         for target in &audio_only_targets {
+            // K3: preset MP3 đã xong ở lần trước (job "Tiếp tục") bỏ qua —
+            // render lại sẽ ghi đè bản hardlink trong kho và sinh bản trùng.
+            if resume_skip.contains(&target.preset_id) {
+                continue;
+            }
             let store = store.clone();
             let target = target.clone();
             let audio_path = audio_path.clone();

@@ -113,6 +113,8 @@ import { renderCreditRows } from "./post.js";
     if (a) {
       if (trimPreview && trimPreview.entry === a) stopTrimPreview();
       URL.revokeObjectURL(a.url);
+      // ux.js giữ File theo tên cho mini player → báo xoá để không chặn GC.
+      window.dispatchEvent(new CustomEvent("rvm:audio-removed", { detail: { name: a.file.name } }));
     }
     onAudioChanged(true);
   }
@@ -360,6 +362,9 @@ import { renderCreditRows } from "./post.js";
     const audioLabel = `${formatDuration(state.audioDuration)}${state.audioFiles.length > 1 ? ` · ${state.audioFiles.length} file` : ""}${trimmed ? " · sau trim" : ""}`;
     const chain = chainDurationEstimate();
     if (chain < state.audioDuration) {
+      if (chain <= 0) {
+        parts.push(`⚠ chuỗi video quá ngắn sau chuyển cảnh (${(state.clips.reduce((s2, c) => s2 + (c.duration || 0), 0)).toFixed(2)}s − xfade × ${state.clips.length - 1}) — hãy giảm thời gian chuyển cảnh hoặc dùng clip dài hơn`);
+      } else {
       const times = state.audioDuration / chain;
       const rounded = times >= 10 ? Math.round(times) : Math.round(times * 10) / 10;
       parts.push(`chuỗi sẽ lặp ~${rounded} lần cho hết audio (${audioLabel})`);
@@ -371,6 +376,7 @@ import { renderCreditRows } from "./post.js";
         const f = loopCrossfadeEstimate(chain, req);
         if (f + 1e-9 < req) parts.push(`⚠ crossfade điểm nối giảm còn ${f.toFixed(2)}s (yêu cầu ${req}s) vì chuỗi video chỉ dài ${chain.toFixed(1)}s (cần ≥ 2f + 0.5s)`);
         else parts.push(`crossfade điểm nối ${f.toFixed(1)}s`);
+      }
       }
     } else {
       parts.push(`chuỗi dài hơn audio — cắt tại ${formatDuration(state.audioDuration)}${trimmed ? " (sau trim)" : ""}`);

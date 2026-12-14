@@ -10,8 +10,13 @@
 
 use std::path::Path;
 
-/// Trần an toàn khi so đĩa trống với ước tính output (đề bài: 1.3×).
-pub const DISK_SAFETY_FACTOR: f64 = 1.3;
+/// Trần an toàn khi so đĩa trống với ước tính output (K3).
+///
+/// Một lần xuất để file output trên đĩa **3 bản cùng lúc**: file render trong
+/// workspace + bản copy vào kho (`library_save`) + bản trong `outputs.zip`.
+/// Hệ số 1,3 cũ chỉ đủ cho một bản → job lớn có thể đầy đĩa ở phút cuối (khi
+/// đang nén zip) dù đã qua bước kiểm tra; hệ số 3 đóng đúng đỉnh tiêu thụ.
+pub const DISK_SAFETY_FACTOR: f64 = 3.0;
 /// Cảnh báo khi nhiều phần hơn mức này (đề bài: > 20 phần).
 pub const WARN_PARTS: u64 = 20;
 /// Cảnh báo khi ước tính thời gian render vượt mức này (đề bài: > 2 giờ).
@@ -41,9 +46,25 @@ impl RenderStats {
 
     /// Ghi file — bọc Mutex tĩnh để hai job cùng lúc không ghi đè nhau.
     pub fn save(&self) {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = Self::stats_lock();
         self.save_to(&stats_path());
+    }
+
+    /// Khoá toàn cục của render_stats.json — `record_job` giữ khoá qua CẢ
+    /// load + record + save để hai job chạy song song (RVM_MAX_JOBS > 1)
+    /// không đọc cùng một bản cũ rồi ghi đè mất mẫu của nhau.
+    fn stats_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Ghi nhận một job vừa xong một cách NGUYÊN TỬ: load bản mới nhất từ
+    /// đĩa + record + save trong cùng một khoá (dùng cho mọi caller).
+    pub fn record_job(bytes_per_sec: f64, sec_per_sec: f64, streams: u32) {
+        let _g = Self::stats_lock();
+        let mut s = Self::load().unwrap_or_default();
+        s.record(bytes_per_sec, sec_per_sec, streams);
+        s.save_to(&stats_path());
     }
 
     fn load_from(path: &Path) -> Option<Self> {
@@ -252,8 +273,8 @@ pub fn warn_message(est: &ExportEstimate) -> String {
     }
 }
 
-/// TỪ CHỐI khi đĩa trống < 1.3 × ước tính dung lượng output (đề bài). Chưa
-/// đo được tốc độ (job đầu) thì không chặn theo ước tính — check_disk_space
+/// TỪ CHỐI khi đĩa trống < hệ số an toàn × ước tính dung lượng output (K3).
+/// Chưa đo được tốc độ (job đầu) thì không chặn theo ước tính — check_disk_space
 /// (input × 3) vẫn bảo vệ như trước. Trả Some(thông báo rõ) khi từ chối.
 pub fn disk_refusal(free_bytes: u64, est: &ExportEstimate) -> Option<String> {
     if !est.measured || est.bytes == 0 {
@@ -262,7 +283,7 @@ pub fn disk_refusal(free_bytes: u64, est: &ExportEstimate) -> Option<String> {
     let need = (est.bytes as f64 * DISK_SAFETY_FACTOR) as u64;
     if free_bytes < need {
         return Some(format!(
-            "Ổ đĩa chỉ còn khoảng {:.1} GB trống nhưng lần xuất này ước tính cần khoảng {:.1} GB ({:.1} GB khi tính hệ số an toàn 1,3). Hãy dọn bớt Kho video, chọn preset nhỏ hơn hoặc bớt preset rồi xuất lại.",
+            "Ổ đĩa chỉ còn khoảng {:.1} GB trống nhưng lần xuất này ước tính cần khoảng {:.1} GB output — tức {:.1} GB khi tính cả bản kho và file zip (hệ số an toàn 3). Hãy dọn bớt Kho video, chọn preset nhỏ hơn hoặc bớt preset rồi xuất lại.",
             free_bytes as f64 / 1e9,
             est.bytes as f64 / 1e9,
             need as f64 / 1e9
@@ -329,13 +350,13 @@ mod tests {
     }
 
     #[test]
-    fn tu_choi_khi_dia_trong_thap_hon_1_3_lan() {
+    fn tu_choi_khi_dia_trong_thap_hon_he_so_an_toan() {
         let est = ExportEstimate { parts: 10, bytes: 1_000_000_000, secs: 100.0, measured: true };
-        // Đủ: 1.3 GB.
-        assert!(disk_refusal(1_300_000_000, &est).is_none());
-        // Thiếu: 1.3 GB − 1 byte → từ chối với thông báo GB.
-        let msg = disk_refusal(1_299_999_999, &est).unwrap();
-        assert!(msg.contains("1.3 GB"), "{msg}");
+        // Đủ: output × 3 (workspace + kho + zip).
+        assert!(disk_refusal(3_000_000_000, &est).is_none());
+        // Thiếu: 3 GB − 1 byte → từ chối với thông báo GB.
+        let msg = disk_refusal(2_999_999_999, &est).unwrap();
+        assert!(msg.contains("3.0 GB"), "{msg}");
         // Chưa đo → không chặn.
         let est = ExportEstimate { parts: 10, bytes: 0, secs: 0.0, measured: false };
         assert!(disk_refusal(0, &est).is_none());

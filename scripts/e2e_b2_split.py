@@ -368,8 +368,11 @@ def main():
         st, resp = post_job({**base_opts, "split": {"mode": "split", "cuts": {"tiktok_9x16": [12.0, 22.0]}}}, tone25)
         s = wait_job(resp["job_id"])
         parts = [(round(c["part"]["start"], 2), round(c["part"]["end"], 2)) for c in s["children"] if c.get("part")]
-        rep.check(len(parts) == 3 and s["status"] == "done" and "không hợp lệ" in (s.get("error") or ""),
-                  "điểm tay tạo phần > giới hạn → về chia tự động + báo lỗi", f"{parts} err={s.get('error')}")
+        # K3: cảnh báo đi vào `notes` (job vẫn done) — không phải `error` (dành cho job thất bại).
+        rep.check(len(parts) == 3 and s["status"] == "done"
+                  and any("không hợp lệ" in n for n in (s.get("notes") or [])),
+                  "điểm tay tạo phần > giới hạn → về chia tự động + báo lỗi (ghi chú)",
+                  f"{parts} notes={s.get('notes')}")
         st, resp = post_job({**base_opts, "split": {"mode": "split", "cuts": {"tiktok_9x16": [8.0, 16.5, 21.5]}}}, tone25)
         s = wait_job(resp["job_id"])
         parts = [(round(c["part"]["start"], 2), round(c["part"]["end"], 2)) for c in s["children"] if c.get("part")]
@@ -390,9 +393,17 @@ def main():
         rep.check(s["status"] == "cancelled", "trạng thái cancelled", str(s.get("status")))
         rep.check(all(c["status"] in ("done", "cancelled", "error") for c in s["children"]), "mọi phần dừng (không còn chạy)",
                   str([(c["key"], c["status"]) for c in s["children"]]))
-        time.sleep(1.0)
-        n_ff = subprocess.run("pgrep -f 'ffmpeg.*e2e_run/b2' | wc -l", shell=True, capture_output=True, text=True).stdout.strip()
-        rep.check(n_ff == "0", "không còn ffmpeg của job", n_ff)
+        # Poll tới 10s: cancel đã SIGKILL ffmpeg (sidecar start_kill) nhưng tiến
+        # trình có thể còn trong bảng tiến trình vài giây (zombie chờ reap) khi
+        # máy đang tải — sleep cứng 1s dễ sai.
+        n_ff = "1"
+        for _ in range(20):
+            n_ff = subprocess.run("pgrep -f 'ffmpeg.*e2e_run/b2' | wc -l", shell=True,
+                                  capture_output=True, text=True).stdout.strip()
+            if n_ff == "0":
+                break
+            time.sleep(0.5)
+        rep.check(n_ff == "0", "không còn ffmpeg của job (≤ 10s sau huỷ)", n_ff)
 
         # ---------- H. validate ----------
         print("\n[H] validate")

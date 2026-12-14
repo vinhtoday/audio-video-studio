@@ -18,13 +18,34 @@ import { discardPreviewJob } from "./preview.js";
     const digits = i === 0 || Number.isInteger(bytes) ? 0 : (bytes < 10 ? 2 : 1);
     return `${bytes.toFixed(digits)} ${units[i]}`;
   }
-  /** Đổi giây thành chuỗi m:ss. */
+  /** Đổi giây thành chuỗi m:ss — làm tròn TỔNG trước khi tách để không bao
+   * giờ hiện "0:60"/"2:60" (59.5s phải là "1:00", không phải "0:60"). */
   export function formatDuration(sec) {
     if (!Number.isFinite(sec) || sec <= 0) return "0:00";
-    const m = Math.floor(sec / 60);
-    const s = Math.round(sec - m * 60);
+    const t = Math.round(sec);
+    const m = Math.floor(t / 60);
+    const s = t % 60;
     return `${m}:${String(s).padStart(2, "0")}`;
   }
+  /** Đồng bộ aria-checked cho nhóm nút chọn (seg-row) — gọi sau mỗi lần đổi
+   * lựa chọn; trình đọc màn hình cần trạng thái radio này mới báo được. */
+  export function syncSegAria(row) {
+    if (!row) return;
+    row.querySelectorAll(".seg-btn").forEach((b) =>
+      b.setAttribute("aria-checked", String(b.classList.contains("selected"))));
+  }
+  /** Gắn role radiogroup/radio cho các nhóm chọn dạng seg-row (một lần lúc nạp). */
+  (function initSegAria() {
+    for (const id of ["fit-row", "sub-source-row", "txt-position", "wm-kind", "th-pos-row"]) {
+      const row = document.getElementById(id);
+      if (!row) continue;
+      row.setAttribute("role", "radiogroup");
+      row.querySelectorAll(".seg-btn").forEach((b) => {
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", String(b.classList.contains("selected")));
+      });
+    }
+  })();
   /** Thoát ký tự đặc biệt để chèn HTML an toàn. */
   export function escapeHtml(s) {
     return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -167,11 +188,33 @@ import { discardPreviewJob } from "./preview.js";
     $("video-modal").hidden = false;
     $("video-modal-close").focus();
   }
+  // Focus trap cho hộp xem (role=dialog aria-modal): Tab không được đi ra
+  // nền phía sau — người dùng bàn phím / trình đọc màn hình không lạc mất.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab" || $("video-modal").hidden) return;
+    const box = document.querySelector("#video-modal .modal-box");
+    if (!box) return;
+    const focusables = [...box.querySelectorAll("button, a[href], video, input, select, textarea")]
+      .filter((el) => !el.hidden && el.offsetParent !== null);
+    if (!focusables.length) return;
+    const first = focusables[0], last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault(); first.focus();
+    } else if (!box.contains(document.activeElement)) {
+      e.preventDefault(); first.focus();
+    }
+  });
   export function closeVideoModal() {
     const player = $("video-modal-player");
     player.pause();
     player.removeAttribute("src");
     player.load();
+    // Blob URL của video vừa xem có thể vài trăm MB — thu hồi. Báo qua sự kiện
+    // vì api.js (nơi định nghĩa) import từ ui.js: import ngược tạo chu trình
+    // từng gây lỗi TDZ làm trang trắng.
+    window.dispatchEvent(new CustomEvent("rvm:media-close"));
     $("video-modal").hidden = true;
     discardPreviewJob(); // C3: đóng hộp xem bản xem thử → xoá file tạm ngay
     // Trả focus về phần tử đã mở hộp (nút Xem / item kho) — không mất chỗ.

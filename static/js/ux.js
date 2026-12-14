@@ -258,15 +258,27 @@
       // B4: mini player phát → dừng "Nghe thử đoạn" của hộp trim (một nguồn nghe mỗi lúc).
       document.dispatchEvent(new CustomEvent("rvm-mini-playing"));
       playingCard = card;
-      player.src = origCreate.call(URL, file);
+      // Thu hồi blob URL cũ (không giữ tham chiếu File/FileReader trong Map
+      // mãi — nghe thử 50 lần không được phép tích 50 URL blob).
+      if (player._rvmUrl) URL.revokeObjectURL(player._rvmUrl);
+      player._rvmUrl = origCreate.call(URL, file);
+      player.src = player._rvmUrl;
       player.play().then(() => { play.textContent = "⏸"; card.classList.add("playing"); }).catch(() => {});
     });
   }
   $$(".audio-card").forEach(enhanceAudioCard);
   const audioList = $("#audio-list");
   if (audioList) new MutationObserver(() => $$(".audio-card").forEach(enhanceAudioCard)).observe(audioList, { childList: true });
-  // B4: hộp trim bắt đầu "Nghe thử đoạn" → dừng mini player.
-  document.addEventListener("rvm-trim-preview", () => { player.pause(); resetCard(playingCard); playingCard = null; });
+  // Bỏ file audio khỏi app → xoá khỏi Map của mini player (không giữ File).
+  window.addEventListener("rvm:audio-removed", (e) => {
+    if (e.detail && e.detail.name) audioFiles.delete(e.detail.name);
+  });
+  // B4: hộp trim bắt đầu "Nghe thử đoạn" → dừng mini player (+ thu hồi blob).
+  document.addEventListener("rvm-trim-preview", () => {
+    player.pause();
+    if (player._rvmUrl) { URL.revokeObjectURL(player._rvmUrl); player._rvmUrl = null; }
+    resetCard(playingCard); playingCard = null;
+  });
 
   // 11) K1 — cột phải (Xem trước + Xuất) dính theo cuộn từ 1200px.
   //  a) Nút nằm trong <summary> của thẻ gập (Làm mới, Huỷ tất cả) chỉ chạy nút,

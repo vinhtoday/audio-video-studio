@@ -111,7 +111,11 @@ t("decideFast: có lớp phủ thì tắt", () => {
 t("needsLoop: chuỗi video ngắn hơn audio mới phải lặp", () => {
   assert.equal(A.needsLoop(3, 1800), true);
   assert.equal(A.needsLoop(1800, 1800), false);
-  assert.equal(A.needsLoop(1800, 1800.02), false);
+  assert.equal(A.needsLoop(1800, 1800.02), true, "lệch 20ms → server lặp (ngưỡng 1ms)");
+  // Ngưỡng 1ms khớp server (ffmpeg::needs_loop dùng 1e-3): lệch 2ms là đã
+  // lặp thật; trước đây UI dùng 50ms nên tóm tắt bỏ sót các bản lặp ngắn.
+  assert.equal(A.needsLoop(1800, 1800.002), true, "lệch 2ms → server lặp");
+  assert.equal(A.needsLoop(1800, 1800.0005), false, "lệch 0.5ms → chưa lặp");
   assert.equal(A.needsLoop(0, 100), false);
 });
 

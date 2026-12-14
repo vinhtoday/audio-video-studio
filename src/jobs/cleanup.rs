@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use uuid::Uuid;
 
-use super::RenderDone;
+use super::{JobStatus, RenderDone};
 
 /// Thư mục làm việc: `<data_dir>/workspace/<job_id>/` (M8: data dir theo
 /// RVM_DATA_DIR / tương thích CWD / cạnh exe).
@@ -75,6 +75,19 @@ pub(super) async fn cleanup_job_dir(done: RenderDone) {
     // 6. Dọn đúng các file trung gian đã tạo (clip chuẩn hoá, chuỗi ghép, list).
     for p in &intermediates {
         let _ = tokio::fs::remove_file(p).await;
+    }
+
+    // K3: người dùng bấm Huỷ trong pha nén zip → KHÔNG dọn workspace (input
+    // + parts.json phải còn để "Tiếp tục các phần chưa xong"). finish() tắt
+    // `finalizing` rồi recompute theo job con — mọi job con đã xong nên có
+    // thể lật thành "done"; buộc lại "đã huỷ" (zip chưa đóng xong, lệnh huỷ
+    // không được nuốt). Huỷ QUÁ MUỘN (zip đã xong) không đi nhánh này.
+    if store.was_cancelled(&job_id).await {
+        tracing::info!(target: "radio_video_merger::jobs", job = %job_id,
+            "Job bị huỷ trong pha cuối — giữ input + parts.json để Tiếp tục, chỉ dọn trung gian.");
+        store.finish(&job_id).await;
+        store.update(&job_id, |j| j.status = JobStatus::Cancelled).await;
+        return;
     }
 
     // 6b. Job thanh cong: output da copy vao library (drain_preset_results),

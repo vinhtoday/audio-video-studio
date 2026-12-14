@@ -8,6 +8,22 @@ import { refreshExportButton } from "./export.js";
 import { childUnit, finishPolling, pollQueue, renderChildren } from "./queue.js";
 import { loadLibrary } from "./library.js";
 import { pokeAuto } from "./ui.js";
+
+  // K3: bấm "Tiếp tục các phần chưa xong" / "Thử lại" ở thẻ Hàng đợi →
+  // theo dõi tiến độ job đó như một job xuất (nút tải, kho tự nạp khi xong).
+  // Chỉ bật khi chưa có job nào đang theo dõi — không cướp polling của
+  // lần xuất đang chạy.
+  window.addEventListener("rvm:track-job", (e) => {
+    const id = e.detail && e.detail.id;
+    if (!id || state.pollTimer || state.jobIds.includes(id)) return;
+    state.jobId = id;
+    state.jobIds = [id];
+    state.jobIsPreview = false;
+    state.busy = true;
+    refreshExportButton();
+    startPolling();
+  });
+
   /** Chạy vòng polling tiến độ job đang chọn. */
   export function startPolling() {
     const pw = $("progress-wrap");
@@ -100,6 +116,10 @@ import { pokeAuto } from "./ui.js";
           break;
         case "done":
           finishPolling();
+          // Lần cập nhật CUỐI: vẽ lại danh sách job con NGAY CẢ KHI focus
+          // đang nằm trong đó — polling đã dừng, không còn "vòng sau" để
+          // hiện nút Xem/Tải nữa.
+          renderChildren(data.children || [], true);
           $("progress-fill").style.width = "100%";
           $("progress-pct").textContent = "100%";
           $("progress-label").textContent =
@@ -172,6 +192,7 @@ import { pokeAuto } from "./ui.js";
           break;
         case "error":
           finishPolling();
+          renderChildren(data.children || [], true);
           $("progress-label").textContent = "Thất bại.";
           showError(data.error || "Xử lý lỗi không xác định.");
           discardPreviewJob(); // C3: bản xem thử lỗi → xoá job tạm
@@ -180,6 +201,7 @@ import { pokeAuto } from "./ui.js";
           break;
         case "cancelled":
           finishPolling();
+          renderChildren(data.children || [], true);
           $("progress-label").textContent = "Đã huỷ.";
           toast("Đã huỷ job.", "info");
           discardPreviewJob(); // C3: huỷ bản xem thử → xoá file tạm ngay

@@ -62,6 +62,8 @@ pub(crate) fn max_upload_bytes() -> usize {
 /// Quy tắc số lượng file (F2: nêu ở `/api/capabilities` để ứng dụng gọi API
 /// tự kiểm tra trước khi upload).
 pub(crate) const MAX_AUDIO_FILES: usize = 16;
+/// K3: trần số file video mỗi request (chống phình bộ nhớ / ffprobe hàng loạt).
+pub(crate) const MAX_VIDEO_FILES: usize = 32;
 pub(crate) const MAX_PRESETS: usize = 8;
 pub(crate) const MAX_CUTS_PER_PRESET: usize = 200;
 
@@ -162,6 +164,9 @@ pub fn router(state: AppState) -> Router {
         // F2: 404 dưới /api/ trả JSON đúng dạng lỗi API.
         .fallback(control::not_found_api)
         .layer(DefaultBodyLimit::max(max_upload_bytes()))
+        // K3: chặn SỚM request lớn hơn trần upload / đĩa trống (trước khi
+        // body được stream xuống đĩa) — xem bodylimit::upload_guard.
+        .layer(axum::middleware::from_fn(crate::bodylimit::upload_guard))
         // Trần phần đầu multipart (xem bodylimit.rs) — nằm trong guard để lỗi
         // 413 vẫn được thêm header CORS như mọi lỗi API khác.
         .layer(axum::middleware::from_fn(crate::bodylimit::preamble_limit))

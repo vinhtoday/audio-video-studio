@@ -109,8 +109,13 @@ async fn serve_library(
     inline: bool,
     req_headers: HeaderMap,
 ) -> AppResult<Response> {
-    // A2: chặn path traversal nhưng GIỮ nguyên Unicode (tên file có dấu
-    // tiếng Việt phải tra cứu được; sanitize ASCII cũ làm sai tên).
+    // Mọi thư mục kho đều đặt theo UUID của job → ép đúng UUID. Chặn cả
+    // ".." (sanitize_filename của routes giữ nguyên dấu chấm — không thể
+    // dùng làm path segment: `library/..` trỏ ra ngoài kho).
+    let job = job
+        .parse::<uuid::Uuid>()
+        .map_err(|_| AppError::bad_request("job_id không hợp lệ."))?
+        .to_string();
     let (job, preset) = (sanitize_filename(&job), sanitize_filename(&preset));
     let file_param = q
         .as_deref()
@@ -143,6 +148,11 @@ pub(super) async fn library_delete(
     Path((job, preset)): Path<(String, String)>,
     axum::extract::RawQuery(q): axum::extract::RawQuery,
 ) -> AppResult<Json<serde_json::Value>> {
+    // Như serve_library: thư mục kho = UUID của job, ép đúng định dạng.
+    let job = job
+        .parse::<uuid::Uuid>()
+        .map_err(|_| AppError::bad_request("job_id không hợp lệ."))?
+        .to_string();
     let job = sanitize_filename(&job);
     let _ = preset;
     let file_param = q

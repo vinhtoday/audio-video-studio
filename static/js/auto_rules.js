@@ -6,7 +6,7 @@
 // Hàm quyết định thuần nằm ở auto.js (test bằng node); file này chỉ nối vào DOM.
 // autoPlan() ở cuối file là MỘT nguồn của thẻ "Tóm tắt tự động" và của options
 // gửi server: thẻ tóm tắt và request thật luôn dựng cùng lúc, từ cùng các ô.
-import { $, registerAutoPlan } from "./ui.js";
+import { $, registerAutoPlan, syncSegAria } from "./ui.js";
 import { state, saveSettingsNow, defaultControlValue } from "./state.js";
 import { selectedTargets, scheduleNamePreview } from "./presets.js";
 import {
@@ -137,6 +137,7 @@ import {
         if (state.fitMode !== fit) {
           state.fitMode = fit;
           $("fit-row").querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("selected", b.dataset.fit === fit));
+          syncSegAria($("fit-row"));
           updatePreviewFrame();
         }
       }
@@ -223,13 +224,33 @@ import {
     if ($("opt-viz-color").value !== d("opt-viz-color") || $("opt-progress-color").value !== d("opt-progress-color")) setLock("vizcolor", true);
   }
 
-  // Chỉ sự kiện THẬT của người dùng (click / input / change do trình duyệt phát
-  // khi người dùng thao tác, isTrusted = true) mới khoá quy tắc tương ứng. Sự kiện
-  // do mã phát ra — nạp trang, khôi phục / áp cấu hình, quy tắc ghi vào ô
-  // (put, refreshOptionUI) — không phải lựa chọn của người dùng: không khoá và
-  // cũng không cần chạy lại quy tắc ở đây (nơi phát sự kiện đã tự pokeAuto).
+  /** Sau khi nạp template / dự án: giá trị khác với giá trị tự động coi là lựa
+   * chọn của người TẠO (không phải mặc định máy này) → khoá để MỌI lần chạy
+   * quy tắc về sau (pokeAuto khi upload / đổi preset / xuất) giữ nguyên giá
+   * trị đó; giá trị trùng mặc định thì để quy tắc tự quyết. Cơ chế 0.9.0 —
+   * mất nó thì template đặt loudnorm −16 bị quy tắc viết lại −14 ngay lần
+   * pokeAuto kế tiếp (job xuất ra lệch LUFS so với template). */
+  export function reconcileLocks() {
+    const c = currentContext();
+    const t = fitTarget(c.targets);
+    if (c.video.w > 0 && t && state.fitMode !== decideFit(c.video.w, c.video.h, t.w, t.h)) setLock("fit", true);
+    if (c.audio > 0 && state.splitMode !== decideSplit(c.audio, strictestMax(c.targets))) setLock("split", true);
+    if (!c.loudnormOn || c.loudnormI !== LOUDNORM_TARGET || $("opt-loudnorm-precise").checked) setLock("loudnorm", true);
+    if (c.ducking !== decideDucking(c.bgm)) setLock("ducking", true);
+    if (c.fade !== FADE_SEC) setLock("fade", true);
+    if (c.xfade !== XFADE_SEC) setLock("xfade", true);
+    if (c.transition !== TRANSITION_DEFAULT) setLock("transition", true);
+    if (c.loopX !== LOOP_XFADE_SEC) setLock("loop", true);
+    if (c.quality !== QUALITY_DEFAULT) setLock("quality", true);
+    if (c.encoder !== ENCODER_DEFAULT) setLock("encoder", true);
+  }
+
+  // Sự kiện do người dùng thao tác (click / input / change) → khoá quy tắc
+  // tương ứng rồi chạy lại các quy tắc còn lại. Sự kiện do MÃ phát không cần
+  // né: put() / refreshOptionUI phát sự kiện KHÔNG nổi bọt nên listener này
+  // (gắn ở document) không bao giờ thấy — chỉ sự kiện nổi bọt của người dùng
+  // (kể cả công nghệ hỗ trợ / tool tự động hoá) mới tới đây.
   function onManual(e) {
-    if (!e.isTrusted) return;
     const t = e.target;
     if (t instanceof Element) {
       const seg = t.closest("#fit-row .seg-btn, #split-mode .seg-btn");
@@ -253,8 +274,11 @@ import {
       state.introDone = true; // đã xuất thành công 1 lần → thu gọn giới thiệu 3 bước
       saveSettingsNow();
     }
-    // "applied" (template / dự án / đặt lại) KHÔNG tự khoá quy tắc nào: giá trị
-    // vừa áp không phải lựa chọn chỉnh tay — quy tắc chưa khoá vẫn được chạy.
+    // "applied" (template / dự án): giá trị khác tự động là lựa chọn của người
+    // TẠO → khoá TRƯỚC khi chạy quy tắc (reconcileLocks) để mọi lần chạy sau
+    // giữ nguyên; "reset" thì không — đặt lại là trả về mặc định, quy tắc tự
+    // quyết lại từ đầu.
+    if (k.has("applied")) reconcileLocks();
     applyAutoRules();
     onAutoEvent(autoPlan(), k);
   }

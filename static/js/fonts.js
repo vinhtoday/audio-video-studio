@@ -1,6 +1,6 @@
 // fonts.js — Thư viện mẫu chữ: vẽ grid chữ theo font, chọn font upload.
 
-import { $, toast } from "./ui.js";
+import { $, syncSegAria, toast } from "./ui.js";
 import { state } from "./state.js";
 import { selectedTargets } from "./presets.js";
 import { refreshExportButton } from "./export.js";
@@ -132,6 +132,7 @@ import { segValue } from "./overlay.js";
     for (const b of $("txt-position").querySelectorAll(".seg-btn")) {
       b.classList.toggle("selected", b.dataset.pos === s.position);
     }
+    syncSegAria($("txt-position"));
     renderTplGallery();
     refreshDependentUI();
     updateOverlayPreview();

@@ -154,9 +154,17 @@ import { pokeAuto } from "./ui.js";
         if (Array.isArray(f.parts) && f.parts.length > 1) {
           return `📁 ${f.parts[0]} … ${f.parts[f.parts.length - 1]} (${f.parts.length} phần)`;
         }
+        // K2/K3: GIỚI HẠN CÓ HIỆU LỰC (tier / số phút tuỳ chỉnh / chốt trong
+        // dự án-template) — lấy từ selectedTargets() để khớp tóm tắt tự động
+        // và bản xuất thật; preset thô từ /api/presets không mang các tuỳ chọn đó.
         const p = state.presets.find((x) => x.id === f.preset_id);
-        // K2: giới hạn có hiệu lực; K3: chiến lược có thể hạ giới hạn lập kế hoạch.
-        const max = p && state.splitStrategy === "none" ? limitFor(p.id).sec : strategyPlanLimit({ preset: p });
+        const tgt = selectedTargets()
+          .find((x) => x.id === f.preset_id || f.preset_id.startsWith(x.id + "_"));
+        const max = tgt
+          ? (state.splitStrategy === "none"
+              ? (Number(tgt.preset.max_duration_sec) || 0)
+              : strategyPlanLimit(tgt))
+          : (p ? limitFor(p.id).sec : 0);
         if (state.splitMode !== "split" || !p || state.splitStrategy === "none"
           || !overLimit(state.audioDuration, max)) {
           return `📁 ${f.name}`;

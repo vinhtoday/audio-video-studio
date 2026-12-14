@@ -116,7 +116,10 @@ st, _, s = req("PUT", "/api/settings", json.dumps(
 check("PUT settings hợp lệ (10 GB / 50 file)", st == 200 and s.get("ok") is True)
 with open(SETTINGS) as f:
     saved = json.load(f)
-check("settings.json được ghi đúng", saved == {"library_max_gb": 10, "library_max_files": 50}, str(saved))
+# K2: settings.json còn giữ mục preset_limits (giới hạn nền tảng) — đổi giới hạn
+# kho không được xoá cài đặt khác.
+check("settings.json được ghi đúng",
+      saved == {"library_max_gb": 10, "library_max_files": 50, "preset_limits": {}}, str(saved))
 
 for bad in [{"library_max_gb": 0, "library_max_files": 50},
             {"library_max_gb": 501, "library_max_files": 50},

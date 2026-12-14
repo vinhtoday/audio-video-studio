@@ -680,7 +680,7 @@ Audio dài (K3): chiến lược chia gửi qua `options.split.strategy`
 1–600 / `none`); `GET /api/render-stats` cho tốc độ đã đo để UI ước tính số
 phần + dung lượng + thời gian; chưa có số đo (job đầu) thì `POST
 /api/render-stats/probe` chạy phép đo nhanh 3 giây (render mẫu đúng thông số
-phổ biến rồi ghi vào render_stats.json); đĩa trống < 1,3× ước tính → job bị
+phổ biến rồi ghi vào render_stats.json); đĩa trống < 3× ước tính (file render + bản kho + zip) → job bị
 từ chối với thông báo rõ. Job chia phần ghi `parts.json` trong workspace; sau
 khi huỷ/tắt app/lỗi, `POST /api/jobs/{id}/resume` chỉ render lại phần dở
 dang (phần xong còn hợp lệ bỏ qua, kiểm bằng ffprobe; input đổi → 400).
@@ -698,7 +698,7 @@ Khoá `asr` của phản hồi cho biết engine local đã sẵn sàng chưa (`
 
 | Khoá | Nghĩa |
 | --- | --- |
-| `max_body_bytes` | Dung lượng body tối đa của một request, tính cả file upload (4 GiB). |
+| `max_body_bytes` | Dung lượng body tối đa của một request, tính cả file upload (8 GiB = `RVM_MAX_UPLOAD_GB`); vượt mức này server chặn SỚM qua `Content-Length` rồi trả `413`, không stream body. |
 | `max_json_body_bytes` | Trần body của request JSON, ví dụ `POST /api/output-names`, `PUT /api/settings` (1 MiB). |
 | `part_parallel` | Số phần render song song trong 1 job (`RVM_PART_PARALLEL`, mặc định `max(1, ncpu/4)`, tối đa 4). |
 | `max_upload_gb` | Trần tổng dung lượng upload (`RVM_MAX_UPLOAD_GB`, mặc định 8 GB). |

@@ -396,6 +396,14 @@ pub(super) async fn split_preview(mut multipart: Multipart) -> AppResult<Json<se
     {
         match field.name().unwrap_or_default() {
             "audio" => {
+                // Cùng trần với POST /api/jobs (chống spam hàng nghìn field).
+                if audio_paths.len() >= super::MAX_AUDIO_FILES {
+                    cleanup_dir(&tmp_dir).await;
+                    return Err(AppError::bad_request(format!(
+                        "Tối đa {} file audio.",
+                        super::MAX_AUDIO_FILES
+                    )));
+                }
                 let path = tmp_dir.join(format!("audio_{}", audio_paths.len()));
                 stream_to_file(&mut field, &path).await?;
                 audio_paths.push(path);

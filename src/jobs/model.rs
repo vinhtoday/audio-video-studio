@@ -456,6 +456,62 @@ impl JobOptions {
             _ => plan,
         }
     }
+
+    /// K3 (bảo mật): mọi trường màu của options phải là hex `#RRGGBB`.
+    ///
+    /// Các màu này được nối thẳng vào filtergraph ffmpeg (`fontcolor=`,
+    /// `bordercolor=`, `colors=`…). Không kiểm tra thì một giá trị chứa
+    /// `,`/`:`/`;` có thể chấm dứt filter hiện tại và chèn filter mới
+    /// (kể cả `drawtext=textfile=<file>` → đọc file tuỳ ý vào khung hình).
+    /// Áp cho cả `/api/jobs`, bản xem thử, project render và template.
+    pub fn validate_colors(&self) -> Result<(), String> {
+        let mut bad: Vec<String> = Vec::new();
+        let mut check = |field: &str, v: &str| {
+            if crate::textover::parse_hex_color(v).is_none() {
+                bad.push(format!("{field} = \"{v}\""));
+            }
+        };
+        let t = &self.text;
+        if t.active() {
+            check("text.color", &t.color);
+            check("text.border_color", &t.border_color);
+            if let Some(b) = t.box_color.as_deref() {
+                check("text.box_color", b);
+            }
+            check("text.shadow_color", &t.shadow_color);
+            if let Some(a) = t.accent_layer.as_ref() {
+                check("text.accent_layer.color", &a.color);
+            }
+        }
+        let w = &self.watermark;
+        if w.active_text() {
+            check("watermark.color", &w.color);
+            check("watermark.border_color", &w.border_color);
+        }
+        let s = &self.subtitle;
+        if s.active() {
+            check("subtitle.color", &s.color);
+            check("subtitle.outline_color", &s.outline_color);
+            check("subtitle.karaoke_read_color", &s.karaoke_read_color);
+            check("subtitle.karaoke_unread_color", &s.karaoke_unread_color);
+        }
+        let th = &self.thumbnail;
+        if th.enabled {
+            check("thumbnail.color", &th.color);
+            check("thumbnail.outline_color", &th.outline_color);
+        }
+        if self.visuals.visualizer != "none" {
+            check("visuals.visualizer_color", &self.visuals.visualizer_color);
+        }
+        if bad.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Màu phải là mã hex #RRGGBB — giá trị không hợp lệ: {}",
+                bad.join(", ")
+            ))
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
