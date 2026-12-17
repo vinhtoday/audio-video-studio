@@ -101,6 +101,11 @@ pub struct VisualOptions {
     pub progress_bar: bool,
     #[serde(default = "default_accent")]
     pub progress_color: String,
+    /// M2: phạm vi của thanh tiến độ khi chia phần — "part" (mặc định, hành
+    /// vi cũ: mỗi phần thanh chạy 0→100% theo độ dài phần) hoặc "overall"
+    /// (thanh chạy theo vị trí trên toàn bộ audio: bắt đầu từ s_k của phần).
+    #[serde(default = "default_progress_scope")]
+    pub progress_scope: String,
     /// "none" | "zoom_in" | "zoom_out" | "pan_left" | "pan_right" (ảnh bìa).
     /// Dành cho bản ảnh bìa — UI chưa gửi, nhưng giữ field để JSON options
     /// tương thích khi nối vào.
@@ -130,6 +135,7 @@ impl Default for VisualOptions {
             visualizer_opacity_pct: default_viz_opacity(),
             progress_bar: false,
             progress_color: default_accent(),
+            progress_scope: default_progress_scope(),
             cover_motion: String::new(),
             background: default_background(),
             gradient_from: default_grad_from(),
@@ -146,6 +152,10 @@ fn default_viz_opacity() -> u32 {
 }
 fn default_accent() -> String {
     "#39FF14".into()
+}
+/// M2: phạm vi thanh tiến độ mặc định — "part" (hành vi cũ).
+fn default_progress_scope() -> String {
+    "part".into()
 }
 fn default_background() -> String {
     "gradient".into()

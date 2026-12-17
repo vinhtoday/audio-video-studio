@@ -206,10 +206,10 @@ pub(crate) fn cases() -> Vec<Value> {
         };
         out.push(opt_text(
             format!("watermark-chu/{pn}"),
-            build_watermark_text_filter(&w, Path::new("work/wm.txt"), &font, &f9, Reserves::default()),
+            build_watermark_text_filter(&w, Path::new("work/wm.txt"), &font, &f9, Reserves::default(), 0.0),
         ));
         let l = WatermarkOptions { kind: WmKind::Logo, logo_scale_pct: 18, ..w };
-        let lo = build_watermark_logo(&l, &f9, 2, Reserves { top: 120.0, bottom: 0.0 });
+        let lo = build_watermark_logo(&l, &f9, 2, Reserves { top: 120.0, bottom: 0.0 }, 0.0);
         out.push(args(format!("watermark-logo/{pn}"), vec![lo.prep, lo.x, lo.y]));
     }
     {
@@ -224,12 +224,18 @@ pub(crate) fn cases() -> Vec<Value> {
         };
         out.push(opt_text(
             "watermark-chu/di-chuyen",
-            build_watermark_text_filter(&w, Path::new("work/wm.txt"), &font, &f16, Reserves::default()),
+            build_watermark_text_filter(&w, Path::new("work/wm.txt"), &font, &f16, Reserves::default(), 0.0),
         ));
         let tat = WatermarkOptions::default();
         out.push(opt_text(
             "watermark-chu/tat",
-            build_watermark_text_filter(&tat, Path::new("work/wm.txt"), &font, &f16, Reserves::default()),
+            build_watermark_text_filter(&tat, Path::new("work/wm.txt"), &font, &f16, Reserves::default(), 0.0),
+        ));
+        // M2: chia phần nối tiếp nền → đồng hồ watermark di chuyển là t + s_k
+        // (mốc tuyệt đối trên audio) thay vì chạy lại từ 0 mỗi phần.
+        out.push(opt_text(
+            "watermark-chu/di-chuyen-dong-ho-toan-cuc",
+            build_watermark_text_filter(&w, Path::new("work/wm.txt"), &font, &f16, Reserves::default(), 617.42),
         ));
     }
 

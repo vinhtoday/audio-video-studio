@@ -110,6 +110,8 @@ import { collectOverlayOptions } from "./fonts.js";
         visualizer_opacity_pct: Number($("opt-viz-opacity").value),
         progress_bar: $("opt-progress").checked,
         progress_color: $("opt-progress-color").value,
+        // M2: phạm vi thanh tiến độ khi chia phần ("part" | "overall").
+        progress_scope: $("opt-progress-scope").value,
       },
       // B2: chế độ khi audio vượt giới hạn + nhãn "Phần i/n" + điểm cắt kéo tay.
       split: {
@@ -122,6 +124,8 @@ import { collectOverlayOptions } from "./fonts.js";
         label_position: state.labelPosition,
         label_size_px: Number($("opt-label-size").value),
         label_color: $("opt-label-color").value,
+        // M2: nền nối tiếp — phần k bắt đầu đúng chỗ phần k-1 kết thúc.
+        continuous_background: !!($("opt-continuous-bg") && $("opt-continuous-bg").checked),
         cuts: manualCutsPayload(),
       },
     };

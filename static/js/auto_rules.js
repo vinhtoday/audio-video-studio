@@ -103,6 +103,7 @@ import {
       fitMode: state.fitMode,
       splitMode: state.splitMode,
       splitStrategy: state.splitStrategy,
+      continuousBg: !!($("opt-continuous-bg") && $("opt-continuous-bg").checked),
       loudnormOn: $("opt-loudnorm").checked, loudnormI: num("opt-loudnorm-i"),
       ducking: $("opt-ducking").checked, bgm: !!state.bgmFile,
       fade: num("opt-fade"), xfade: num("opt-xfade"), transition: $("opt-transition").value,

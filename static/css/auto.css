@@ -29,8 +29,10 @@ html[data-mode="advanced"] .mode-btn[data-mode="advanced"] { background: var(--a
 }
 
 /* ==================== Nhóm thu gọn <details> ==================== */
-details.adv-group { margin: 0 0 12px; border: 1px solid var(--line); border-radius: var(--r, 12px);
-  padding: 8px 12px 12px; background: rgba(255, 255, 255, .012); }
+/* 0.9.1: đệm dọc gọn lại (8/12 → 6/10, cách nhau 12 → 10) để trang Cơ bản
+   vừa trong 2500px ở 1366×900 — summary vẫn cao 34px, ô bên trong không đổi. */
+details.adv-group { margin: 0 0 10px; border: 1px solid var(--line); border-radius: var(--r, 12px);
+  padding: 6px 12px 10px; background: rgba(255, 255, 255, .012); }
 details.adv-group > summary { cursor: pointer; font-size: .8rem; font-weight: 700; color: var(--dim);
   list-style: none; display: flex; align-items: center; gap: 8px; min-height: 34px; }
 details.adv-group > summary::-webkit-details-marker { display: none; }
@@ -41,17 +43,27 @@ details.adv-group > .fields { margin-top: 10px; }
 details.adv-group > summary:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
 @media (max-width: 760px) { details.adv-group > summary { min-height: 44px; } }
 
-/* Menu Cấu hình (template kênh · dự án · đặt lại) */
-details.cfg-menu { padding: 0; overflow: hidden; }
+/* Menu Cấu hình (template kênh · dự án · đặt lại) — 0.9.1: đóng lại thì chỉ là
+   MỘT dòng mảnh (26px nội dung + 9px đệm trên/dưới = 44px, đủ cao cho touch),
+   không còn khoảng đệm 24px + 60px tối thiểu của thẻ thường. Tiêu đề, chú thích
+   "Template kênh · lưu / mở dự án · đặt lại mặc định" và mũi tên vẫn đủ; mở ra
+   thì phần thân đệm như cũ. Nằm trong lưới nên khoảng cách với thẻ dưới do
+   row-gap của .main-col đảm nhiệm (margin 12px bỏ đi). */
+details.cfg-menu { padding: 0; overflow: hidden; margin: 0; }
 details.cfg-menu > summary.cfg-summary { display: flex; align-items: center; gap: 12px; cursor: pointer;
-  list-style: none; padding: clamp(16px, 2.5vw, 24px); min-height: 60px; }
+  list-style: none; padding: 9px clamp(16px, 2.5vw, 24px); min-height: 44px; }
+details.cfg-menu[open] > summary.cfg-summary { padding-bottom: 3px; }
 details.cfg-menu > summary.cfg-summary::-webkit-details-marker { display: none; }
 details.cfg-menu > summary.cfg-summary::after { content: "▾"; color: var(--faint); margin-left: auto;
   transition: transform .15s; }
 details.cfg-menu[open] > summary.cfg-summary::after { transform: rotate(180deg); }
 .cfg-summary .sec-hint { margin-left: 0; }
-.cfg-body { padding: 0 clamp(16px, 2.5vw, 24px) clamp(16px, 2.5vw, 24px); display: grid; gap: 10px; }
+.cfg-body { padding: 4px clamp(16px, 2.5vw, 24px) clamp(14px, 1.8vw, 18px); display: grid; gap: 10px; }
 .cfg-part-head { font-size: .76rem; font-weight: 600; color: var(--dim); margin-top: 6px; }
+/* Trên màn hình hẹp chú thích của tiêu đề xuống dòng riêng, tiêu đề không bị ép. */
+@media (max-width: 760px) {
+  .cfg-summary .sec-hint { flex-basis: 100%; margin-left: 38px; text-align: left; }
+}
 
 /* ==================== Thẻ "Tóm tắt tự động" ==================== */
 .auto-summary { margin: 0 0 16px; border: 1px solid var(--line); border-radius: var(--r, 12px);
@@ -83,14 +95,27 @@ details.cfg-menu[open] > summary.cfg-summary::after { transform: rotate(180deg);
 
 /* ==================== Ô riêng của Cơ bản ==================== */
 #auto-bgm-field { margin-top: 4px; }
-.preset-more { margin-top: 10px; }
+.preset-more { margin-top: 8px; }
 #auto-more-list { margin-top: 8px; }
 #auto-lib-all { margin-top: 10px; }
+
+/* ==================== Ô "Tên sản phẩm" gọn khi chưa dùng ==================== */
+/* Ở Cơ bản, khi tên đang trống và không có mẫu đặt tên riêng (presets.js
+   scheduleNamePreview đặt class .idle cho #output-name-field): nhãn "Tên sản
+   phẩm / tên file" rời khỏi màn hình nhưng vẫn ở trong cây tiếp cận (vẫn là
+   tên của ô nhập), thẻ xem trước tên ẩn (placeholder nói cùng ý) → ô còn
+   MỘT dòng thay vì nhãn + ô + thẻ. Gõ tên / đặt mẫu riêng → hết .idle, hiện
+   lại đủ; Nâng cao luôn hiện đủ. Không bỏ ô nhập: focus, gõ, Xuất như cũ. */
+html[data-mode="basic"] #output-name-field.idle { position: relative; }
+html[data-mode="basic"] #output-name-field.idle > label {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+html[data-mode="basic"] #output-name-field.idle > #name-preview { display: none; }
 
 
 /* ==================== K2: giới hạn nền tảng ==================== */
 /* Cơ bản: 1 dòng nhỏ "Giới hạn: 10:00 (ghi chú) [Đổi]" cho mỗi nền tảng đang chọn. */
-.limit-lines { margin-top: 10px; display: grid; gap: 6px; }
+.limit-lines { margin-top: 8px; display: grid; gap: 4px; }
 .limit-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: .78rem; color: var(--dim); }
 .limit-line .ll-text { min-width: 0; }
 .limit-line .btn { margin-left: auto; padding: 2px 10px; font-size: .74rem; }

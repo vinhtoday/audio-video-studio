@@ -51,6 +51,14 @@ impl ProgressSpec {
             bar_h,
         }
     }
+
+    /// M2: thanh bắt đầu từ mốc `offset` (giây) — dùng khi chia phần với phạm
+    /// vi "overall": thanh chạy theo vị trí trên toàn bộ audio, phần k bắt
+    /// đầu đúng từ s_k (giống cơ chế bản xem thử đoạn giữa bài).
+    pub fn with_offset(mut self, offset: f64) -> Self {
+        self.offset = offset.max(0.0);
+        self
+    }
 }
 
 /// Kết quả lắp overlay cho pass cuối.

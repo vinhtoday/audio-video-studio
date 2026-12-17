@@ -67,7 +67,7 @@ pub use queue::JobStore;
 pub(crate) use manifest::PartsManifest;
 #[allow(unused_imports)]
 pub use queue::{parse_max_jobs, parent_progress};
-pub(crate) use prepare::{ClipInfo, merge_audios, mix_audio, original_size_mismatch};
+pub(crate) use prepare::{ClipInfo, merge_audios, mix_audio, original_size_mismatch, plan_splits_for_job};
 #[cfg(test)]
 use post::read_with_fallback;
 use prepare::{part_out_duration, parts_for, PreparedOriginal, PreparedJob, prepare_job};
@@ -86,7 +86,7 @@ pub(crate) use srt::srt_time;
 #[allow(unused_imports)]
 pub(crate) use run::is_cancelled;
 pub(crate) use run::{PresetError, run_final_pass, run_step, fail, fail_input};
-use filters::{common_frame, render_preset_from_chain, render_preset_original, render_audio_only};
+use filters::{common_frame, prepare_original_chain, render_preset_from_chain, render_preset_original, render_audio_only};
 #[cfg(test)]
 use filters::output_filename;
 #[cfg(test)]

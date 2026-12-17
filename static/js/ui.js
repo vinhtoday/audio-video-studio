@@ -3,6 +3,7 @@
 import { bindAuthDownload, mediaUrl } from "./api.js";
 import { state } from "./state.js";
 import { discardPreviewJob } from "./preview.js";
+import { clock } from "./auto.js";
   export function $(id) { return document.getElementById(id); }
   // ======================================================= tiện ích
   // 0.8: dùng hệ 1000 (KB/MB/GB thập phân) — cùng đơn vị với backend
@@ -18,14 +19,12 @@ import { discardPreviewJob } from "./preview.js";
     const digits = i === 0 || Number.isInteger(bytes) ? 0 : (bytes < 10 ? 2 : 1);
     return `${bytes.toFixed(digits)} ${units[i]}`;
   }
-  /** Đổi giây thành chuỗi m:ss — làm tròn TỔNG trước khi tách để không bao
-   * giờ hiện "0:60"/"2:60" (59.5s phải là "1:00", không phải "0:60"). */
+  /** Đổi giây thành chuỗi thời lượng "m:ss" (dưới 1 giờ) / "h:mm:ss" (từ 1 giờ)
+   *  — hàm duy nhất cho thẻ file, thanh điểm cắt, cảnh báo, thống kê, hàng đợi.
+   *  Làm tròn TỔNG giây TRƯỚC khi tách (auto.js clock) nên không bao giờ ra
+   *  "0:60"/"60:00": 59.5 → "1:00", 179.99 → "3:00", 3599.6 → "1:00:00". */
   export function formatDuration(sec) {
-    if (!Number.isFinite(sec) || sec <= 0) return "0:00";
-    const t = Math.round(sec);
-    const m = Math.floor(t / 60);
-    const s = t % 60;
-    return `${m}:${String(s).padStart(2, "0")}`;
+    return clock(sec);
   }
   /** Đồng bộ aria-checked cho nhóm nút chọn (seg-row) — gọi sau mỗi lần đổi
    * lựa chọn; trình đọc màn hình cần trạng thái radio này mới báo được. */

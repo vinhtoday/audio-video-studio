@@ -5,6 +5,7 @@ import { state } from "./state.js";
 import { updateDurationWarnings } from "./split.js";
 import { updateLoopNote } from "./clips.js";
 import { downloadBlob } from "./templates.js";
+import { clockTenths } from "./auto.js";
 import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
   // ======================================================= overlay
   /** Tải danh sách font hệ thống + font upload cho các ô chọn font. */
@@ -126,10 +127,11 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
     const vizOn = $("opt-viz").value !== "none";
     $("viz-opts").hidden = !vizOn;
     $("progress-color-field").hidden = !$("opt-progress").checked;
+    $("progress-scope-field").hidden = !$("opt-progress").checked;
     $("viz-height-value").textContent = `${$("opt-viz-height").value}%`;
     $("viz-opacity-value").textContent = `${$("opt-viz-opacity").value}%`;
   }
-  for (const id of ["opt-viz", "opt-progress", "opt-viz-position", "opt-viz-height", "opt-viz-color", "opt-viz-opacity", "opt-progress-color"]) {
+  for (const id of ["opt-viz", "opt-progress", "opt-viz-position", "opt-viz-height", "opt-viz-color", "opt-viz-opacity", "opt-progress-color", "opt-progress-scope"]) {
     $(id).addEventListener("input", syncVizControls);
     $(id).addEventListener("change", syncVizControls);
   }
@@ -207,14 +209,17 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
     pokeAuto("asr");
   }
 
+  // Ô thời gian của bảng cue: "mm:ss.s", từ 1 giờ "h:mm:ss.s". Làm tròn về
+  // 0,1s TRƯỚC khi tách phút (auto.js clockTenths) — cue kết thúc ở 59.96s
+  // hiện "01:00.0", không phải "00:60.0".
   function fmtCueTime(sec) {
-    const s = Math.max(0, Number(sec) || 0);
-    const m = Math.floor(s / 60);
-    return `${String(m).padStart(2, "0")}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
+    return clockTenths(sec);
   }
   function parseCueTime(v) {
     const t = String(v || "").trim().replace(",", ".");
-    const m = t.match(/^(\d+):(\d+(?:\.\d+)?)$/);
+    let m = t.match(/^(\d+):(\d{1,2}):(\d+(?:\.\d+)?)$/); // h:mm:ss(.s)
+    if (m) return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+    m = t.match(/^(\d+):(\d+(?:\.\d+)?)$/); // m:ss(.s)
     if (m) return Number(m[1]) * 60 + Number(m[2]);
     const n = Number(t);
     return isFinite(n) && n >= 0 ? n : null;
@@ -243,8 +248,9 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
         inp.style.cssText = "font-size:.78rem;padding:3px 6px;border:1px solid var(--border);border-radius:6px;background:transparent;color:inherit;";
         return inp;
       };
-      const cStart = mkInput(fmtCueTime(c.start), "cue-start", 9, `Bắt đầu cue ${i + 1}`);
-      const cEnd = mkInput(fmtCueTime(c.end), "cue-end", 9, `Kết thúc cue ${i + 1}`);
+      // "h:mm:ss.s" dài 10 ký tự (cũ: 9 — thiếu khi cue vượt 1 giờ).
+      const cStart = mkInput(fmtCueTime(c.start), "cue-start", 10, `Bắt đầu cue ${i + 1}`);
+      const cEnd = mkInput(fmtCueTime(c.end), "cue-end", 10, `Kết thúc cue ${i + 1}`);
       const cText = mkInput(c.text, "cue-text", 500, `Nội dung cue ${i + 1}`);
       cText.style.width = "100%";
       const set = (fn) => (e) => { fn(e.target.value, cueState.indexOf(c)); };

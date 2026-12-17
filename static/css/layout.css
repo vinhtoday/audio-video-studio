@@ -94,7 +94,11 @@
   .pill.on .dot { background: var(--success); box-shadow: 0 0 8px var(--success); animation: pulse 2s infinite; }
   @keyframes pulse { 50% { opacity: .5; } }
 
-  .layout { max-width: 960px; margin: 0 auto; padding: 24px clamp(16px, 3vw, 32px) 90px;
+  /* 0.9.1: khoảng cách dọc gọn lại để trang Cơ bản (1366×900, 2 video + audio
+     30 phút + TikTok) ≤ 2500px: đệm trên/dưới khung 24/90 → 16/56, khe thẻ
+     20 → 12 (2 cột) / 14 (1 cột), đệm thẻ tối đa 24 → 18, chân trang 48 → 24.
+     Không tính năng nào bị bỏ — chỉ khoảng trắng giữa các thẻ. */
+  .layout { max-width: 960px; margin: 0 auto; padding: 16px clamp(16px, 3vw, 32px) 56px;
     display: block; }
   .main-col { min-width: 0; }
   /* .side = cặp Xem trước + Xuất; dưới 1200px xếp như 2 thẻ thường.
@@ -102,9 +106,9 @@
      của .side nên Hết DÌNH trước hàng Hàng đợi / Kho: thẻ dưới luôn bấm
      được, không bị cột phải đè. */
   .side { min-width: 0; }
-  .side-in { display: grid; gap: 20px; min-width: 0; }
+  .side-in { display: grid; gap: 14px; min-width: 0; }
   .side-in > .card.card { margin-top: 0; }
-  .card + .side, .side + .card { margin-top: 20px; }
+  .card + .side, .side + .card { margin-top: 14px; }
 
   /* ==================== K1: 2 cột từ 1200px ====================
      Trái: Nguồn · Nền tảng · Kiểu. Phải (.side, dính theo cuộn): Xem trước +
@@ -114,7 +118,7 @@
      theo chiều cao thanh tiêu đề; --side-frame-* = kích thước khung xem trước. */
   @media (min-width: 1200px) {
     .layout { max-width: 1366px; }
-    .main-col { display: grid; column-gap: 20px; row-gap: 20px; align-items: start;
+    .main-col { display: grid; column-gap: 20px; row-gap: 12px; align-items: start;
       grid-template-columns: minmax(0, 1fr) clamp(400px, 42.5vw, 580px);
       grid-template-areas: "ctpl ctpl" "input side" "presets side" "overlay side" "queue library"; }
     .main-col > .card.card, .main-col > .side + .card { margin-top: 0; }
@@ -166,10 +170,11 @@
   }
 
   /* ==================== Cards + sections ==================== */
+  /* Đệm thẻ: 16–24px → 14–18px (0.9.1, thu gọn chiều cao trang Cơ bản). */
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-lg);
-    padding: clamp(16px, 2.5vw, 24px); backdrop-filter: blur(8px); }
-  .card + .card { margin-top: 20px; }
-  .sec-head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+    padding: clamp(14px, 1.8vw, 18px); backdrop-filter: blur(8px); }
+  .card + .card { margin-top: 14px; }
+  .sec-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
   .sec-no { width: 26px; height: 26px; border-radius: 8px; flex: none; font-size: .76rem; font-weight: 700;
     background: var(--accent-dim); color: var(--accent-2); border: 1px solid rgba(99,102,241,.3);
     display: grid; place-items: center; font-variant-numeric: tabular-nums; }
@@ -182,16 +187,16 @@
   .sec-count { color: var(--faint); font-size: .76rem; font-weight: 600; white-space: nowrap; }
   details.fold-card { padding: 0; overflow: hidden; }
   details.fold-card > summary.sec-head { cursor: pointer; list-style: none; user-select: none;
-    padding: clamp(16px, 2.5vw, 24px); margin-bottom: 0; }
+    padding: clamp(14px, 1.8vw, 18px); margin-bottom: 0; }
   details.fold-card > summary.sec-head::-webkit-details-marker { display: none; }
   details.fold-card > summary.sec-head::after { content: "▾"; flex: none; color: var(--faint); font-size: .9rem;
     transition: transform .15s; }
   details.fold-card[open] > summary.sec-head::after { transform: rotate(180deg); }
   details.fold-card > summary .lib-head-btn { margin-left: 0; }
   details.fold-card > summary.sec-head:focus-visible { outline: 2px solid var(--accent-2); outline-offset: -2px; }
-  .fold-body { padding: 0 clamp(16px, 2.5vw, 24px) clamp(16px, 2.5vw, 24px); }
+  .fold-body { padding: 0 clamp(14px, 1.8vw, 18px) clamp(14px, 1.8vw, 18px); }
 
-  footer { border-top: 1px solid var(--line); margin-top: 48px; padding: 20px clamp(16px,3vw,32px) 40px;
+  footer { border-top: 1px solid var(--line); margin-top: 24px; padding: 20px clamp(16px,3vw,32px) 40px;
     color: var(--faint); font-size: .76rem; }
   footer .foot-inner { max-width: 1440px; margin: 0 auto; display: flex; gap: 16px; flex-wrap: wrap; justify-content: space-between; }
 

@@ -96,12 +96,17 @@ import { etaSeconds, etaClock } from "./auto.js";
   // ======================================================= C4: hàng đợi
   let queueTimer = null;
   let queueBusy = false;
+  let queueRerun = false;
   const QUEUE_STATUS = {
     queued: "Chờ", running: "Đang chạy", done: "Xong ✓", error: "Lỗi", cancelled: "Đã huỷ",
   };
   /** Bắt đầu/nạp lại vòng polling hàng đợi. */
   export async function pollQueue() {
-    if (queueBusy) return;
+    // Đang có vòng poll bay thì NHỚ chạy lại một lần khi vòng đó xong. Trước
+    // đây gọi lúc đang bay bị bỏ luôn → ngay sau khi bấm Huỷ / Tiếp tục, thẻ
+    // job phải đợi nhịp 1,5s kế tiếp (hoặc vẽ lại bằng dữ liệu CŨ của vòng đang
+    // bay) mới đổi trạng thái. Chạy lại đúng 1 lần cho mỗi lần gọi bị trùng.
+    if (queueBusy) { queueRerun = true; return; }
     queueBusy = true;
     try {
       let d;
@@ -119,6 +124,7 @@ import { etaSeconds, etaClock } from "./auto.js";
       }
     } finally {
       queueBusy = false;
+      if (queueRerun) { queueRerun = false; pollQueue(); }
     }
   }
   // K3: thời điểm UI thấy job lần đầu + tiến độ cao nhất đã thấy — để tính
@@ -128,6 +134,39 @@ import { etaSeconds, etaClock } from "./auto.js";
   // Job đã thấy ở trạng thái done — dùng phát hiện "job vừa xong" để nạp lại
   // kho video và thu gọn giới thiệu (job Tiếp tục/Thử lại xong ngoài luồng xuất).
   const seenDoneJobs = new Set();
+
+  // "▶ Tiếp tục các phần chưa xong" chỉ có nghĩa khi job bị HUỶ / LỖI có phần
+  // đã XONG (≥ 1): những phần còn lại mới là "chưa xong". Chưa có phần nào
+  // xong → không có gì để tiếp tục → không hiện nút (job lỗi vẫn còn "↻ Thử
+  // lại", job huỷ còn "Xoá"); job không chia phần (không có part) → không hiện.
+  export function canResumeParts(j) {
+    return !!j && (j.status === "cancelled" || j.status === "error")
+      && (j.children || []).some((c) => c && c.part && c.status === "done");
+  }
+
+  // Thẻ job vừa được bấm nút Huỷ / Tiếp tục / Thử lại trong danh sách: id +
+  // trạng thái lúc bấm. Vòng poll KẾ TIẾP thấy trạng thái đã đổi thì vẽ lại
+  // NGAY (focus guard không được nuốt lần vẽ đó — polling chỉ chạy 1,5s/lần và
+  // dừng hẳn khi không còn job chạy) rồi trả focus về đúng thẻ cho người dùng
+  // bàn phím. Quá 15s mà trạng thái không đổi (thao tác không có hiệu lực)
+  // hoặc job đã rời danh sách thì quên.
+  let actedJob = null;
+  const ACTED_TTL_MS = 15000;
+  // Thẻ đang giữ focus do ta trả về sau thao tác (Huỷ / Tiếp tục / Thử lại).
+  // Focus guard KHÔNG được đứng hình chính thẻ đó: trong lúc job chạy lại tiến
+  // độ của nó phải cập nhật như thường, và khi job xong thẻ phải kịp chuyển
+  // sang "Xong ✓" + nút Xem/Tải (nếu chờ rời focus mới vẽ, người dùng chuột
+  // nhìn thẻ đứng yên ở "Đang chạy 0%" dù job đã xong). Mỗi lần vẽ lại, focus
+  // được đặt lại vào đúng nút tương ứng của thẻ, không cuộn trang. Người dùng
+  // tự rời focus (Tab, bấm chỗ khác) → thôi theo thẻ, focus guard về lại như cũ.
+  let followJob = null;
+  const isLiveJob = (j) => !!j && (j.status === "queued" || j.status === "running");
+  // Đang CHỦ ĐỘNG rời focus khỏi danh sách trước khi dựng lại DOM. Chromium
+  // bắn blur + focusout cả khi phần tử đang focus bị gỡ khỏi DOM / bị disable
+  // (sửa focus tự động, relatedTarget = null, target vẫn còn isConnected) —
+  // không thể phân biệt với người dùng bấm ra nền trang theo sự kiện, nên
+  // đánh dấu lúc ta tự làm.
+  let refit = false;
 
   function renderQueue(d) {
     const list = $("queue-list");
@@ -146,8 +185,18 @@ import { etaSeconds, etaClock } from "./auto.js";
       if (j.status === "done") seenDoneJobs.add(j.id);
       else seenDoneJobs.delete(j.id);
     }
-    // Giữ focus cho người dùng bàn phím (nút Huỷ / Tiếp tục / Tải).
-    if (list.contains(document.activeElement)) {
+    if (actedJob && (Date.now() - actedJob.at > ACTED_TTL_MS || !ids.has(actedJob.id))) actedJob = null;
+    const acted = actedJob
+      ? (d.jobs || []).find((j) => j.id === actedJob.id && j.status !== actedJob.from) || null
+      : null;
+    // Giữ focus cho người dùng bàn phím (nút Huỷ / Tiếp tục / Tải) — trừ đúng
+    // thẻ vừa được bấm nút mà trạng thái đã đổi (vẽ lại luôn) và thẻ đang giữ
+    // focus do ta trả về (thẻ đó, cùng các thẻ khác, phải cập nhật tiếp).
+    const activeEl = document.activeElement;
+    const focusRow = list.contains(activeEl) ? activeEl.closest(".q-row") : null;
+    const followed = followJob ? (d.jobs || []).find((j) => j.id === followJob) : null;
+    const follow = !!(focusRow && followed && focusRow.dataset.id === followJob);
+    if (focusRow && !acted && !follow) {
       if (newlyDone.length) scheduleQueueRefreshOnBlur();
       return;
     }
@@ -170,6 +219,13 @@ import { etaSeconds, etaClock } from "./auto.js";
       pillText.textContent = `${running + queued} job đang chạy` + (queued ? ` · ${queued} chờ` : "");
       $("pill-queue").classList.toggle("on", running + queued > 0);
     }
+    // Focus còn trong danh sách (thẻ được vẽ lại dù có focus: thẻ vừa thao tác
+    // hoặc thẻ đang được theo) → chủ động blur TRƯỚC khi gỡ nút cũ, để
+    // focusout sinh ra là của ta (xem refit) chứ không bị coi là người dùng rời đi.
+    if (list.contains(document.activeElement)) {
+      refit = true;
+      try { document.activeElement.blur(); } finally { refit = false; }
+    }
     list.innerHTML = "";
     if (!jobs.length) {
       list.innerHTML = '<div class="queue-empty">Chưa có job nào — job mới sẽ xếp hàng ở đây.</div>';
@@ -178,6 +234,7 @@ import { etaSeconds, etaClock } from "./auto.js";
     for (const j of jobs) {
       const row = document.createElement("div");
       row.className = "q-row " + j.status;
+      row.dataset.id = j.id;
       const chip = document.createElement("span");
       chip.className = "q-chip " + j.status;
       chip.textContent = QUEUE_STATUS[j.status] || j.status;
@@ -209,16 +266,19 @@ import { etaSeconds, etaClock } from "./auto.js";
       pct.textContent = pctText;
       row.appendChild(pct);
       if (j.status === "queued" || j.status === "running") {
-        row.appendChild(queueBtn("✖ Huỷ", `/api/jobs/${j.id}/cancel`, "POST", false));
+        row.appendChild(queueBtn("✖ Huỷ", `/api/jobs/${j.id}/cancel`, "POST", { job: j.id, from: j.status }));
       } else if (j.status === "error") {
-        if ((j.children || []).some((c) => c.part)) {
-          row.appendChild(queueBtn("▶ Tiếp tục các phần chưa xong", `/api/jobs/${j.id}/resume`, "POST", true, j.id));
+        if (canResumeParts(j)) {
+          row.appendChild(queueBtn("▶ Tiếp tục các phần chưa xong", `/api/jobs/${j.id}/resume`, "POST",
+            { retry: true, track: j.id, job: j.id, from: j.status, resume: true }));
         }
-        row.appendChild(queueBtn("↻ Thử lại", `/api/jobs/${j.id}/retry`, "POST", true));
-        row.appendChild(queueBtn("Xoá", `/api/jobs/${j.id}`, "DELETE", false));
+        row.appendChild(queueBtn("↻ Thử lại", `/api/jobs/${j.id}/retry`, "POST",
+          { retry: true, job: j.id, from: j.status }));
+        row.appendChild(queueBtn("Xoá", `/api/jobs/${j.id}`, "DELETE"));
       } else {
-        if (j.status === "cancelled" && (j.children || []).some((c) => c.part)) {
-          row.appendChild(queueBtn("▶ Tiếp tục các phần chưa xong", `/api/jobs/${j.id}/resume`, "POST", true, j.id));
+        if (canResumeParts(j)) {
+          row.appendChild(queueBtn("▶ Tiếp tục các phần chưa xong", `/api/jobs/${j.id}/resume`, "POST",
+            { retry: true, track: j.id, job: j.id, from: j.status, resume: true }));
         }
         if (j.status === "done") {
           // K3: job Tiếp tục/Thử lại xong ngoài luồng xuất cũng phải có nút
@@ -249,16 +309,45 @@ import { etaSeconds, etaClock } from "./auto.js";
             row.appendChild(dl);
           }
         }
-        row.appendChild(queueBtn("Xoá", `/api/jobs/${j.id}`, "DELETE", false));
+        row.appendChild(queueBtn("Xoá", `/api/jobs/${j.id}`, "DELETE"));
       }
       list.appendChild(row);
     }
+    // Thẻ vừa được bấm nút đã đổi trạng thái (huỷ xong, xếp lại hàng…) → focus
+    // về nút Tiếp tục nếu có, không thì nút đầu tiên không phá huỷ của thẻ.
+    if (acted) {
+      actedJob = null;
+      followJob = focusActedRow(acted.id) ? acted.id : null;
+    } else if (follow) {
+      focusActedRow(followJob, true);
+    }
+    if (followJob && !isLiveJob((d.jobs || []).find((j) => j.id === followJob))) followJob = null;
     // Job vừa chuyển sang done (Tiếp tục/Thử lại ở thẻ Hàng đợi) → nạp lại
     // kho video + pokeAuto("exported") như khi xuất bình thường.
     if (newlyDone.length) {
       loadLibrary();
       pokeAuto("exported");
     }
+  }
+  // Trả focus về thẻ job vừa được thao tác: ưu tiên nút "Tiếp tục các phần
+  // chưa xong" (ngay sau Huỷ) cho người dùng bàn phím; không bao giờ tự đặt
+  // focus lên "Xoá" (bấm Enter lần nữa sẽ xoá job) mà đặt lên chính thẻ.
+  // Chỉ khi focus còn trong danh sách hoặc đã rơi về <body> (nút vừa bấm bị
+  // disable làm mất focus) — người dùng đã bấm sang ô khác thì không giật lại.
+  // `preventScroll` cho lần đặt lại sau mỗi lần vẽ (người dùng có thể đã cuộn
+  // trang đi chỗ khác). Trả về true nếu focus đã thực sự đặt vào thẻ.
+  function focusActedRow(id, preventScroll) {
+    const list = $("queue-list");
+    const active = document.activeElement;
+    if (!list.contains(active) && active !== document.body) return false;
+    const row = list.querySelector(`.q-row[data-id="${CSS.escape(String(id))}"]`);
+    if (!row) return false;
+    const opts = preventScroll ? { preventScroll: true } : undefined;
+    const target = row.querySelector(".q-btn.resume") || row.querySelector(".q-btn:not(.destructive)");
+    if (target) { target.focus(opts); return document.activeElement === target; }
+    row.tabIndex = -1;
+    row.focus(opts);
+    return document.activeElement === row;
   }
   // Khi focus guard đã bỏ qua lần vẽ cuối: rời focus khỏi thẻ → vẽ lại NGAY.
   let queueBlurTimer = null;
@@ -269,12 +358,27 @@ import { etaSeconds, etaClock } from "./auto.js";
       pollQueue();
     }, 120);
   }
-  $("queue-list").addEventListener("focusout", () => scheduleQueueRefreshOnBlur());
-  function queueBtn(text, url, method, isRetry, jobId) {
+  // Người dùng tự rời focus khỏi thẻ (Tab, bấm chỗ khác) → thôi theo thẻ đó —
+  // lần vẽ sau không tự giật focus về nút họ vừa rời, và vẽ lại ngay lần cuối
+  // mà focus guard đã bỏ qua. Hai trường hợp KHÔNG phải người dùng rời đi:
+  // focus rơi do ta chủ động blur trước khi vẽ (refit), hoặc do nút vừa bấm bị
+  // disable (Chromium bắn focusout lúc sửa focus tự động) — lần vẽ sau thao tác
+  // sẽ tự trả focus về đúng thẻ.
+  $("queue-list").addEventListener("focusout", (e) => {
+    const t = e.target;
+    if (refit || (t instanceof HTMLElement && t.disabled === true)) return;
+    followJob = null;
+    scheduleQueueRefreshOnBlur();
+  });
+  // `o` = { job: id thẻ, from: trạng thái lúc bấm, retry: job được xếp lại,
+  //         track: id cần theo dõi tiến độ, resume: là nút Tiếp tục }.
+  function queueBtn(text, url, method, o = {}) {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "q-btn";
     b.textContent = text;
+    if (o.resume) b.classList.add("resume");
+    if (method === "DELETE") b.classList.add("destructive");
     b.addEventListener("click", async () => {
       b.disabled = true;
       try {
@@ -285,12 +389,13 @@ import { etaSeconds, etaClock } from "./auto.js";
           b.disabled = false;
           return;
         }
-        if (isRetry) {
+        if (o.retry) {
           toast("Đã xếp lại job vào hàng đợi.", "info");
           // K3: job Tiếp tục/Thử lại cũng cần theo dõi tiến độ + nút tải như
           // job xuất: progress.js nghe sự kiện này và bật polling nếu đang rảnh.
-          if (jobId) window.dispatchEvent(new CustomEvent("rvm:track-job", { detail: { id: jobId } }));
+          if (o.track) window.dispatchEvent(new CustomEvent("rvm:track-job", { detail: { id: o.track } }));
         }
+        if (o.job) actedJob = { id: o.job, from: o.from || "", at: Date.now() };
       } catch {
         b.disabled = false;
         return;

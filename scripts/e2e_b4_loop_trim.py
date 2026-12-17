@@ -367,13 +367,34 @@ def main():
         rep.check(len(parts) == 2 and [round(c["part"]["end"] - c["part"]["start"], 1) for c in kids] == [7.5, 7.5],
                   "2 phần 7.5s + 7.5s", str([(c["part"]["start"], c["part"]["end"]) for c in kids]))
         if len(parts) == 2:
+            # M2: nền nối tiếp (mặc định BẬT) — phần 2 bắt đầu tại pha 7.5 mod 3.5
+            # = 0.5s trong chu kỳ lặp: khung đầu phần 2 = khung bản KHÔNG chia
+            # (f_c) tại s_2 = 7.5s, và khác khung đầu phần 1 (φ = 0). Điểm nối
+            # lặp trong phần 2 nằm tại 3.0s và 6.5s (0.5 + k×3.5).
             f0a, f0b = frame_rgb(parts[0], 0.0).astype(np.int16), frame_rgb(parts[1], 0.0).astype(np.int16)
+            fref = frame_rgb(f_c, 7.5).astype(np.int16)
             same0 = float(np.abs(f0a - f0b).mean()) if f0a.shape == f0b.shape else 99.0
+            match_ref = float(np.abs(fref - f0b).mean()) if fref.shape == f0b.shape else 99.0
             mads_p2, fps_p2 = frame_mads(parts[1])
-            jp2 = junction_mad(mads_p2, fps_p2, [3.5])
-            rep.check(same0 < 1.0, "mỗi phần lặp lại từ đầu: khung đầu phần 1 ≈ khung đầu phần 2", f"MAD={same0:.3f}")
+            jp2 = junction_mad(mads_p2, fps_p2, [3.0, 6.5])
+            rep.check(same0 > 5, "nền nối tiếp: khung đầu phần 2 ≠ phần 1 (nối đúng chỗ phần trước)",
+                      f"MAD={same0:.3f}")
+            rep.check(match_ref < 2.0, "khung đầu phần 2 = khung bản không chia tại s_2=7.5s",
+                      f"MAD={match_ref:.3f}")
             rep.check(abs(duration(parts[1]) - 7.5) < 0.3 and max(jp2) < 4 * max(float(np.median(mads_p2)), 0.5),
-                      "phần 2 dài 7.5s, điểm nối 3.5s liền mạch", f"d={duration(parts[1]):.2f} MAD={max(jp2):.2f}")
+                      "phần 2 dài 7.5s, điểm nối lặp (3.0s/6.5s) liền mạch", f"d={duration(parts[1]):.2f} MAD={max(jp2):.2f}")
+        # Tắt "nền nối tiếp" → hành vi cũ: mỗi phần nền lại từ đầu.
+        _, _s_off, parts_off = run(rep, "1e split tắt nền nối tiếp",
+                                    {**opts_cross, "presets": [{"id": LIMITED}],
+                                     "split": {"mode": "split", "continuous_background": False}},
+                                    [box4], [a15])
+        parts_off = sorted(parts_off, key=lambda p: p)
+        if len(parts_off) == 2:
+            g0a = frame_rgb(parts_off[0], 0.0).astype(np.int16)
+            g0b = frame_rgb(parts_off[1], 0.0).astype(np.int16)
+            same_off = float(np.abs(g0a - g0b).mean()) if g0a.shape == g0b.shape else 99.0
+            rep.check(same_off < 1.0, "tắt continuous_background → mỗi phần lặp lại từ đầu (hành vi cũ)",
+                      f"MAD={same_off:.3f}")
         st, resp = post_job({**opts_cross, "loop_crossfade_sec": 3}, [box4], [a15])
         rep.check(st == 400 and "Crossfade điểm nối" in str(resp.get("error", "")), "loop_crossfade_sec = 3 → 400",
                   f"{st} {str(resp.get('error', ''))[:80]}")

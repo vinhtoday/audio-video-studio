@@ -228,6 +228,10 @@
             </div>
           </div>
         </div>
+        <!-- M2: video nền nối tiếp giữa các phần — phần k bắt đầu đúng chỗ
+             phần k-1 kết thúc (như một video nền lặp liên tục bị cắt ra). -->
+        <div class="checkbox-row"><input type="checkbox" id="opt-continuous-bg" checked> <label for="opt-continuous-bg">Video nền nối tiếp giữa các phần</label></div>
+        <div class="fast-note" id="continuous-bg-note">Nối tiếp: phần k dựng nền tiếp đúng chỗ phần trước kết thúc (pha s_k mod chu kỳ lặp) — nhạc nền, watermark, thanh tiến độ cũng chạy theo mốc của cả bài. Tắt: mỗi phần nền lại từ đầu như bản trước.</div>
       </div>
       </details>
       <div class="dur-warnings" id="dur-warnings"></div>
@@ -635,6 +639,7 @@
             <div class="checkbox-row"><input type="checkbox" id="opt-fast"> <label for="opt-fast">Chế độ nhanh (giữ codec, điểm cắt theo keyframe)</label></div>
 <div class="checkbox-row"><input type="checkbox" id="opt-progress"> <label for="opt-progress">Thanh tiến độ (chạy theo thời lượng audio)</label></div>
 <div class="field" id="progress-color-field" hidden><label for="opt-progress-color">Màu thanh tiến độ</label><input type="color" id="opt-progress-color" value="#39FF14"></div>
+<div class="field" id="progress-scope-field" hidden><label for="opt-progress-scope">Thanh tiến độ khi chia phần</label><select id="opt-progress-scope" aria-label="Phạm vi thanh tiến độ khi chia phần"><option value="part" selected>Mỗi phần chạy 0 → 100%</option><option value="overall">Chạy theo vị trí trên cả bài</option></select></div>
 <div class="field"><label for="opt-viz">Visualizer âm thanh</label><select id="opt-viz"><option value="none">Tắt</option><option value="wave">Sóng âm (waveform)</option><option value="bars">Tần số (bars)</option><option value="spectrum">Quang phổ (spectrum)</option></select></div>
 <!-- M4: điều khiển visualizer chi tiết — chỉ hiện khi visualizer ≠ Tắt. Trùng tên trường backend. -->
 <div class="viz-opts" id="viz-opts" hidden>
@@ -818,6 +823,8 @@
           <div class="preview-row">
             <input type="number" id="opt-preview-start" min="0" step="1" value="0" aria-describedby="preview-hint">
             <select id="opt-preview-preset" aria-label="Preset dùng cho bản xem thử"></select>
+            <!-- M2: xem thử 10 giây đầu của một phần chia, đúng pha nền + nhạc nền. -->
+            <select id="opt-preview-part" aria-label="Xem thử từ phần" hidden><option value="">Từ giây…</option></select>
             <button class="btn btn-ghost" id="btn-preview" type="button" disabled>👁 Xem thử 10 giây</button>
           </div>
           <div class="fast-note" id="preview-hint">Render đúng chuỗi filter của bản xuất (khung, chữ, phụ đề, watermark, visualizer, thanh tiến độ, nhạc nền) ở độ phân giải thấp. Bản xem thử không vào kho video và tự xoá sau 10 phút.</div>

@@ -11,11 +11,15 @@ import { pokeAuto } from "./ui.js";
 
   // K3: bấm "Tiếp tục các phần chưa xong" / "Thử lại" ở thẻ Hàng đợi →
   // theo dõi tiến độ job đó như một job xuất (nút tải, kho tự nạp khi xong).
-  // Chỉ bật khi chưa có job nào đang theo dõi — không cướp polling của
-  // lần xuất đang chạy.
+  // Chỉ bật khi chưa có vòng poll tiến độ nào đang chạy — không cướp polling
+  // của lần xuất đang chạy. Job đứng trong state.jobIds mà vòng poll đã dừng
+  // (xong / huỷ / lỗi) thì vẫn phải bật lại: Tiếp tục ngay sau khi huỷ chính
+  // job này, thẻ tiến độ phải chạy tiếp chứ không đứng ở "Đã huỷ." với danh
+  // sách phần của lúc huỷ. Việc "đang theo dõi" nhìn vào pollTimer, không
+  // vào jobIds (finishPolling không xoá jobIds).
   window.addEventListener("rvm:track-job", (e) => {
     const id = e.detail && e.detail.id;
-    if (!id || state.pollTimer || state.jobIds.includes(id)) return;
+    if (!id || state.pollTimer) return;
     state.jobId = id;
     state.jobIds = [id];
     state.jobIsPreview = false;

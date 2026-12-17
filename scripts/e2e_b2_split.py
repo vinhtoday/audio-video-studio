@@ -279,10 +279,31 @@ def main():
         rep.check(end1 < mid1 * 0.35, "fade-out 0.3s ở điểm cắt (cuối phần 1)", f"giữa {mid1:.3f} / cuối {end1:.3f}")
         rep.check(beg2 < mid2 * 0.6, "fade-in 0.15s ở đầu phần 2", f"đầu {beg2:.3f} / giữa {mid2:.3f}")
         rep.check(beg1 > mid1 * 0.7, "phần đầu không fade-in (lấy đúng từ 0)", f"đầu {beg1:.3f} / giữa {mid1:.3f}")
-        # video lặp từ đầu: frame cùng thời điểm của 3 phần giống nhau.
+        # M2: nền nối tiếp (mặc định BẬT từ 0.9.2) — mỗi phần bắt đầu đúng chỗ
+        # phần trước kết thúc trong chu kỳ lặp nên frame cùng thời điểm của các
+        # phần KHÁC nhau từng đôi (trước 0.9.2 chúng giống hệt nhau).
         f1, f2, f3, fx = frame_gray(files[0], 0.5), frame_gray(files[1], 0.5), frame_gray(files[2], 0.5), frame_gray(files[0], 2.5)
-        rep.check(mad(f1, f2) < 2 and mad(f1, f3) < 2 and mad(f1, fx) > 3, "video mỗi phần lặp từ đầu chuỗi",
-                  f"mad(1,2)={mad(f1, f2):.1f} mad(1,3)={mad(f1, f3):.1f} mad(khác thì)={mad(f1, fx):.1f}")
+        rep.check(mad(f1, f2) > 3 and mad(f1, f3) > 3 and mad(f2, f3) > 3 and mad(f1, fx) > 3,
+                  "nền nối tiếp: frame đầu mỗi phần khác nhau (phần k nối đúng chỗ phần k-1)",
+                  f"mad(1,2)={mad(f1, f2):.1f} mad(1,3)={mad(f1, f3):.1f} mad(2,3)={mad(f2, f3):.1f}")
+        # Tắt tuỳ chọn → hành vi cũ: mỗi phần nền lại từ đầu (frame giống nhau).
+        st, resp = post_job({**base_opts, "split": {"mode": "split", "continuous_background": False}}, tone25)
+        assert st == 200, resp
+        s_off = wait_job(resp["job_id"])
+        kids_off = [c for c in s_off.get("children", []) if c.get("part")]
+        files_off = []
+        for c in kids_off:
+            p = f"{OUT}/A_off_phan{c['part']['index']}.mp4"
+            code, _hdr = download(c["key"], resp["job_id"], p)
+            if code == 200:
+                files_off.append(p)
+        if len(files_off) == 3:
+            g1, g2 = frame_gray(files_off[0], 0.5), frame_gray(files_off[1], 0.5)
+            rep.check(mad(g1, g2) < 2 and mad(g1, frame_gray(files_off[2], 0.5)) < 2,
+                      "tắt continuous_background → mỗi phần nền lại từ đầu (hành vi cũ)",
+                      f"mad(1,2)={mad(g1, g2):.1f}")
+        else:
+            rep.check(False, "tắt continuous_background: đủ 3 phần để so", f"{len(files_off)} file")
         # zip 1 preset → entry phẳng. Job chỉ báo "done" SAU khi zip đã có.
         rep.check(s.get("has_zip") is True, "status done ⇒ zip đã sẵn sàng (không báo xong sớm)")
         st, hdr, zdata = req("GET", f"/api/jobs/{jid}/download", raw=True)

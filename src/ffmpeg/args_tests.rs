@@ -555,3 +555,30 @@ fn final_faststart_present() {
     let args = final_args_for(&aopts(100.0, 0.0, false));
     assert!(args.windows(2).any(|w| w[0] == "-movflags" && w[1] == "+faststart"));
 }
+
+// M2: nền nối tiếp — phần k đọc chuỗi/lặp từ pha φ_k: `-ss φ` là input option
+// của input CHUỖI (đứng trước -stream_loop -1 -i chain); -ss của audio vẫn
+// riêng. φ = 0 → không thêm gì, lệnh giữ nguyên hệt bản trước (phần 1).
+#[test]
+fn segment_video_seek_precedes_stream_loop_and_zero_unchanged() {
+    // φ = 2.5: "-ss 2.500 -stream_loop -1 -i /tmp/chain.mp4"
+    let args = seg_args(Some(AudioSegment::new(10.0, 20.0, false, false).with_video_seek(2.5)), 0.0);
+    let s: Vec<&str> = args.iter().map(|x| x.as_str()).collect();
+    let ss_video = s.iter().position(|a| *a == "2.500").expect("thiếu -ss 2.500 của video");
+    assert_eq!(s[ss_video - 1], "-ss", "-ss φ đứng trước -stream_loop: {s:?}");
+    let loop_i = s.iter().position(|a| *a == "-stream_loop").unwrap();
+    let chain_i = s.iter().position(|a| *a == "/tmp/chain.mp4").unwrap();
+    assert!(ss_video < loop_i && loop_i + 3 == chain_i, "-ss → -stream_loop -1 -i chain: {s:?}");
+    // -ss của audio (đoạn 10s) vẫn là input option riêng của audio.
+    let audio_i = s.iter().position(|a| *a == "/tmp/a.mp3").unwrap();
+    assert!(s[..audio_i].contains(&"10.000"), "audio -ss 10.000 vẫn có: {s:?}");
+    // Hai -ss: một cho chuỗi, một cho audio.
+    assert_eq!(s.iter().filter(|a| **a == "-ss").count(), 2, "{s:?}");
+
+    // φ = 0 → KHÔNG thêm -ss cho chuỗi (lệnh của phần 1 không đổi).
+    let zero = seg_args(Some(AudioSegment::new(0.0, 10.0, true, false)), 0.0);
+    let zs: Vec<&str> = zero.iter().map(|x| x.as_str()).collect();
+    let loop_z = zs.iter().position(|a| *a == "-stream_loop").unwrap();
+    assert_eq!(&zs[..loop_z], ["-hide_banner", "-loglevel", "error"],
+        "bắt đầu lệnh giữ nguyên hệt cũ (không -ss chen trước): {zs:?}");
+}

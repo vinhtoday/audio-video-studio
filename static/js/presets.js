@@ -106,10 +106,29 @@ import { pokeAuto } from "./ui.js";
     pokeAuto("presets");
   }
 
+  // 0.9.1: ô "Tên sản phẩm" gọn thành MỘT dòng khi CHƯA dùng — tên đang trống
+  // và không có mẫu đặt tên riêng (mẫu trống / {ten}). auto.css (chỉ ở Cơ bản)
+  // ẩn nhãn khỏi màn hình (vẫn trong cây tiếp cận) và thẻ xem trước tên;
+  // placeholder nói cùng ý. Gõ tên, đặt mẫu riêng → hết .idle mà hiện lại đủ;
+  // Nâng cao luôn hiện đủ (CSS theo data-mode). Ô nhập không bao giờ bị ẩn.
+  const NAME_PH_FULL = "VD: Kem chống nắng — để trống thì đặt tên mặc định";
+  const NAME_PH_IDLE = "✎ Tên sản phẩm — để trống thì tự đặt tên theo nền tảng";
+  export function syncNameField() {
+    const field = $("output-name-field");
+    const inp = $("opt-name");
+    const pattern = $("opt-name-pattern");
+    if (!field || !inp || !pattern) return;
+    const pat = pattern.value.trim();
+    const idle = !inp.value.trim() && (!pat || pat === "{ten}");
+    field.classList.toggle("idle", idle);
+    inp.placeholder = idle ? NAME_PH_IDLE : NAME_PH_FULL;
+  }
+
   // A2: xem trước tên file output theo "Tên sản phẩm" + preset đang chọn.
   // Debounce 250ms để không spam API khi gõ; lỗi mạng → im lặng giữ gợi ý cũ.
   let namePreviewTimer = null;
   export function scheduleNamePreview() {
+    syncNameField(); // chạy tức thì — không chờ debounce của phần xem trước
     if (namePreviewTimer) clearTimeout(namePreviewTimer);
     namePreviewTimer = setTimeout(updateNamePreview, 250);
   }

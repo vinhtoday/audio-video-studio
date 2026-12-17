@@ -3,7 +3,7 @@
 **Ghép audio radio vào video và xuất đồng loạt cho mọi nền tảng — TikTok, Reels, YouTube Shorts, Facebook, Instagram, Threads, X — chỉ bằng 1 cú bấm.**
 
 [![CI](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-0.9.1-6366f1)](https://github.com/vinhtoday/audio-video-studio/releases)
+[![Release](https://img.shields.io/badge/release-0.9.2-6366f1)](https://github.com/vinhtoday/audio-video-studio/releases)
 [![Downloads](https://img.shields.io/badge/tải-Windows%20%7C%20macOS%20%7C%20Linux-0ea5e9)](https://github.com/vinhtoday/audio-video-studio/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-334155)](LICENSE)
 
@@ -89,7 +89,7 @@ Kiểm tra máy đã sẵn sàng chưa (không tạo thư mục, không mở tr�
 ```
 
 ```text
-Radio Video Studio 0.9.1 — kiểm tra cài đặt
+Radio Video Studio 0.9.2 — kiểm tra cài đặt
 Hệ điều hành      : linux x86_64
 File chạy         : /opt/radio-video-studio/radio-video-merger
 ffmpeg           : /usr/bin/ffmpeg — ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
@@ -401,12 +401,12 @@ chạy. Từ 0.9.0, `e2e_ui.py`, `e2e_v04.py`, `e2e_viz_wave.py`, `e2e_deep_*.py
 **Phát hành** (`.github/workflows/release.yml`) — quy trình:
 
 1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), cập nhật badge + ghi chú bản mới vào mục **Lịch sử phiên bản** trong README (tài liệu dự án gồm README.md + SETUP.md; docs/API.md là tham chiếu API).
-2. Commit rồi đẩy tag trùng version: `git tag v0.9.1 && git push origin v0.9.1`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
+2. Commit rồi đẩy tag trùng version: `git tag v0.9.2 && git push origin v0.9.2`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
 3. Workflow build `--release --locked` cho `linux-x64` (ubuntu-24.04), `windows-x64` (windows-2025), `macos-arm64` (macos-15), `macos-x64` (macos-15-intel); mỗi binary qua `--version` + `--check`. `scripts/package_release.sh` đóng gói zip/tar.gz (file chạy + `presets_config.json` + `README.md` + `LICENSE`); gói Linux được giải nén sang thư mục khác và chạy thử (`--check`, `GET /` so khớp `static/index.html`).
 4. GitHub Release `v<version>` tạo với 4 gói + `SHA256SUMS.txt`; nội dung = lời dẫn tới mục *Lịch sử phiên bản* trong README + danh sách commit tự sinh.
 5. **Kiểm chứng chéo** (job `verify`): tải đúng 4 gói từ Release vừa tạo (không phải artifact nội bộ), đối chiếu SHA256 từng gói, kiểm mỗi gói đủ 4 file (`scripts/verify_release_assets.py`), rồi giải nén và chạy `--check` trên runner đúng nền tảng của từng gói — 4 nền tảng độc lập, fail sớm nếu gói hỏng.
 
-Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.9.1 linux-x64 tar.gz dist`.
+Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.9.2 linux-x64 tar.gz dist`.
 
 ## 🤝 Đóng góp
 
@@ -475,6 +475,12 @@ MIT — xem [LICENSE](LICENSE).
 
 ## Lịch sử phiên bản
 
+- **Bản 0.9.2 (17/12) — M2 · Video nền nối tiếp giữa các phần (THAY ĐỔI HÀNH VI MẶC ĐỊNH)**:
+  - Chia phần: phần k dựng video nền bắt đầu **đúng chỗ phần k-1 kết thúc** (pha `s_k mod U` của chu kỳ lặp, dùng đúng điểm cắt thật kể cả khi cắt tại im lặng/kéo tay) — như thể một video nền lặp liên tục bị cắt ra. Phần 1 và job không chia: lệnh ffmpeg **không đổi** (golden 101 vector cũ giữ nguyên một ký tự, thêm 5 vector mới). Nhạc nền nối tiếp theo đúng pha (`bgm_k = s_k mod độ dài bgm`); watermark di chuyển dùng đồng hồ toàn bộ audio; thanh tiến độ có phạm vi `part` (mặc định) / `overall`.
+  - Tuỳ chọn `split.continuous_background` **mặc định bật** (`false` = hành vi cũ mỗi phần nền từ đầu; project.json cũ đọc ra `true`); `visuals.progress_scope`; `options.preview.part` cho `POST /api/preview`.
+  - UI: công tắc "Video nền nối tiếp giữa các phần" (Nâng cao) + nhãn thẻ Tóm tắt tự động + ô "Xem thử từ phần N".
+  - Tiếp tục sau khi huỷ: `parts.json` lưu φ_k, pha nhạc nền, cờ; kết quả Tiếp tục khớp tuyệt đối lần chạy thẳng (framemd5 từng phần); đổi cờ/tuỳ chọn giữa hai lần chạy → từ chối (vân tay input đổi).
+  - Hiệu năng: dịch pha bằng input seek `-ss φ` trước `-stream_loop -1` — chi phí chỉ tỉ lệ với φ, không dựng lại nền cho mỗi phần (chi tiết `docs/REFACTOR_NOTES.md`). E2E `scripts/e2e_m2_tiep_noi.py` (60): khung đầu phần 2/3 khớp bản không chia tại s_k (SSIM ≥ 0.9), 3 khung đầu khác nhau, tần số trội nhạc nền khớp ±5%.
 - **Bản 0.9.1 (12/12) — K1 · K2 · K3**:
   - **K1 — Tóm tắt tự động một nguồn:** hàm `autoPlan()` dựng cùng lúc `{context, summary, options}`; thẻ "Tóm tắt tự động" và request xuất không thể lệch nhau. Chỉ sự kiện **thật** của người dùng (`isTrusted`) mới khoá quy tắc; nạp trang/áp template/dự án không tự khoá. Số phần nhất quán mọi nơi (UI, tên file, server) với **dung sai 0,5 s**; bố cục 2 cột ≥ 1200 px, trang Cơ bản ≤ 2600 px @ 1366×900.
   - **K2 — Giới hạn theo cấu hình:** 12 preset builtin (thêm **Instagram Reels** 20 phút/khuyến nghị 3 phút, **YouTube Shorts** 3 phút, **Facebook Reels** không giới hạn), id cũ giữ nguyên. TikTok 5 tier (3/5/10/30/60 phút, mặc định 10 phút); X miễn phí/Premium; Facebook/YouTube theo xác minh. `GET/PUT /api/preset-limits` lưu `settings.json`; job mang giới hạn đã chốt nên project/template/CLI cho kết quả giống UI. Bảng "Giới hạn nền tảng" (Nâng cao) + dòng "Giới hạn: … [Đổi]" (Cơ bản).

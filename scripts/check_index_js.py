@@ -37,6 +37,36 @@ UNIT = {
         (1000, "1 KB"),
         (0, "0 B"),
     ],
+    # Làm tròn TỔNG giây TRƯỚC khi tách phút/giờ — không bao giờ ra "x:60";
+    # từ 1 giờ đổi sang "h:mm:ss". 4 ca của yêu cầu + biên.
+    "formatDuration": [
+        (59.5, "1:00"),
+        (179.99, "3:00"),
+        (3599.6, "1:00:00"),
+        (0, "0:00"),
+        (59.4, "0:59"),
+        (119.5, "2:00"),
+        (3599.4, "59:59"),
+        (3723.9, "1:02:04"),
+        (-5, "0:00"),
+        ("abc", "0:00"),
+    ],
+    "clock": [
+        (59.5, "1:00"),
+        (179.99, "3:00"),
+        (3599.6, "1:00:00"),
+        (0, "0:00"),
+        (1800, "30:00"),
+        (3723, "1:02:03"),
+    ],
+    # Đồng hồ 0,1s của ô trim / bảng cue — làm tròn về 0,1s trước khi tách.
+    "clockTenths": [
+        (59.96, "01:00.0"),
+        (3599.96, "1:00:00.0"),
+        (0, "00:00.0"),
+        (59.94, "00:59.9"),
+        (125.47, "02:05.5"),
+    ],
 }
 
 HARNESS = r"""
@@ -94,8 +124,13 @@ for name, cases in UNIT.items():
         print(f"✗ không trích được hàm {name}() từ static/js/")
         unit_ok = False
         continue
-    p = outdir / f"unit_{name}.js"
-    p.write_text(code + (HARNESS % name), encoding="utf-8")
+    p = outdir / f"unit_{name}.mjs"
+    # Hàm có thể ủy quyền sang auto.js (formatDuration → clock): nạp auto.js
+    # thật (module thuần, không import gì) thay vì chép công thức sang test —
+    # trừ đúng tên hàm đang kiểm (khai báo lại thì trùng tên).
+    aliases = "".join(f"const {n} = A.{n};\n" for n in ("clock", "clockTenths") if n != name)
+    prelude = f'import * as A from {(js_dir / "auto.js").resolve().as_uri()!r};\n' + aliases
+    p.write_text(prelude + code + (HARNESS % name), encoding="utf-8")
     r = subprocess.run(["node", str(p), json.dumps(cases, ensure_ascii=False)], capture_output=True, text=True, encoding="utf-8")
     print(r.stdout, end="")
     if r.returncode != 0:

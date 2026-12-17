@@ -85,11 +85,13 @@ import { sanitizeLocks } from "./auto.js";
       "opt-duck-attack", "opt-duck-release", "opt-loudnorm", "opt-loudnorm-i", "opt-loudnorm-precise",
       // B2: nhãn "Phần i/n" (chế độ chia/cắt và vị trí nhãn lưu ở __splitMode / __labelPosition)
       "opt-label-enable", "opt-label-size", "opt-label-color",
+      // M2: video nền nối tiếp giữa các phần (bật mặc định).
+      "opt-continuous-bg",
       // K3: chiến lược chia + số phút mục tiêu.
       "split-strategy", "split-target-minutes",
-      // Visualizer + thanh tiến độ (M4)
+      // Visualizer + thanh tiến độ (M4) + phạm vi thanh khi chia phần (M2)
       "opt-viz", "opt-viz-position", "opt-viz-height", "opt-viz-color", "opt-viz-opacity",
-      "opt-progress", "opt-progress-color",
+      "opt-progress", "opt-progress-color", "opt-progress-scope",
       // Chữ overlay
       "txt-enable", "txt-content", "txt-font", "txt-size", "txt-color", "txt-color-hex",
       "txt-border", "txt-border-color", "txt-border-color-hex", "txt-start", "txt-end",

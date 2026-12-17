@@ -94,6 +94,25 @@
     return `${duration}|${max}`;
   }
 
+  // M2: biên từng phần [{start, end}] của một preset theo kế hoạch chia đang
+  // có hiệu lực (điểm kéo tay → kế hoạch server → công thức ước lượng) — dùng
+  // cho ô "Xem thử từ phần N". Không chia phần → mảng rỗng.
+  export function partBoundaries(id) {
+    const t = selectedTargets().find((x) => x.id === id);
+    if (!t || state.splitMode !== "split" || !state.audioDuration) return [];
+    const lim = state.splitStrategy === "none" ? 0 : strategyPlanLimit(t);
+    if (!lim || !overLimit(state.audioDuration, lim)) return [];
+    const ec = effectiveCuts(id, state.audioDuration, lim);
+    const bounds = [];
+    let s = 0;
+    for (const c of ec.cuts) {
+      bounds.push({ start: s, end: c });
+      s = c;
+    }
+    bounds.push({ start: s, end: state.audioDuration });
+    return bounds.length >= 2 ? bounds : [];
+  }
+
   // Điểm cắt đang có hiệu lực: tay (còn hợp lệ với audio hiện tại), kết quả
   // preview của server, hoặc chia đều (khi chưa có / lỗi mạng → ước lượng).
   function effectiveCuts(id, duration, max) {
@@ -242,6 +261,9 @@
   }
 
   export function updateDurationWarnings() {
+    try {
+      document.dispatchEvent(new CustomEvent("rvm:split-plan"));
+    } catch { /* trình duyệt cũ không có CustomEvent — bỏ qua */ }
     const box = $("dur-warnings");
     box.innerHTML = "";
     if (!state.audioDuration) { lastPreviewDuration = null; lastPreviewSig = null; return; }

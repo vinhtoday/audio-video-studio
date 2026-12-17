@@ -362,6 +362,37 @@ pub fn needs_loop(chain_duration: f64, out_duration: f64) -> bool {
     out_duration > chain_duration + 1e-3
 }
 
+/// M2: pha video nền của một phần chia khi bật "video nền nối tiếp".
+///
+/// Dòng thời gian đầu ra T = audio sau trim + nối; phần k phủ `[s_k, e_k)`.
+/// Nền là vòng lặp vô hạn của đơn vị lặp `U` (chuỗi đã ghép, trừ crossfade
+/// điểm nối nếu có) → lúc thời điểm `s_k`, vòng lặp đang phát vị trí
+/// `s_k mod U`. Phần k dựng nền bắt đầu từ đúng vị trí đó rồi lặp tiếp —
+/// như thể một video nền lặp liên tục bị cắt ra thành các phần.
+///
+/// - `U` không xác định / ≤ 0 / `start` không xác định → 0 (dựng từ đầu).
+/// - Pha nhỏ hơn 1 khung hình (`1/fps`) → 0: phần đầu hoặc lệch dấu phẩy
+///   động không đáng kể (kiểu 59.999 khi `s_k` là bội của `U`).
+/// - Pha sát CUỐI chu kỳ (cách `U` dưới 1 khung) → 0: `3 × U` có thể ra
+///   `U − ε` sau phép chia; coi là khớp mốc thay vì lệch cả một giây ảo.
+///
+/// Thuần (không gọi ffmpeg).
+pub fn video_phase(start: f64, unit_len: f64, fps: u32) -> f64 {
+    if !unit_len.is_finite() || unit_len <= 0.0 || !start.is_finite() {
+        return 0.0;
+    }
+    let frame = 1.0 / fps.max(1) as f64;
+    let s = start.max(0.0);
+    if s < frame {
+        return 0.0;
+    }
+    let p = s % unit_len;
+    if p < frame || unit_len - p < frame {
+        return 0.0;
+    }
+    p
+}
+
 /// B4: filter graph dựng "đơn vị lặp" U từ chuỗi C đã ghép (input 0, dài `d`):
 /// `U = xfade(C[f:d], C[0:f], transition=fade, duration≈f, offset=d-2f)` → dài
 /// `d - f`; khung đầu của U (= C[f]) nối liền với khung cuối của U nên lặp U

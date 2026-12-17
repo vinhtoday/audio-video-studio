@@ -60,6 +60,7 @@ pub use video::{
     concat_list_content,
     loop_crossfade_sec,
     needs_loop,
+    video_phase,
     build_loop_unit_args,
 };
 pub use probe::{MediaInfo, probe};

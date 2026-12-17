@@ -145,10 +145,10 @@ Gọi các route này trước khi gửi job để biết engine có đang chạ
 
 ```bash
 curl -s $BASE/api/health
-# {"ok":true,"version":"0.9.1","ffmpeg":true,"encoders":["libx264"],"queue":{"running":0,"queued":0,"max_parallel":1}}
+# {"ok":true,"version":"0.9.2","ffmpeg":true,"encoders":["libx264"],"queue":{"running":0,"queued":0,"max_parallel":1}}
 
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/version
-# {"name":"Radio Video Studio","version":"0.9.1"}
+# {"name":"Radio Video Studio","version":"0.9.2"}
 
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/capabilities
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/openapi.json | python3 -m json.tool > openapi.json
@@ -497,7 +497,7 @@ curl -s -X POST $BASE/api/preview \
 # {"job_id":"…","preset":"tiktok_9x16","start_sec":12,"seconds":10}
 ```
 
-Các field giống `POST /api/jobs`, thêm `preset` (id của một preset có trong `options.presets`, chọn preset nào được dựng bản xem thử) và `start_sec` (thời điểm bắt đầu trong audio, mặc định 0). Kết quả đọc như một job thường (`GET /api/jobs/{id}` hoặc SSE); file phát qua `/api/jobs/{id}/stream/{preset}`. Bản xem thử không vào kho video.
+Các field giống `POST /api/jobs`, thêm `preset` (id của một preset có trong `options.presets`, chọn preset nào được dựng bản xem thử) và `start_sec` (thời điểm bắt đầu trong audio, mặc định 0). Từ 0.9.2: `"options": {"…", "preview": {"part": 2}}` đặt cửa sổ vào **đầu phần chia thứ N** theo đúng kế hoạch chia của bản xuất (đúng điểm tay/im lặng), video nền dịch đúng pha và nhạc nền đúng pha tại điểm đó — `start_sec` bị bỏ qua khi có `part`; phần không tồn tại → job lỗi với thông báo rõ. Kết quả đọc như một job thường (`GET /api/jobs/{id}` hoặc SSE); file phát qua `/api/jobs/{id}/stream/{preset}`. Bản xem thử không vào kho video.
 
 ### 8.2 `POST /api/audio-silence` — dò đoạn im lặng
 
@@ -677,7 +677,13 @@ khoảng.
 
 Audio dài (K3): chiến lược chia gửi qua `options.split.strategy`
 (`platform_max` mặc định / `recommended` / `target_minutes` + `target_minutes`
-1–600 / `none`); `GET /api/render-stats` cho tốc độ đã đo để UI ước tính số
+1–600 / `none`); từ 0.9.2, `options.split.continuous_background` (mặc định
+`true`, trường cũ thiếu vẫn đọc ra `true`) bật **video nền nối tiếp giữa các
+phần**: phần k đọc chuỗi/lặp từ pha `s_k mod U` (U = độ dài chuỗi trừ
+crossfade điểm nối khi có) — như một video nền lặp liên tục bị cắt ra;
+`false` = hành vi cũ (mỗi phần nền lại từ đầu). Thanh tiến độ khi chia phần
+có phạm vi `options.visuals.progress_scope` = `part` (mặc định) / `overall`
+(chạy theo vị trí trên cả bài); `GET /api/render-stats` cho tốc độ đã đo để UI ước tính số
 phần + dung lượng + thời gian; chưa có số đo (job đầu) thì `POST
 /api/render-stats/probe` chạy phép đo nhanh 3 giây (render mẫu đúng thông số
 phổ biến rồi ghi vào render_stats.json); đĩa trống < 3× ước tính (file render + bản kho + zip) → job bị

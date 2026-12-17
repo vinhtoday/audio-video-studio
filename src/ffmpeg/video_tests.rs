@@ -502,3 +502,45 @@ fn loop_unit_args_single_input_and_maps_vout() {
     assert_eq!(args.last().unwrap(), "/w/loop.mp4");
     assert!(!args.iter().any(|a| a == "-stream_loop"), "lặp nằm ở pass cuối");
 }
+
+#[test]
+#[allow(non_snake_case)] // giữ chữ hoa U đúng ký hiệu toán học
+fn video_phase_boi_cua_U_va_cac_dac_biet() {
+    use super::video_phase;
+    // Phần đầu / s = 0 → 0.
+    assert_eq!(video_phase(0.0, 47.5, 30), 0.0);
+    // s là bội của U → 0 (kể cả bội lớn, không ra 47.499).
+    assert_eq!(video_phase(47.5, 47.5, 30), 0.0);
+    assert_eq!(video_phase(47.5 * 3.0, 47.5, 30), 0.0);
+    assert_eq!(video_phase(47.5 * 40.0, 47.5, 30), 0.0, "bội lớn vẫn khớp mốc");
+    // Lỗi dấu phẩy động kiểu 59.999: s = 3×U cho ra U − ε sau phép chia
+    // (mô phỏng U chẵn 60, s = 179.99999999999997) → coi như khớp mốc.
+    assert_eq!(video_phase(179.99999999999997, 60.0, 30), 0.0);
+    assert_eq!(video_phase(59.99999999, 60.0, 30), 0.0, "sát cuối chu kỳ → 0");
+    // s_k rất lớn (≥ 10^5 giây ≈ audio dài) — vẫn đúng modulo.
+    let big = 100_000.0;
+    let p = video_phase(big, 47.5, 30);
+    assert!((p - (big % 47.5)).abs() < 1e-9 && p > 0.0, "pha của 1e5s trên U=47.5: {p}");
+    assert_eq!(video_phase(100_000.0, 50.0, 30), 0.0, "1e5 chia hết cho 50");
+    // U có crossfade (chuỗi 50s − crossfade 0.5s) → pha theo đúng U.
+    assert_eq!(video_phase(30.0, 49.5, 30), 30.0);
+    assert_eq!(video_phase(50.0, 49.5, 30), 0.5);
+    // U không xác định / ≤ 0 → 0 (dựng từ đầu).
+    assert_eq!(video_phase(125.0, f64::NAN, 30), 0.0);
+    assert_eq!(video_phase(125.0, 0.0, 30), 0.0);
+    assert_eq!(video_phase(125.0, -3.0, 30), 0.0);
+    assert_eq!(video_phase(f64::INFINITY, 47.5, 30), 0.0);
+    assert_eq!(video_phase(-5.0, 47.5, 30), 0.0, "s âm (kẹt mốc) → 0");
+}
+
+#[test]
+fn video_phase_nho_hon_mot_khung_ve_0() {
+    use super::video_phase;
+    // φ < 1/fps → 0 (tránh lệch 1/100 giây vô nghĩa khi s_k sát mốc khung).
+    assert_eq!(video_phase(0.004, 47.5, 30), 0.0, "φ < 1/30s");
+    assert_eq!(video_phase(0.009, 47.5, 100), 0.0, "φ < 1/100s @100fps");
+    // Đủ 1 khung trở lên → giữ nguyên.
+    assert_eq!(video_phase(1.0 / 30.0, 47.5, 30), 1.0 / 30.0);
+    // fps = 0 (probe lỗi) → coi như 1 fps: φ < 1 giây vẫn về 0 an toàn.
+    assert_eq!(video_phase(0.5, 47.5, 0), 0.0);
+}

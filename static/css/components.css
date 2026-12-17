@@ -323,6 +323,12 @@
   .q-btn { font-size: .74rem; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line-strong);
     background: transparent; color: var(--dim); cursor: pointer; }
   .q-btn:hover { color: var(--text); border-color: var(--danger); background: var(--danger-dim); }
+  /* Nút "Tiếp tục các phần chưa xong" — hành động tiếp tục (không phá huỷ) nổi
+     bật trên thẻ job vừa huỷ / lỗi: viền + chữ màu thành công, không hover đỏ. */
+  .q-btn.resume { color: var(--success); border-color: rgba(52,211,153,.55); font-weight: 600; }
+  .q-btn.resume:hover { color: var(--success); border-color: var(--success); background: rgba(52,211,153,.12); }
+  /* Thẻ job nhận focus thay nút "Xoá" sau khi Huỷ (queue.js focusActedRow). */
+  .q-row:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
   .queue-empty { color: var(--dim); font-size: .8rem; padding: 14px 0; text-align: center; }
 
   /* ==================== Export + progress ==================== */

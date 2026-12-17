@@ -167,8 +167,9 @@ pub(crate) async fn build_common_chain(
 /// Pass cuối cho 1 preset cố định từ chuỗi dùng chung: khớp khung đích
 /// (chèn ĐẦU filter_complex) + overlay + audio — decode/encode đúng 1 lần.
 /// B2: `part = Some` → render một phần của audio (đoạn `[start, end)`, fade
-/// ở điểm cắt, tên file `_phanN`, nhãn "Phần i/n" nếu bật); video vẫn lặp
-/// từ đầu chuỗi.
+/// ở điểm cắt, tên file `_phanN`, nhãn "Phần i/n" nếu bật).
+/// M2: `chain_seek` = pha video nền của phần (giây trong chu kỳ lặp U) khi
+/// bật "video nền nối tiếp" — 0 = nền lặp từ đầu (hành vi cũ, phần 1).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn render_preset_from_chain(
     store: &JobStore,
@@ -191,6 +192,8 @@ pub(super) async fn render_preset_from_chain(
     // B4: pass cuối bắt đầu từ % này (45 = bình thường; 49 khi bước dựng đơn
     // vị lặp crossfade đã chiếm 45–49% của phần này).
     final_base: f64,
+    // M2: pha video nền của phần (0 = từ đầu chuỗi).
+    chain_seek: f64,
 ) -> Result<PathBuf, PresetError> {
     let sub = match part {
         Some(p) => format!("preset {} phần {}/{}", target.preset_id, p.index, p.total),
@@ -203,7 +206,7 @@ pub(super) async fn render_preset_from_chain(
     let base = format!("fit_{}", tid.replace(['-', '.'], "_"));
     let out_duration = part_out_duration(part, audio_duration, target.max_duration_sec);
     let mut overlay =
-        build_overlay_spec(options, uploads, frame, wm_text_path, job_dir, &base, out_duration, part)
+        build_overlay_spec(options, uploads, frame, wm_text_path, job_dir, &base, out_duration, audio_duration, part)
             .await
             .map_err(PresetError::Fatal)?;
     overlay.pre_scale = Some(crate::ffmpeg::build_fit_filter(
@@ -215,7 +218,8 @@ pub(super) async fn render_preset_from_chain(
 
     // --- Pass cuối ---
     let out_final = job_dir.join(output_filename(target, name_plan, multi, part));
-    let segment = part.map(|p| AudioSegment::new(p.start, p.end, p.index == 1, p.index == p.total));
+    let segment = part
+        .map(|p| AudioSegment::new(p.start, p.end, p.index == 1, p.index == p.total).with_video_seek(chain_seek));
     // C3: pass cuối dùng encoder đã chọn cho job; encoder GPU lỗi → tự thử lại
     // bằng libx264 + ghi cảnh báo vào job (run_final_pass).
     let audio_opts = options.audio();
@@ -251,12 +255,13 @@ pub(super) async fn render_preset_from_chain(
 /// B2: `prepared` giữ chuỗi đã dựng (dùng chung cho mọi phần của preset —
 /// caller truyền `&mut None` cho phần đầu); `part = Some` → pass cuối chỉ cho
 /// đoạn đó, dọn chuỗi sau khi phần cuối xong.
+/// M2: `chain_seek` = pha video nền của phần khi bật "video nền nối tiếp".
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn render_preset_original(
     store: &JobStore,
     job_id: &Uuid,
     target: &RenderTarget,
-    clips: &[ClipInfo],
+    _clips: &[ClipInfo],
     audio_path: &std::path::Path,
     uploads: &Uploads,
     frame: &FrameCtx,
@@ -270,7 +275,9 @@ pub(super) async fn render_preset_original(
     // Job có nhiều preset → tên file kèm hậu tố preset_id.
     multi: bool,
     part: Option<&ChildPart>,
-    prepared: &mut Option<PreparedOriginal>,
+    prepared: &mut PreparedOriginal,
+    // M2: pha video nền của phần (0 = từ đầu chuỗi).
+    chain_seek: f64,
 ) -> Result<PathBuf, PresetError> {
     let tid = part.map(|p| ChildJob::part_key(&target.preset_id, p.index)).unwrap_or_else(|| target.preset_id.clone());
     let sub = match part {
@@ -278,74 +285,11 @@ pub(super) async fn render_preset_original(
         None => format!("preset {}", target.preset_id),
     };
 
-    // --- Bước 1–2 (một lần cho cả preset): chuẩn hoá từng clip + ghép chuỗi.
-    // Tiến độ các bước này cộng cho MỌI phần của preset (các phần nối tiếp
-    // nhau trên cùng thanh 0–45%).
-    let part_keys: Vec<String> = match part {
-        Some(p) => (1..=p.total).map(|i| ChildJob::part_key(&target.preset_id, i)).collect(),
-        None => vec![tid.clone()],
-    };
-    if prepared.is_none() {
-        let mut norm_paths: Vec<PathBuf> = Vec::new();
-        for (i, clip) in clips.iter().enumerate() {
-            let out = job_dir.join(format!("norm_{tid}_{i:03}.mp4"));
-            let args = build_normalize_args(&clip.path, &out, target.width, target.height, target.fps, options.fit_mode, clip.rotation);
-            run_step(store, job_id, &part_keys, &format!("{sub}: chuẩn hoá clip {i}"), args,
-                     |frac| 5.0 + frac * 15.0, // bước này chiếm 5–20%
-                     clip.duration,
-            )
-            .await?;
-            norm_paths.push(out);
-        }
-
-        // Probe lại độ dài clip sau chuẩn hoá (fps mới làm tròn số frame → lệch nhẹ).
-        let mut norm_durations: Vec<f64> = Vec::new();
-        for p in &norm_paths {
-            match probe(p).await {
-                Ok(info) if info.duration > 0.0 => norm_durations.push(info.duration),
-                // Huỷ job đúng lúc này: route huỷ đã xoá file vừa chuẩn hoá → không phải lỗi.
-                _ if store.was_cancelled(job_id).await => return Err(PresetError::Cancelled),
-                _ => return Err(PresetError::Preset("Không đo được clip sau chuẩn hoá.".into())),
-            }
-        }
-
-        // --- Bước 2: ghép chuỗi ---
-        let chain_path = job_dir.join(format!("chain_{tid}.mp4"));
-        let mut list_path: Option<PathBuf> = None;
-        let single_source: Option<PathBuf> = if options.xfade_duration > 0.0 && norm_paths.len() >= 2 {
-            if let Err(msg) = validate_xfade(options.xfade_duration, norm_paths.len(), &norm_durations) {
-                return Err(PresetError::Preset(msg));
-            }
-            let args = build_xfade_args(&norm_paths, &chain_path, &options.xfade_transition, options.xfade_duration, &norm_durations);
-            run_step(store, job_id, &part_keys, &format!("{sub}: ghép xfade"), args,
-                     |frac| 20.0 + frac * 25.0, // 20–45%
-                     norm_durations.iter().sum::<f64>() - options.xfade_duration * (norm_paths.len() - 1) as f64,
-            )
-            .await?;
-            None
-        } else if norm_paths.len() >= 2 {
-            let list_txt = job_dir.join(format!("list_{tid}.txt"));
-            let content = concat_list_content(&norm_paths);
-            if let Err(e) = tokio::fs::write(&list_txt, content).await {
-                return Err(PresetError::Fatal(format!("Không ghi được list.txt: {e}")));
-            }
-            list_path = Some(list_txt.clone());
-            let args = build_concat_args(&list_txt, &chain_path);
-            run_step(store, job_id, &part_keys, &format!("{sub}: ghép concat"), args,
-                     |frac| 20.0 + frac * 25.0,
-                     norm_durations.iter().sum::<f64>(),
-            )
-            .await?;
-            None
-        } else {
-            // 1 clip duy nhất: chính nó là chuỗi.
-            Some(norm_paths[0].clone())
-        };
-        let built = PreparedOriginal { norm_paths, chain_path, list_path, single_source, chain_duration: 0.0, loop_unit: None };
-        let chain_duration = probe(built.chain()).await.map(|i| i.duration).unwrap_or(0.0);
-        *prepared = Some(PreparedOriginal { chain_duration, ..built });
-    }
-    let prep = prepared.as_mut().expect("chuỗi đã dựng ở trên");
+    // --- Bước 1–2 (một lần cho cả preset): chuẩn hoá từng clip + ghép chuỗi —
+    // đã dựng sẵn ở caller (prepare_original_chain) để biết độ dài chuỗi TRƯỚC
+    // khi render phần đầu tiên (M2: tính pha video nền cần U ngay từ phần
+    // đầu còn dở, kể cả khi "Tiếp tục" bỏ qua phần đã xong). ---
+    let prep = prepared;
 
     // --- Bước 3: dựng overlay spec (theo FrameCtx của preset này) ---
     let out_duration = part_out_duration(part, audio_duration, target.max_duration_sec);
@@ -358,6 +302,7 @@ pub(super) async fn render_preset_original(
         job_dir,
         &tag,
         out_duration,
+        audio_duration,
         part,
     )
     .await
@@ -413,7 +358,8 @@ pub(super) async fn render_preset_original(
 
     // --- Bước 4: pass cuối ---
     let out_final = job_dir.join(output_filename(target, name_plan, multi, part));
-    let segment = part.map(|p| AudioSegment::new(p.start, p.end, p.index == 1, p.index == p.total));
+    let segment = part
+        .map(|p| AudioSegment::new(p.start, p.end, p.index == 1, p.index == p.total).with_video_seek(chain_seek));
     // C3: pass cuối với tự thử lại libx264 khi encoder GPU lỗi (run_final_pass).
     let audio_opts = options.audio();
     let result = run_final_pass(
@@ -440,20 +386,99 @@ pub(super) async fn render_preset_original(
     // lỗi, tốt nhất là gì còn).
     let is_last = part.map_or(true, |p| p.index == p.total);
     if is_last {
-        if let Some(prep) = prepared.take() {
-            for p in &prep.norm_paths {
-                let _ = tokio::fs::remove_file(p).await;
-            }
-            let _ = tokio::fs::remove_file(&prep.chain_path).await;
-            if let Some(l) = &prep.list_path {
-                let _ = tokio::fs::remove_file(l).await;
-            }
-            if let Some(u) = &prep.loop_unit {
-                let _ = tokio::fs::remove_file(u).await;
-            }
+        for p in &prep.norm_paths {
+            let _ = tokio::fs::remove_file(p).await;
+        }
+        let _ = tokio::fs::remove_file(&prep.chain_path).await;
+        if let Some(l) = &prep.list_path {
+            let _ = tokio::fs::remove_file(l).await;
+        }
+        if let Some(u) = &prep.loop_unit {
+            let _ = tokio::fs::remove_file(u).await;
         }
     }
     result
+}
+
+/// M2 (tách khỏi `render_preset_original`): chuẩn hoá + ghép chuỗi của một
+/// preset "giữ nguyên gốc" MỘT lần cho cả preset — dựng TRƯỚC khi render
+/// phần đầu tiên còn dở để biết độ dài chuỗi (U của chu kỳ lặp) ngay, kể cả
+/// khi "Tiếp tục" bỏ qua các phần đã xong (phần đầu dở có thể là phần k ≥ 2).
+/// Tiến độ các bước này cộng cho MỌI phần của preset (cùng thanh 0–45%).
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn prepare_original_chain(
+    store: &JobStore,
+    job_id: &Uuid,
+    target: &RenderTarget,
+    clips: &[ClipInfo],
+    options: &JobOptions,
+    job_dir: &std::path::Path,
+    part_keys: &[String],
+    sub: &str,
+) -> Result<PreparedOriginal, PresetError> {
+    let tid = part_keys
+        .first()
+        .map(|k| k.split_once(".phan").map_or(k.as_str(), |(b, _)| b))
+        .unwrap_or(&target.preset_id)
+        .to_string();
+    let mut norm_paths: Vec<PathBuf> = Vec::new();
+    for (i, clip) in clips.iter().enumerate() {
+        let out = job_dir.join(format!("norm_{tid}_{i:03}.mp4"));
+        let args = build_normalize_args(&clip.path, &out, target.width, target.height, target.fps, options.fit_mode, clip.rotation);
+        run_step(store, job_id, part_keys, &format!("{sub}: chuẩn hoá clip {i}"), args,
+                 |frac| 5.0 + frac * 15.0, // bước này chiếm 5–20%
+                 clip.duration,
+        )
+        .await?;
+        norm_paths.push(out);
+    }
+
+    // Probe lại độ dài clip sau chuẩn hoá (fps mới làm tròn số frame → lệch nhẹ).
+    let mut norm_durations: Vec<f64> = Vec::new();
+    for p in &norm_paths {
+        match probe(p).await {
+            Ok(info) if info.duration > 0.0 => norm_durations.push(info.duration),
+            // Huỷ job đúng lúc này: route huỷ đã xoá file vừa chuẩn hoá → không phải lỗi.
+            _ if store.was_cancelled(job_id).await => return Err(PresetError::Cancelled),
+            _ => return Err(PresetError::Preset("Không đo được clip sau chuẩn hoá.".into())),
+        }
+    }
+
+    // --- Ghép chuỗi ---
+    let chain_path = job_dir.join(format!("chain_{tid}.mp4"));
+    let mut list_path: Option<PathBuf> = None;
+    let single_source: Option<PathBuf> = if options.xfade_duration > 0.0 && norm_paths.len() >= 2 {
+        if let Err(msg) = validate_xfade(options.xfade_duration, norm_paths.len(), &norm_durations) {
+            return Err(PresetError::Preset(msg));
+        }
+        let args = build_xfade_args(&norm_paths, &chain_path, &options.xfade_transition, options.xfade_duration, &norm_durations);
+        run_step(store, job_id, part_keys, &format!("{sub}: ghép xfade"), args,
+                 |frac| 20.0 + frac * 25.0, // 20–45%
+                 norm_durations.iter().sum::<f64>() - options.xfade_duration * (norm_paths.len() - 1) as f64,
+        )
+        .await?;
+        None
+    } else if norm_paths.len() >= 2 {
+        let list_txt = job_dir.join(format!("list_{tid}.txt"));
+        let content = concat_list_content(&norm_paths);
+        if let Err(e) = tokio::fs::write(&list_txt, content).await {
+            return Err(PresetError::Fatal(format!("Không ghi được list.txt: {e}")));
+        }
+        list_path = Some(list_txt.clone());
+        let args = build_concat_args(&list_txt, &chain_path);
+        run_step(store, job_id, part_keys, &format!("{sub}: ghép concat"), args,
+                 |frac| 20.0 + frac * 25.0,
+                 norm_durations.iter().sum::<f64>(),
+        )
+        .await?;
+        None
+    } else {
+        // 1 clip duy nhất: chính nó là chuỗi.
+        Some(norm_paths[0].clone())
+    };
+    let built = PreparedOriginal { norm_paths, chain_path, list_path, single_source, chain_duration: 0.0, loop_unit: None };
+    let chain_duration = probe(built.chain()).await.map(|i| i.duration).unwrap_or(0.0);
+    Ok(PreparedOriginal { chain_duration, ..built })
 }
 
 /// Dựng [`OverlaySpec`] từ options + uploads cho 1 khung `frame`. Mỗi lớp chữ
@@ -468,6 +493,8 @@ pub(super) async fn render_preset_original(
 /// có mốc thời gian được dời về timeline audio gốc (trừ `start`), câu nằm
 /// ngoài phần bị bỏ; nếu bật `split.label_enabled`, thêm lớp chữ "Phần i/n"
 /// (dùng lại đúng cơ chế drawtext của chữ overlay: vị trí/cỡ/màu chọn được).
+/// `timeline_total` = độ dài toàn bộ audio sau trim/nối — thanh tiến độ phạm
+/// vi "overall" (M2) chạy theo mốc này.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn build_overlay_spec(
     options: &JobOptions,
@@ -477,6 +504,7 @@ pub(crate) async fn build_overlay_spec(
     job_dir: &std::path::Path,
     tag: &str,
     out_duration: f64,
+    timeline_total: f64,
     part: Option<&ChildPart>,
 ) -> Result<crate::textover::OverlaySpec, String> {
     use crate::textover::{
@@ -500,9 +528,24 @@ pub(crate) async fn build_overlay_spec(
     let (viz_graph, viz_overlay) = visuals::build_visualizer(&options.visuals, frame);
     let mut spec = OverlaySpec { viz_graph, viz_overlay, ..Default::default() };
     if options.visuals.progress_bar {
-        spec.progress =
-            Some(ProgressSpec::new(frame, out_duration, &options.visuals.progress_color));
+        // M2: phạm vi thanh tiến độ khi chia phần — "part" (mặc định, hành
+        // vi cũ: mỗi phần thanh chạy 0→100% theo độ dài phần) hoặc "overall"
+        // (thanh chạy theo vị trí trên toàn bộ audio: bắt đầu từ s_k của phần).
+        let (bar_dur, bar_off) = match part {
+            Some(p) if options.visuals.progress_scope == "overall" => (timeline_total, p.start),
+            _ => (out_duration, 0.0),
+        };
+        spec.progress = Some(
+            ProgressSpec::new(frame, bar_dur, &options.visuals.progress_color).with_offset(bar_off),
+        );
     }
+    // M2: chia phần nối tiếp nền → hiệu ứng theo thời gian chạy theo đồng hồ
+    // TOÀN BỘ audio (t + s_k), không chạy lại từ 0 mỗi phần: nhịp đổi góc của
+    // watermark di chuyển. Phụ đề đã dời về 0 theo từng phần — giữ nguyên.
+    let wm_offset = match (part, options.split.continuous_background) {
+        (Some(p), true) => p.start,
+        _ => 0.0,
+    };
 
     // 1. Phụ đề (chạy trước để chữ overlay/watermark vẽ ĐÈ lên phụ đề):
     //    SRT → ASS do app sinh, cỡ chữ tính theo px THẬT của khung (PlayRes =
@@ -596,9 +639,14 @@ pub(crate) async fn build_overlay_spec(
 
     // 3. Watermark chữ.
     if options.watermark.active_text() {
-        if let Some(f) =
-            build_watermark_text_filter(&options.watermark, wm_text_path, &wm_font, frame, viz_reserve)
-        {
+        if let Some(f) = build_watermark_text_filter(
+            &options.watermark,
+            wm_text_path,
+            &wm_font,
+            frame,
+            viz_reserve,
+            wm_offset,
+        ) {
             spec.chain.push(f);
         }
     }
@@ -631,7 +679,7 @@ pub(crate) async fn build_overlay_spec(
 
     // 4. Watermark logo — cần input logo (index 2: chain, audio, logo).
     if options.watermark.active_logo() && uploads.logo.is_some() {
-        let logo = build_watermark_logo(&options.watermark, frame, 2, viz_reserve);
+        let logo = build_watermark_logo(&options.watermark, frame, 2, viz_reserve, wm_offset);
         spec.logo_prep = Some(logo.prep);
         spec.logo_xy = Some((logo.x, logo.y));
     }

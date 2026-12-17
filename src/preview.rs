@@ -180,6 +180,9 @@ pub struct PreviewPlan {
     /// Mốc đọc trên file audio của pass cuối: = `start`, hoặc 0 khi audio đã
     /// được trộn riêng cho cửa sổ (bản trộn bắt đầu từ `start`).
     pub audio_start: f64,
+    /// M2: pha video nền của cửa sổ (giây trong chu kỳ lặp của chuỗi bản xem
+    /// thử) khi xem thử từ một phần chia với "nền nối tiếp". 0 = từ đầu chuỗi.
+    pub video_seek: f64,
     /// Cửa sổ chạm cuối bài → giữ fade-out cuối bài, không fade cắt.
     pub reaches_end: bool,
     /// Khung hình bản xem thử (hai cạnh chẵn).
@@ -197,6 +200,7 @@ impl PreviewPlan {
             len,
             out_duration,
             audio_start: start,
+            video_seek: 0.0,
             reaches_end: window_reaches_end(start, len, out_duration),
             width,
             height,
@@ -206,6 +210,12 @@ impl PreviewPlan {
     /// Cửa sổ dùng bản trộn riêng (nhạc nền) → pass cuối đọc từ đầu file trộn.
     pub fn with_window_mix(mut self) -> Self {
         self.audio_start = 0.0;
+        self
+    }
+
+    /// M2: cửa sổ đặt tại đầu phần chia N (video nền đọc từ pha φ của phần).
+    pub fn with_video_seek(mut self, seek: f64) -> Self {
+        self.video_seek = seek.max(0.0);
         self
     }
 }
@@ -240,7 +250,8 @@ pub fn preview_final_args(
         plan.audio_start + plan.len,
         plan.start <= 0.0,
         plan.reaches_end,
-    );
+    )
+    .with_video_seek(plan.video_seek);
     let tweaks = PassTweaks { x264_preset: Some("ultrafast"), out_size: Some((plan.width, plan.height)) };
     ffmpeg::build_final_args_tweaked(
         chain,
@@ -407,7 +418,52 @@ pub async fn run_preview(
         (Some(w), Some(h)) if w > 0 && h > 0 => (w, h),
         _ => display_size(clips[0].width, clips[0].height, clips[0].rotation),
     };
-    let mut plan = PreviewPlan::new(start_sec, audio_duration, target.max_duration_sec, (fw, fh));
+    let frame = FrameCtx::new(fw, fh, jobs::registry_safe(&registry, &tid));
+    // Bản xem thử không phải "phần i/n" → tắt nhãn chia phần.
+    let mut popts = options.clone();
+    popts.split.label_enabled = false;
+
+    // M2: "Xem thử từ phần N" — đặt cửa sổ vào ĐẦU phần N theo đúng kế hoạch
+    // chia của bản xuất (cùng plan_splits + dò im lặng + điểm kéo tay). Phần
+    // không tồn tại → lỗi rõ ràng, không lùi về 0 âm thầm.
+    let start_sec = match options.preview.part.filter(|n| *n >= 1) {
+        Some(n) => {
+            let plans = jobs::plan_splits_for_job(
+                &store,
+                &job_id,
+                &options,
+                std::slice::from_ref(&target),
+                &audio_path,
+                audio_duration,
+                &parent_token,
+            )
+            .await;
+            match plans.get(&target.preset_id).and_then(|spans| spans.get(n - 1)) {
+                Some((s, _e)) => *s,
+                None => {
+                    jobs::fail(
+                        &store,
+                        &job_id,
+                        &format!(
+                            "Không xem thử được phần {n}: preset \"{}\" không chia phần (audio chưa vượt giới hạn hoặc ít hơn {n} phần).",
+                            target.preset_id
+                        ),
+                    )
+                    .await;
+                    return;
+                }
+            }
+        }
+        None => start_sec,
+    };
+    // M2: xem thử TỪ MỘT PHẦN — mốc cửa sổ nằm giữa bài nên tham chiếu là TOÀN
+    // BỘ audio (không kẹp theo min(audio, giới hạn) vì phần k nằm giữa bài,
+    // kẹp theo giới hạn sẽ kéo start về 0 và mất đúng pha nền/nhạc).
+    let mut plan = if options.preview.part.is_some() {
+        PreviewPlan::new(start_sec, audio_duration, None, (fw, fh))
+    } else {
+        PreviewPlan::new(start_sec, audio_duration, target.max_duration_sec, (fw, fh))
+    };
     if plan.len < PREVIEW_MIN_LEN {
         jobs::fail(
             &store,
@@ -417,10 +473,6 @@ pub async fn run_preview(
         .await;
         return;
     }
-    let frame = FrameCtx::new(fw, fh, jobs::registry_safe(&registry, &tid));
-    // Bản xem thử không phải "phần i/n" → tắt nhãn chia phần.
-    let mut popts = options.clone();
-    popts.split.label_enabled = false;
 
     // 4. Phụ đề tự động: ASR chỉ trên đoạn cửa sổ (nhanh), rồi dời mốc câu về
     //    timeline bài — build_overlay_spec (part.start) dời ngược lại đúng như
@@ -581,6 +633,15 @@ pub async fn run_preview(
         (chain_path, 45.0)
     };
 
+    // M2: nền nối tiếp — cửa sổ xem thử đọc chuỗi/đơn vị lặp từ pha φ = mốc
+    // cửa sổ mod U (U = chuỗi bản xem thử trừ crossfade khi áp dụng), đúng
+    // vị trí trong chu kỳ như bản xuất tại điểm đó. Tắt tuỳ chọn → từ đầu.
+    if options.split.continuous_background {
+        let unit_len = ffmpeg::loop_crossfade_sec(chain_dur, options.loop_crossfade_sec)
+            .map_or(chain_dur, |f| chain_dur - f);
+        plan = plan.with_video_seek(ffmpeg::video_phase(plan.start, unit_len, target.fps));
+    }
+
     // 7. Overlay ĐÚNG như bản xuất (cùng FrameCtx khung preset, cùng filter
     //    khớp khung, timeline = audio gốc dời theo mốc cửa sổ) → chỉ khác: thanh
     //    tiến độ tính trên độ dài bản xuất và bắt đầu từ mốc cửa sổ.
@@ -594,6 +655,7 @@ pub async fn run_preview(
         &job_dir,
         &tag,
         plan.out_duration - plan.start,
+        plan.out_duration,
         Some(&part),
     )
     .await
@@ -871,5 +933,46 @@ mod tests {
         let s = cues_to_srt(&[Cue { start: 45.0, end: 48.5, text: " Xin chào ".into() }]);
         assert_eq!(s, "1\n00:00:45,000 --> 00:00:48,500\nXin chào\n\n");
         assert_eq!(preview_tag("fb.feed-4x5"), "fit_xemthu_fb_feed_4x5");
+    }
+}
+
+#[cfg(test)]
+mod m2_tests {
+    use super::*;
+
+    #[test]
+    fn preview_plan_giu_pha_video() {
+        let mut p = PreviewPlan::new(0.0, 120.0, None, (1080, 1920));
+        assert_eq!(p.video_seek, 0.0, "mặc định từ đầu chuỗi");
+        p = p.with_video_seek(3.25);
+        assert_eq!(p.video_seek, 3.25);
+        assert!((p.start - 0.0).abs() < 1e-9, "pha không đổi mốc cửa sổ");
+        // seek âm bị kẹp về 0.
+        assert_eq!(p.with_video_seek(-1.0).video_seek, 0.0);
+    }
+
+    #[test]
+    fn preview_final_args_do_pha_video_truoc_stream_loop() {
+        let plan = PreviewPlan::new(10.0, 120.0, None, (1080, 1920)).with_video_seek(2.5);
+        let args = preview_final_args(
+            Path::new("/job/chain.mp4"),
+            Path::new("/job/audio_mix.wav"),
+            Path::new("/job/xem_thu.mp4"),
+            120.0,
+            None,
+            &AudioOptions::default(),
+            &OverlaySpec::default(),
+            None,
+            plan,
+            crate::encoder::VideoEncoder::Libx264,
+        );
+        let s: Vec<&str> = args.iter().map(|x| x.as_str()).collect();
+        let ss = s.iter().position(|a| *a == "2.500").expect("thiếu -ss 2.500 của video");
+        assert_eq!(s[ss - 1], "-ss", "{s:?}");
+        let loop_i = s.iter().position(|a| *a == "-stream_loop").unwrap();
+        let chain_i = s.iter().position(|a| *a == "/job/chain.mp4").unwrap();
+        assert!(ss < loop_i && loop_i + 3 == chain_i, "-ss φ → -stream_loop -1 -i chain: {s:?}");
+        // Audio cửa sổ vẫn đọc từ mốc cửa sổ (10s).
+        assert!(s.windows(2).any(|w| w[0] == "-ss" && w[1] == "10.000"), "{s:?}");
     }
 }

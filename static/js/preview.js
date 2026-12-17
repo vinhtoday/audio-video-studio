@@ -1,12 +1,14 @@
 // preview.js — Khung xem trước theo preset + xem thử 10 giây (C3) + lựa chọn preset bản xem thử.
 
-import { syncSegAria,  $, autoPlanNow, closeVideoModal, hideError, showError, toast } from "./ui.js";
+import { syncSegAria, $, autoPlanNow, closeVideoModal, formatDuration, hideError, showError, toast } from "./ui.js";
 import { state } from "./state.js";
 import { customPresetError, scheduleNamePreview, selectedTargets } from "./presets.js";
 import { refreshExportButton } from "./export.js";
 import { startPolling } from "./progress.js";
 import { pollQueue } from "./queue.js";
 import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
+// M2: biên từng phần (điểm tay → kế hoạch server → ước lượng) cho ô chọn phần xem thử.
+import { partBoundaries } from "./split.js";
   // ======================================================= preview frame
   $("fit-row").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-fit]");
@@ -155,6 +157,53 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
     if (ids.includes(prev)) sel.value = prev; // không có → mặc định preset đầu tiên
   }
 
+  // M2: "Xem thử từ phần N" — đổ danh sách phần theo kế hoạch chia đang có
+  // của preset đang chọn (≥ 2 phần mới hiện). Chọn phần → ô giây bị khoá vì
+  // server tự đặt cửa sổ vào ĐẦU phần đó theo đúng kế hoạch của bản xuất.
+  export function syncPreviewPartOptions() {
+    const sel = $("opt-preview-part");
+    if (!sel) return;
+    const id = $("opt-preview-preset")?.value || "";
+    const bounds = id ? partBoundaries(id) : [];
+    const sig = `${id}#${bounds.length}#${bounds.map((b) => b.start.toFixed(2)).join(",")}`;
+    if (sel.dataset.sig === sig) {
+      sel.hidden = bounds.length < 2; // cùng kế hoạch → chỉ cập nhật hiện/ẩn
+      return;
+    }
+    const prev = sel.value;
+    sel.innerHTML = "";
+    const head = document.createElement("option");
+    head.value = "";
+    head.textContent = "Từ giây…";
+    sel.appendChild(head);
+    bounds.forEach((b, i) => {
+      const o = document.createElement("option");
+      o.value = String(i + 1);
+      o.textContent = `Phần ${i + 1} (từ ${formatDuration(b.start)})`;
+      sel.appendChild(o);
+    });
+    sel.dataset.sig = sig;
+    sel.hidden = bounds.length < 2;
+    sel.value = bounds.length >= 2 && bounds.some((_, i) => String(i + 1) === prev) ? prev : "";
+    syncPreviewStartLock();
+  }
+
+  // Chọn phần → khoá ô "bắt đầu từ giây" (mốc do phần quyết định).
+  function syncPreviewStartLock() {
+    const start = $("opt-preview-start");
+    const part = $("opt-preview-part");
+    if (!start || !part) return;
+    const usePart = part.value !== "" && !part.hidden;
+    start.disabled = usePart;
+    start.title = usePart ? "Đang xem thử theo phần — xoá chọn phần để tự nhập giây" : "";
+  }
+
+  document.addEventListener("rvm:split-plan", () => syncPreviewPartOptions());
+  document.addEventListener("change", (e) => {
+    if (e.target && e.target.id === "opt-preview-preset") syncPreviewPartOptions();
+    if (e.target && e.target.id === "opt-preview-part") syncPreviewStartLock();
+  });
+
   // Xoá job bản xem thử (file tạm) — gọi khi đóng hộp xem, huỷ hoặc lỗi.
   /** Xoá job bản xem thử (file tạm) — gọi khi đóng hộp xem, huỷ hoặc lỗi. */
   export function discardPreviewJob() {
@@ -190,6 +239,13 @@ import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
       const form = buildJobForm();
       form.append("start_sec", String(startSec));
       form.append("preset", $("opt-preview-preset").value);
+      // M2: chọn phần → server đặt cửa sổ vào đầu phần đó (đúng pha nền + nhạc).
+      const partN = parseInt($("opt-preview-part")?.value, 10);
+      if (Number.isFinite(partN) && partN >= 1) {
+        const o = JSON.parse(form.get("options"));
+        o.preview = { part: partN };
+        form.set("options", JSON.stringify(o));
+      }
 
       const res = await fetch("/api/preview", { method: "POST", body: form });
       const data = await res.json();

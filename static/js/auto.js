@@ -150,11 +150,27 @@
   }
 
   // ---- Định dạng ----
+  // MỌT quy tắc cho mọi đồng hồ mm:ss / h:mm:ss của giao diện (ui.js
+  // formatDuration, presets.js limitClock đều gọi hàm này): LÀM TRÒN TỔNG
+  // GIÂY TRƯỚC, rồi mới tách giờ / phút / giây → không bao giờ ra "0:60" hay
+  // "60:00": 59.5 → "1:00", 179.99 → "3:00", 3599.6 → "1:00:00".
   // 1800 → "30:00", 3723 → "1:02:03", 450.0125 → "7:30".
   export function clock(sec) {
-    const t = Math.max(0, Math.round(Number(sec) || 0));
+    const n = Number(sec);
+    const t = Math.max(0, Math.round(Number.isFinite(n) ? n : 0));
     const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
     const mm = String(m).padStart(h ? 2 : 1, "0"), ss = String(s).padStart(2, "0");
+    return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  }
+  // Đồng hồ 1 chữ số thập phân cho ô nhập / xuất thời gian chi tiết (trim audio,
+  // bảng cue phụ đề): "mm:ss.s", từ 1 giờ "h:mm:ss.s". Cùng quy tắc làm tròn
+  // TRƯỚC khi tách — làm tròn về 0,1s rồi mới tách phút: 59.96 → "01:00.0"
+  // (không phải "00:60.0"), 3599.96 → "1:00:00.0", 0 → "00:00.0".
+  export function clockTenths(sec) {
+    const n = Number(sec);
+    const t = Math.max(0, Math.round((Number.isFinite(n) ? n : 0) * 10));
+    const h = Math.floor(t / 36000), m = Math.floor((t % 36000) / 600), s = (t % 600) / 10;
+    const mm = String(m).padStart(2, "0"), ss = s.toFixed(1).padStart(4, "0");
     return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
   }
   // 0.5 → "0,5"; -14 → "−14" (dấu trừ đúng, không phải gạch ngang).
@@ -222,6 +238,12 @@
         one("split", `Một video trọn vẹn (audio ${clock(c.audio)} ≤ giới hạn ${clock(shownLimit)})`,
           noteLock("split"), { group: "pg-split", control: "#split-mode" });
       }
+    }
+    // M2: nền nối tiếp giữa các phần — chỉ nói khi thật sự có phần để tránh nhiễu.
+    if (c.splitMode === "split" && over.some((t) => partsOf(t) > 1)) {
+      one("bg-cont", c.continuousBg ? "Video nền nối tiếp giữa các phần" : "Video nền lặp lại từ đầu mỗi phần",
+        c.continuousBg ? "phần sau nối đúng chỗ phần trước — như một video lặp liên tục bị cắt ra" : "hành vi cũ — bật lại ở Nâng cao",
+        { group: "pg-split", control: "#opt-continuous-bg" });
     }
     const ft = fitTarget(c.targets);
     if (ft && c.video.w > 0 && c.video.h > 0) {

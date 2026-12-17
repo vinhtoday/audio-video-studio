@@ -156,6 +156,71 @@ t("clock", () => {
   assert.equal(A.clock(59.6), "1:00");
   assert.equal(A.clock(0), "0:00");
 });
+// Làm tròn TỔNG giây TRƯỚC khi tách phút/giờ — 4 ca của yêu cầu + biên.
+t("clock: làm tròn giây trước khi tách phút, không bao giờ ra x:60", () => {
+  assert.equal(A.clock(59.5), "1:00");
+  assert.equal(A.clock(179.99), "3:00");
+  assert.equal(A.clock(3599.6), "1:00:00");
+  assert.equal(A.clock(0), "0:00");
+  assert.equal(A.clock(59.4), "0:59", "dưới 0,5s không nhảy phút");
+  assert.equal(A.clock(59.49), "0:59");
+  assert.equal(A.clock(119.5), "2:00");
+  assert.equal(A.clock(3599.4), "59:59", "chưa đủ 1 giờ → mm:ss");
+  assert.equal(A.clock(3599.5), "1:00:00");
+  assert.equal(A.clock(3600), "1:00:00");
+  assert.equal(A.clock(3723.9), "1:02:04");
+  // Đầu vào lạ / âm → "0:00".
+  for (const v of [-5, NaN, Infinity, -Infinity, "abc", null, undefined]) {
+    assert.equal(A.clock(v), "0:00", `clock(${String(v)})`);
+  }
+  assert.equal(A.clock("7200"), "2:00:00", "chuỗi số cũng nhận");
+  // Quét 0 → 2 giờ, bước 0,01s: không có ":60", phút/giờ ≤ 59, và sai số
+  // so với đầu vào không quá nửa giây (làm tròn đúng).
+  let n = 0;
+  for (let i = 0; i <= 720000; i += 1) {
+    const sec = i / 100;
+    const out = A.clock(sec);
+    assert.ok(!/:60/.test(out) && !/:\d{3}/.test(out), `${sec}s → ${out}`);
+    const parts = out.split(":").map(Number);
+    const total = parts.reduce((s, p) => s * 60 + p, 0);
+    const m = parts.length === 3 ? parts[1] : parts[0];
+    assert.ok(parts[parts.length - 1] <= 59 && m <= 59, `${sec}s → ${out}`);
+    assert.ok(Math.abs(total - sec) <= 0.5 + 1e-9, `${sec}s → ${out}`);
+    n += 1;
+  }
+  assert.equal(n, 720001);
+  // Các mốc chính xác .5 ở mọi phút đầu tiên 10 phút.
+  for (let s = 0; s < 600; s += 30) {
+    assert.equal(A.clock(s + 59.5), A.clock(s + 60), `mốc ${s + 59.5}s`);
+  }
+});
+// Đồng hồ 1 chữ số thập phân cho ô trim / bảng cue: cùng quy tắc làm tròn trước.
+t("clockTenths: làm tròn về 0,1s TRƯỚC khi tách, không ra 00:60.0", () => {
+  assert.equal(A.clockTenths(59.96), "01:00.0", "cue 59,96s → 01:00.0, không phải 00:60.0");
+  assert.equal(A.clockTenths(3599.96), "1:00:00.0");
+  assert.equal(A.clockTenths(0), "00:00.0");
+  assert.equal(A.clockTenths(59.94), "00:59.9");
+  assert.equal(A.clockTenths(125.47), "02:05.5");
+  assert.equal(A.clockTenths(59.949), "00:59.9");
+  assert.equal(A.clockTenths(3599.95), "1:00:00.0");
+  assert.equal(A.clockTenths(3600.04), "1:00:00.0");
+  assert.equal(A.clockTenths(3661.5), "1:01:01.5");
+  for (const v of [-5, NaN, Infinity, "abc", undefined]) {
+    assert.equal(A.clockTenths(v), "00:00.0", `clockTenths(${String(v)})`);
+  }
+  // Quét 0 → 2 giờ, bước 0,01s: giây < 60, phút < 60, sai số ≤ nửa 0,1s.
+  for (let i = 0; i <= 720000; i += 1) {
+    const out = A.clockTenths(i / 100);
+    assert.ok(!/60\.0$/.test(out) && !/:60:/.test(out), `${i / 100}s → ${out}`);
+    const parts = out.split(":");
+    const s = Number(parts[parts.length - 1]);
+    const m = Number(parts.length === 3 ? parts[1] : parts[0]);
+    const h = parts.length === 3 ? Number(parts[0]) : 0;
+    assert.ok(s < 60 && m < 60, `${i / 100}s → ${out}`);
+    const tenth = (h * 3600 + m * 60 + s) * 10; // đơn vị 0,1s
+    assert.ok(Math.abs(tenth - i / 10) <= 0.5 + 1e-9, `${i / 100}s → ${out}`); // sai số ≤ nửa 0,1s
+  }
+});
 t("num: dấu phẩy và dấu trừ đúng", () => {
   assert.equal(A.num(0.5), "0,5");
   assert.equal(A.num(1), "1");

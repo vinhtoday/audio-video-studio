@@ -22,7 +22,6 @@ use super::{
     JobStore,
     PartResult,
     PreparedJob,
-    PreparedOriginal,
     Uploads,
     build_common_chain,
     cleanup_job_dir,
@@ -33,6 +32,7 @@ use super::{
     part_parallel,
     part_out_duration,
     parts_for,
+    prepare_original_chain,
     prepare_job,
     registry_safe,
     render_audio_only,
@@ -291,6 +291,26 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
         }
     };
 
+    // M2: đơn vị lặp U của video nền (giây) — chuỗi chung trừ crossfade điểm
+    // nối KHI tuỳ chọn áp dụng (`loop_crossfade_sec` trả Some), không phụ
+    // thuộc phần nào đang dở → CHUẨN XÁC GIỐNG NHAU giữa lần chạy thẳng và
+    // lần "Tiếp tục". Mọi preset cố định dùng chung U nên phần k của MỌI
+    // preset có cùng pha φ_k = s_k mod U (tách dòng thời gian audio).
+    let unit_len_common =
+        ffmpeg::loop_crossfade_sec(chain_common_duration, options.loop_crossfade_sec)
+            .map_or(chain_common_duration, |f| chain_common_duration - f);
+    // M2: độ dài nhạc nền — ghi pha bgm_k = s_k mod bgm_len vào manifest
+    // để "Tiếp tục" đối chiếu (bản trộn audio_mix.wav vốn đã trộn nhạc nền
+    // trên toàn bộ timeline rồi từng phần cắt đúng đoạn).
+    let bgm_len = if options.mix.needed(uploads.bgm.is_some()) {
+        match uploads.bgm.as_deref() {
+            Some(b) => probe(b).await.map(|i| i.duration).unwrap_or(0.0),
+            None => 0.0,
+        }
+    } else {
+        0.0
+    };
+
     // F4: audio thực sự dùng sau trim — cho caption/ghi công theo từng phần.
     let audio_usage = crate::caption::AudioUsage {
         lengths: (0..audio_paths.len())
@@ -298,6 +318,27 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
             .collect(),
         bgm_used: uploads.bgm.is_some() && options.mix.bgm_volume > 0.0,
     };
+
+    // M2: ghi pha video nền φ_k, pha nhạc nền bgm_k và cờ "nền nối tiếp" vào
+    // manifest parts.json NGAY khi U đã biết (TRƯỚC khi render) — job bị huỷ
+    // giữa chừng vẫn có manifest đủ để "Tiếp tục" đối chiếu (route đã từ chối
+    // khi vân tay input đổi, trong đó có cả tuỳ chọn này).
+    if !split_plans.is_empty() {
+        crate::jobs::PartsManifest::update(&job_id, |m| {
+            m.set_continuous_background(options.split.continuous_background);
+            for target in &fixed {
+                for part in parts_for(target, &split_plans) {
+                    let Some(p) = part.part.as_ref() else { continue };
+                    let phi = if options.split.continuous_background {
+                        ffmpeg::video_phase(p.start, unit_len_common, target.fps)
+                    } else {
+                        0.0
+                    };
+                    m.set_part_phases(&part.key, phi, crate::preview::bgm_phase(bgm_len, p.start));
+                }
+            }
+        });
+    }
 
     // 4b. Render từng preset cố định SONG SONG từ chuỗi dùng chung — giới
     //     hạn đồng thời bằng Semaphore (mặc định ncpu/2, tối đa 4; ép bằng
@@ -332,6 +373,13 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
                     Some((unit, _)) if needs_loop(chain_common_duration, part_out) => (unit.clone(), 49.0),
                     _ => (chain_common.clone().unwrap_or_else(|| clips[0].path.clone()), 45.0),
                 };
+                // M2: pha video nền của phần khi bật "nền nối tiếp" — phần k
+                // đọc chuỗi/lặp từ φ_k rồi lặp tiếp (0 = phần 1 / tuỳ chọn tắt
+                // → lệnh ffmpeg giữ nguyên hệt cũ).
+                let chain_seek = match (part.part.as_ref(), options.split.continuous_background) {
+                    (Some(p), true) => ffmpeg::video_phase(p.start, unit_len_common, target.fps),
+                    _ => 0.0,
+                };
                 let audio_path = audio_path.clone();
                 let uploads = Arc::clone(&uploads);
                 let overlay_text_path = overlay_text_path.clone();
@@ -357,7 +405,7 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
                     let res = render_preset_from_chain(
                         &store, &job_id, &target, &chain, &audio_path, &uploads, &frame,
                         &overlay_text_path, &wm_text_path, audio_info.duration, &options,
-                        &job_dir, &name_plan, multi, part.part.as_ref(), final_base,
+                        &job_dir, &name_plan, multi, part.part.as_ref(), final_base, chain_seek,
                     )
                     .await;
                     // F4: file đi kèm (ảnh bìa/caption/ghi công) cạnh output.
@@ -427,16 +475,57 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
                     Err(_) => return keys.into_iter().map(|k| (k, Err(PresetError::Cancelled))).collect(),
                 };
                 let mut results: Vec<PartResult> = Vec::new();
-                let mut chain: Option<PreparedOriginal> = None;
+                // M2: dựng chuỗi của preset TRƯỚC khi render (tách khỏi
+                // render_preset_original) — cần độ dài chuỗi để tính pha video
+                // nền ngay từ phần dở đầu tiên, kể cả khi "Tiếp tục" bỏ qua
+                // phần đã xong (phần dở có thể là phần k ≥ 2). Tiến độ các
+                // bước dựng vẫn cộng cho mọi phần của preset như cũ.
+                let first_sub = match parts.first().and_then(|p| p.part.as_ref()) {
+                    Some(p) => format!("preset {} phần {}/{}", target.preset_id, p.index, p.total),
+                    None => format!("preset {}", target.preset_id),
+                };
+                let mut prep = match prepare_original_chain(
+                    &store, &job_id, &target, &clips, &options, &job_dir, &keys, &first_sub,
+                )
+                .await
+                {
+                    Ok(p) => p,
+                    Err(e) => return keys.into_iter().map(|k| (k, Err(e.clone()))).collect(),
+                };
+                // M2: U của chuỗi riêng preset này — độ dài chuỗi trừ crossfade
+                // điểm nối khi tuỳ chọn áp dụng (cùng quy tắc mọi preset).
+                let unit_len_orig =
+                    ffmpeg::loop_crossfade_sec(prep.chain_duration, options.loop_crossfade_sec)
+                        .map_or(prep.chain_duration, |f| prep.chain_duration - f);
+                // Ghi pha của mọi phần preset này vào manifest NGAY khi U biết
+                // (trước khi render — job huỷ giữa chừng vẫn có manifest đủ).
+                crate::jobs::PartsManifest::update(&job_id, |m| {
+                    m.set_continuous_background(options.split.continuous_background);
+                    for part in &parts {
+                        let Some(p) = part.part.as_ref() else { continue };
+                        let phi = if options.split.continuous_background {
+                            ffmpeg::video_phase(p.start, unit_len_orig, target.fps)
+                        } else {
+                            0.0
+                        };
+                        m.set_part_phases(&part.key, phi, crate::preview::bgm_phase(bgm_len, p.start));
+                    }
+                });
                 for (i, part) in parts.into_iter().enumerate() {
                     let keys_left: Vec<String> = keys.iter().skip(i + 1).cloned().collect();
                     let key = part.key.clone();
+                    // M2: pha video nền của phần khi bật "nền nối tiếp" — phần k
+                    // đọc chuỗi/lặp từ φ_k rồi lặp tiếp (0 = hành vi cũ).
+                    let chain_seek = match (part.part.as_ref(), options.split.continuous_background) {
+                        (Some(p), true) => ffmpeg::video_phase(p.start, unit_len_orig, target.fps),
+                        _ => 0.0,
+                    };
                     // Có slot → job con này bắt đầu chạy thật (queued → running).
                     store.mark_child_running(&job_id, &key).await;
                     let res = render_preset_original(
                         &store, &job_id, &target, &clips, &audio_path, &uploads, &frame,
                         &overlay_text_path, &wm_text_path, audio_info.duration, &options,
-                        &job_dir, &name_plan, multi, part.part.as_ref(), &mut chain,
+                        &job_dir, &name_plan, multi, part.part.as_ref(), &mut prep, chain_seek,
                     )
                     .await;
                     // F4: file đi kèm (ảnh bìa/caption/ghi công) cạnh output.
@@ -470,8 +559,6 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
             }
         }
     }
-
-
 
     // 4c. A1 — preset "Tách âm thanh": xuất MP3 trực tiếp từ audio đã ghép.
     //     Chạy song song với các preset video ở trên (chỉ 1 ffmpeg nhẹ, không
@@ -699,6 +786,7 @@ pub(crate) async fn is_cancelled(store: &JobStore, id: &Uuid) -> bool {
 }
 
 /// Lỗi khi render 1 preset.
+#[derive(Clone)]
 pub(crate) enum PresetError {
     /// Người dùng huỷ.
     Cancelled,

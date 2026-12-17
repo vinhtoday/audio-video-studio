@@ -84,6 +84,10 @@ pub struct AudioSegment {
     pub fade_in: bool,
     /// Phần không cuối: fade-out 0.3s ở điểm cắt để không bị "bụp".
     pub fade_out: bool,
+    /// M2: pha video nền của phần khi bật "video nền nối tiếp" (giây trong
+    /// chu kỳ lặp U). 0 = dựng nền từ đầu (phần 1 hoặc tuỳ chọn tắt) —
+    /// khi 0, lệnh ffmpeg GIỐNG HỆT các bản trước.
+    pub video_seek: f64,
 }
 
 impl AudioSegment {
@@ -93,7 +97,15 @@ impl AudioSegment {
             len: (end - start).max(0.0),
             fade_in: !is_first,
             fade_out: !is_last,
+            video_seek: 0.0,
         }
+    }
+
+    /// M2: đặt pha video nền của phần (đầu vào chuỗi/lặp đọc từ vị trí này
+    /// trong chu kỳ rồi tiếp tục lặp bình thường).
+    pub fn with_video_seek(mut self, seek: f64) -> Self {
+        self.video_seek = seek.max(0.0);
+        self
     }
 }
 
@@ -197,6 +209,17 @@ pub fn build_final_args_tweaked(
     tweaks: PassTweaks,
 ) -> Vec<String> {
     let mut args: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
+
+    // M2: nền nối tiếp — phần k bắt đầu đúng chỗ phần k-1 kết thúc trong
+    // chu kỳ lặp: đọc chuỗi/lặp từ pha φ_k (input seek trước `-i`, không
+    // dựng lại video), `-stream_loop -1` vẫn quặp về 0 rồi lặp tiếp bình
+    // thường. φ = 0 → KHÔNG thêm `-ss`: lệnh của phần 1 giữ nguyên hệt cũ.
+    if let Some(seg) = segment {
+        if seg.video_seek > 0.0 {
+            args.push("-ss".into());
+            args.push(format!("{:.3}", seg.video_seek));
+        }
+    }
 
     args.push("-stream_loop".into());
     args.push("-1".into());

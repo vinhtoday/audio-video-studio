@@ -225,6 +225,22 @@ pub struct JobOptions {
     /// mục) cho chế độ ghép; None/rỗng → "Tên sản phẩm" + số thứ tự `{stt}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_names: Option<String>,
+    /// M2: chỉ dùng cho `POST /api/preview` — không phải tuỳ chọn của bản
+    /// xuất (skip_serializing: không lưu vào template/project và không vào
+    /// vân tay input của manifest).
+    #[serde(default, skip_serializing)]
+    pub preview: PreviewOptions,
+}
+
+/// M2: tuỳ chọn riêng của bản xem thử (`options.preview` trong request
+/// `POST /api/preview`).
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PreviewOptions {
+    /// Xem thử 10 giây đầu của phần chia thứ N (1-based) — cửa sổ đặt vào
+    /// đầu phần N theo đúng kế hoạch chia của bản xuất, video nền dịch đúng
+    /// pha và nhạc nền đúng pha tại điểm đó. None = theo `start_sec`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<usize>,
 }
 
 /// Giá trị mặc định của [`JobOptions`] — đúng bằng cách JSON `{}` rỗng được
@@ -262,6 +278,7 @@ impl Default for JobOptions {
             encoder: default_encoder_choice(),
             merge_mode: String::new(),
             merge_names: None,
+            preview: Default::default(),
         }
     }
 }
@@ -339,6 +356,12 @@ pub struct SplitOptions {
     /// (Dữ liệu theo-từng-file → không ghi vào template.)
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub cuts: HashMap<String, Vec<f64>>,
+    /// M2: video nền nối tiếp giữa các phần (mặc định BẬT — thay đổi hành vi
+    /// so với bản trước). Phần k dựng nền bắt đầu đúng chỗ phần k-1 kết thúc
+    /// (pha s_k mod U của chu kỳ lặp), như thể một video nền lặp liên tục bị
+    /// cắt ra. `false` = hành vi cũ: mỗi phần nền lặp lại từ đầu.
+    #[serde(default = "default_continuous_background")]
+    pub continuous_background: bool,
 }
 
 /// K3: các chiến lược chia phần hợp lệ (đối chiếu khi validate).
@@ -360,6 +383,11 @@ fn default_label_size() -> u32 {
 fn default_label_color() -> String {
     "#FFFFFF".into()
 }
+/// M2: video nền nối tiếp mặc định BẬT — project.json/template cũ không có
+/// trường này vẫn dịch ra `true`.
+fn default_continuous_background() -> bool {
+    true
+}
 
 impl Default for SplitOptions {
     fn default() -> Self {
@@ -372,6 +400,7 @@ impl Default for SplitOptions {
             label_size_px: default_label_size(),
             label_color: default_label_color(),
             cuts: HashMap::new(),
+            continuous_background: default_continuous_background(),
         }
     }
 }

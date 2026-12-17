@@ -41,16 +41,19 @@ struct Ctx {
 impl Ctx {
     /// Dựng pass cuối của `options` trên `preset`, không chia phần.
     async fn push(&mut self, name: impl Into<String>, preset: &str, options: &JobOptions) {
-        self.push_part(name, preset, options, None).await;
+        self.push_part(name, preset, options, None, 0.0).await;
     }
 
     /// `part = Some` → pass cuối của một phần khi chia phần (B2).
+    /// M2 `chain_seek` = pha video nền của phần khi bật "nền nối tiếp" —
+    /// 0 với mọi vector cũ (phần đầu / tuỳ chọn tắt) nên lệnh không đổi.
     async fn push_part(
         &mut self,
         name: impl Into<String>,
         preset: &str,
         options: &JobOptions,
         part: Option<ChildPart>,
+        chain_seek: f64,
     ) {
         let name = name.into();
         let target = self.reg.resolve_target(preset, Some(1080), Some(1080)).expect("preset builtin");
@@ -68,6 +71,7 @@ impl Ctx {
             &self.dir,
             "golden",
             out_duration,
+            AUDIO_DURATION,
             part.as_ref(),
         )
         .await
@@ -88,7 +92,10 @@ impl Ctx {
                 &audio_opts,
                 &overlay,
                 logo,
-                Some(AudioSegment::new(p.start, p.end, p.index == 1, p.index == p.total)),
+                Some(
+                    AudioSegment::new(p.start, p.end, p.index == 1, p.index == p.total)
+                        .with_video_seek(chain_seek),
+                ),
             ),
             None => build_final_args(
                 Path::new(CHAIN),
@@ -118,6 +125,7 @@ impl Ctx {
             &self.dir.join("wm.txt"),
             &self.dir,
             "xemthu",
+            plan.out_duration,
             plan.out_duration,
             None,
         )
@@ -378,11 +386,44 @@ pub(crate) async fn cases(dir: &Path, dir_esc: &str) -> Vec<Value> {
         chu(&mut o, "Chữ trong phần");
         c.push(format!("chia-phan/{nhat}-khong-nhan"), P, &o).await;
         o.split.label_enabled = true;
-        c.push_part(format!("chia-phan/{nhat}-co-nhan"), P, &o, Some(*part)).await;
+        c.push_part(format!("chia-phan/{nhat}-co-nhan"), P, &o, Some(*part), 0.0).await;
         o.split.label_position = TextPosition::Top;
         o.split.label_size_px = 56;
         o.split.label_color = "#00ff88".into();
-        c.push_part(format!("chia-phan/{nhat}-nhan-tren"), P, &o, Some(*part)).await;
+        c.push_part(format!("chia-phan/{nhat}-nhan-tren"), P, &o, Some(*part), 0.0).await;
+    }
+
+    // M2: nền nối tiếp — phần k đọc chuỗi/lặp từ pha φ_k = s_k mod U (input
+    // `-ss` đứng trước `-stream_loop -1 -i`); phần đầu (φ = 0) và tuỳ chọn
+    // tắt → lệnh GIỮ NGUYÊN hệt các vector "chia-phan" ở trên.
+    {
+        let u = 47.5; // đơn vị lặp U = chuỗi 48s − crossfade điểm nối 0.5s
+        for (nhat, part) in parts.iter().filter(|(n, _)| *n != "dau") {
+            let mut o = opts(P);
+            o.split.continuous_background = true;
+            chu(&mut o, "Chữ trong phần");
+            let phi = ffmpeg::video_phase(part.start, u, 30);
+            c.push_part(format!("noi-tiep-nen/{nhat}-pha-{phi:.3}"), P, &o, Some(*part), phi).await;
+        }
+        // Watermark di chuyển theo đồng hồ TOÀN BỘ audio (t + s_k) và thanh
+        // tiến độ phạm vi "overall" (chạy theo vị trí trên cả bài).
+        let (_, giua) = parts[1];
+        let phi = ffmpeg::video_phase(giua.start, u, 30);
+        let mut o = opts(P);
+        o.split.continuous_background = true;
+        o.watermark.enabled = true;
+        o.watermark.channel_name = "Radio FM".into();
+        o.watermark.font = font_gia();
+        o.watermark.moving = true;
+        o.watermark.move_every_sec = 5;
+        o.visuals.progress_bar = true;
+        o.visuals.progress_scope = "overall".into();
+        c.push_part("noi-tiep-nen/wm-dong-ho-toan-cuc-thanh-overall", P, &o, Some(giua), phi).await;
+        // Tắt tuỳ chọn → hành vi cũ: không -ss, đồng hồ mỗi phần từ 0.
+        let mut off = opts(P);
+        off.split.continuous_background = false;
+        chu(&mut off, "Chữ trong phần");
+        c.push_part("noi-tiep-nen/tat-tuy-chon-hanh-vi-cu", P, &off, Some(giua), 0.0).await;
     }
 
     // 9. Bản xem thử 10 giây.

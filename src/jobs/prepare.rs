@@ -588,7 +588,7 @@ pub(super) fn needs_split(target: &RenderTarget, audio_duration: f64, limit_sec:
 /// Điểm cắt tay không hợp lệ (tạo phần vượt giới hạn) → quay về chia tự động
 /// và báo qua `job.error` (không làm chết job).
 #[allow(clippy::too_many_arguments)]
-async fn plan_splits_for_job(
+pub(crate) async fn plan_splits_for_job(
     store: &JobStore,
     job_id: &Uuid,
     options: &JobOptions,

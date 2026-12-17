@@ -1,6 +1,7 @@
 // trim.js — Trim audio (B4): dạng sóng, hai tay kéo, nghe thử đoạn.
 
 import { $, formatDuration, toast } from "./ui.js";
+import { clockTenths } from "./auto.js";
 import { state } from "./state.js";
 import { onAudioChanged } from "./clips.js";
   // ======================================================= B4: trim audio — dạng sóng + 2 tay kéo
@@ -12,15 +13,10 @@ import { onAudioChanged } from "./clips.js";
   const WAVE_SAMPLE_STEP_MAX = 2000000;     // tối đa ~2 triệu mẫu khi lấy đỉnh (đủ mịn, không khóa UI)
   let waveCtx = null;
 
+  // Đồng hồ của ô trim "mm:ss.s" / "h:mm:ss.s" — làm tròn về 0,1s TRƯỚC khi tách
+  // phút/giờ (auto.js clockTenths): 59.96s → "01:00.0", không phải "00:60.0".
   function fmtTrim(sec) {
-    if (!Number.isFinite(sec) || sec < 0) sec = 0;
-    // Làm tròn trước khi tách (59.96s → "01:00.0", không phải "00:60.0").
-    sec = Math.round(sec * 10) / 10;
-    const h = Math.floor(sec / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    const s = sec - h * 3600 - m * 60;
-    const ss = s.toFixed(1).padStart(4, "0");
-    return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${String(m).padStart(2, "0")}:${ss}`;
+    return clockTenths(sec);
   }
   // Nhận "ss", "ss.s", "m:ss", "mm:ss.s", "h:mm:ss(.s)"; dấu phẩy thập phân cũng OK.
   function parseTrimTime(str) {

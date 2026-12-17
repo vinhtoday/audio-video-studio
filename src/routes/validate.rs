@@ -392,6 +392,17 @@ pub(crate) async fn validate_job_options(
             )));
         }
     }
+    // M2: phạm vi thanh tiến độ khi chia phần + phần cần xem thử (≥ 1).
+    if !matches!(options.visuals.progress_scope.as_str(), "part" | "overall") {
+        return Err(AppError::bad_request(
+            "Phạm vi thanh tiến độ chỉ nhận \"part\" (mỗi phần) hoặc \"overall\" (toàn bộ audio).",
+        ));
+    }
+    if options.preview.part.is_some_and(|n| n == 0) {
+        return Err(AppError::bad_request(
+            "Phần cần xem thử phải là số thứ tự ≥ 1.",
+        ));
+    }
 
     // C2: tham số nhạc nền/ducking/loudnorm trong khoảng; mẫu đặt tên
     // chỉ chứa thẻ hợp lệ (rỗng/`{ten}` = mặc định → bỏ field); file
