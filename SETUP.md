@@ -2,7 +2,7 @@
 
 Tài liệu này là **hướng dẫn setup duy nhất** của dự án: cài bản chạy sẵn, cài FFmpeg, build từ source, cấu hình, kiểm tra, khắc phục sự cố và gỡ cài đặt. Tổng quan tính năng, kiến trúc, API và lịch sử phiên bản nằm trong [README.md](README.md).
 
-- Phiên bản tài liệu: **0.9.1**
+- Phiên bản tài liệu: **0.9.4**
 - Trang phát hành: <https://github.com/vinhtoday/audio-video-studio/releases/latest>
 - Repo: <https://github.com/vinhtoday/audio-video-studio>
 
@@ -150,11 +150,16 @@ RVM_FFPROBE_PATH=/opt/ffmpeg/bin/ffprobe \
 | `RVM_MAX_JOBS` | `1` | Số job chạy cùng lúc, 1–4. Vượt 4 → kẹp về 4; giá trị sai → 1 (kèm cảnh báo log). |
 | `RVM_PART_PARALLEL` | `max(1, ncpu/4)`, tối đa 4 | Số **phần** render song song trong 1 job. Mỗi ffmpeg dùng nhiều luồng CPU + RAM; mặc định thấp để máy ít RAM không bị swap. |
 | `RVM_MAX_UPLOAD_GB` | `8` | Trần tổng dung lượng upload (multipart). Vượt → 413 với thông báo rõ. 1–512 GB. |
+| `RVM_ASR_THREADS` | số lõi CPU | Số luồng CPU cho `whisper-cli` khi nhận dạng phụ đề (ASR local). |
+| `RVM_FAKE_GPU_ENCODERS` | — | **Chỉ để test** trên máy không GPU: giả bộ dò thấy encoder (vd `h264_nvenc`). |
+| `RVM_PROJECTS_MAX_GB` | `10` | Giới hạn dung lượng kho dự án (`projects/`), 1–1000 GB; ngoài khoảng → dùng mặc định + cảnh báo log. Tối đa 50 dự án. |
 | `RVM_FFMPEG_PATH` / `RVM_FFPROBE_PATH` | — | Đường dẫn ffmpeg/ffprobe đặt chỗ khác; phải đặt **cả hai** và file phải tồn tại. |
 | `RVM_NO_OPEN` | tắt | `=1` → không tự mở trình duyệt lúc khởi động (server, CI, docker). |
 | `RVM_API_TOKEN` | tắt | Bật bảo mật API: mọi request (trừ health) phải có `Authorization: Bearer <token>`; đi kèm `RVM_CORS_ORIGINS` nếu dùng từ trang khác. |
 | `RVM_CORS_ORIGINS` | tắt | Danh sách origin được phép gọi API khi bật token (phân tách bằng dấu phẩy). |
 | `RUST_LOG` | `radio_video_merger=info` | Bộ lọc log, vd `debug`, `radio_video_merger=debug`. |
+| `RVM_WHISPER_CLI_PATH` | — | Đường dẫn/thư mục chứa `whisper-cli` cho ASR local (thứ tự dò: biến này → thư mục dữ liệu → PATH). |
+| `RVM_WORKSPACE` | — | **Cũ, giữ tương thích (M8):** gốc của `workspace/` + `fonts.conf`; không đặt thì dùng thư mục dữ liệu chuẩn (`RVM_DATA_DIR` / cạnh exe). |
 
 Ví dụ chạy trên LAN:
 
@@ -216,11 +221,17 @@ Build mất vài phút lần đầu (tải dependency + LTO). Muốn build nhanh
 ### 5.2 Kiểm thử
 
 ```bash
-cargo test --release                 # ~500 test (golden 431 lệnh ffmpeg)
+cargo test --release                 # 522 test (golden 449 vector lệnh ffmpeg)
 cargo clippy --all-targets -- -D warnings
 node scripts/auto_test.mjs           # test hàm thuần auto.js (không cần npm)
 python3 scripts/e2e_k3.py            # E2E K2/K3 (tự khởi server, cần ffmpeg)
 ```
+
+E2E tính năng theo bản (tự khởi server riêng, cần binary release + ffmpeg):
+`scripts/e2e_ui_front.py` (0.9.1 — giao diện Cơ bản), `scripts/e2e_m2_tiep_noi.py` /
+`scripts/e2e_m2_ui.py` (0.9.2 — nền nối tiếp), `scripts/e2e_m3_the_tieu_de.py` /
+`scripts/e2e_m3_ui.py` (0.9.3 — thẻ tiêu đề từng phần); các script UI cần
+`pip install playwright && playwright install chromium`.
 
 E2E cần media mẫu trong `e2e_media/` (hoặc đặt `RVM_E2E_MEDIA`). Các script tự khởi server trên cổng riêng, không đụng app đang chạy.
 
@@ -235,7 +246,7 @@ E2E cần media mẫu trong `e2e_media/` (hoặc đặt `RVM_E2E_MEDIA`). Các s
 Kết quả mong muốn:
 
 ```text
-Radio Video Studio 0.9.1 — kiểm tra cài đặt
+Radio Video Studio 0.9.4 — kiểm tra cài đặt
 Hệ điều hành      : linux x86_64
 ffmpeg           : /usr/bin/ffmpeg — ...
 ffprobe          : /usr/bin/ffprobe — ...
@@ -249,7 +260,7 @@ Nếu thiếu ffmpeg, app in đúng lệnh cài cho hệ điều hành và cách
 
 ```bash
 curl -s http://127.0.0.1:3000/api/health
-# {"encoders":["libx264"],"ffmpeg":true,"ok":true,"queue":{...},"version":"0.9.1"}
+# {"encoders":["libx264"],"ffmpeg":true,"ok":true,"queue":{...},"version":"0.9.4"}
 ```
 
 ---
@@ -316,7 +327,7 @@ Mẹo:
 ```bash
 # Build + đóng gói Linux (ví dụ)
 cargo build --release --locked
-scripts/package_release.sh target/release/radio-video-merger 0.9.1 linux-x64 tar.gz dist
+scripts/package_release.sh target/release/radio-video-merger 0.9.4 linux-x64 tar.gz dist
 
 # Kiểm workflow
 actionlint

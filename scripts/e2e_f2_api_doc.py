@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""E2E F2 — đối chiếu docs/API.md với server thật.
+"""E2E F2 — đối chiếu mục API trong README.md với server thật.
 
-Mỗi ví dụ trong docs/API.md phải chạy được và trả về đúng như tài liệu mô tả.
+Từ bản 0.9.4 tài liệu API gộp vào README.md (mục API, gộp từ docs/API.md);
+mỗi ví dụ trong mục API phải chạy được và trả về đúng như tài liệu mô tả.
 Script chạy server release (thư mục dữ liệu tạm) và kiểm tra:
 
   1. Server mặc định (không token): các ví dụ ở mục 4–12 của tài liệu —
@@ -37,9 +38,9 @@ from e2e_lib import Report, ensure_media, font_src, MEDIA  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = ROOT / "target/release/radio-video-merger"
-DOC = (ROOT / "docs" / "API.md").read_text(encoding="utf-8")
+DOC = (ROOT / "README.md").read_text(encoding="utf-8")
 WORK = Path(tempfile.gettempdir()) / f"rvm-e2e-doc-{os.getpid()}"
-R = Report("F2 — docs/API.md khớp server thật")
+R = Report("F2 — mục API trong README.md khớp server thật")
 TOKEN = "doc-token-" + uuid.uuid4().hex[:8]
 servers = []
 HTTP_METHODS = ("get", "post", "put", "delete", "patch")

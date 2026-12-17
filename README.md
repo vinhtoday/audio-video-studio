@@ -3,7 +3,7 @@
 **Ghép audio radio vào video và xuất đồng loạt cho mọi nền tảng — TikTok, Reels, YouTube Shorts, Facebook, Instagram, Threads, X — chỉ bằng 1 cú bấm.**
 
 [![CI](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-0.9.3-6366f1)](https://github.com/vinhtoday/audio-video-studio/releases)
+[![Release](https://img.shields.io/badge/release-0.9.4-6366f1)](https://github.com/vinhtoday/audio-video-studio/releases)
 [![Downloads](https://img.shields.io/badge/tải-Windows%20%7C%20macOS%20%7C%20Linux-0ea5e9)](https://github.com/vinhtoday/audio-video-studio/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-334155)](LICENSE)
 
@@ -72,14 +72,7 @@ Mỗi gói gồm 1 thư mục cùng tên chứa: file thực thi, `presets_confi
 - **macOS**: Gatekeeper chặn app tải về chưa ký → `xattr -d com.apple.quarantine ./radio-video-merger` (hoặc System Settings → Privacy & Security → **Open anyway**).
 - **Linux**: `chmod +x radio-video-merger` nếu công cụ giải nén không giữ quyền; bản Linux build trên Ubuntu 24.04 nên cần glibc ≥ 2.39 — distro cũ hơn hãy build từ source.
 
-#### Cài trên Windows (từng bước)
-
-1. Tải `radio-video-studio-<phiên bản>-windows-x64.zip` từ trang [Releases](https://github.com/vinhtoday/audio-video-studio/releases/latest) và giải nén ra một thư mục, vd `C:\radio-video-studio`.
-2. Đối chiếu file (tuỳ chọn): PowerShell chạy `Get-FileHash .\radio-video-studio-<phiên bản>-windows-x64.zip -Algorithm SHA256` — so với dòng tương ứng trong `SHA256SUMS.txt` kèm release.
-3. Cửa sổ SmartScreen "Windows đã bảo vệ máy bạn" → bấm **Thêm thông tin → Vẫn chạy** (binary chưa ký số).
-4. Chưa có FFmpeg: `winget install --id Gyan.FFmpeg -e` (hoặc `choco install ffmpeg`) rồi **mở lại PowerShell** để PATH cập nhật. Máy có mạng mà không muốn cài: app tự tải ffmpeg về cạnh file chạy ở lần chạy đầu.
-5. Kiểm tra đủ thứ: `.\radio-video-merger.exe --check` — in phiên bản, ffmpeg/ffprobe, encoder, preset, thư mục dữ liệu; thiếu ffmpeg sẽ in lệnh cài + cách thêm vào PATH và thoát mã 1.
-6. Chạy `.\radio-video-merger.exe` rồi mở http://127.0.0.1:3000 (không muốn tự mở trình duyệt: đặt `RVM_NO_OPEN=1`).
+Cài từng bước trên Windows (SmartScreen, đối chiếu `SHA256SUMS.txt`, `winget`/`choco`, kiểm tra `--check`) và trên macOS/Linux: xem [SETUP.md](SETUP.md) — mục 2 và mục 3.
 
 Kiểm tra máy đã sẵn sàng chưa (không tạo thư mục, không mở trình duyệt, thoát ngay):
 
@@ -89,7 +82,7 @@ Kiểm tra máy đã sẵn sàng chưa (không tạo thư mục, không mở tr�
 ```
 
 ```text
-Radio Video Studio 0.9.3 — kiểm tra cài đặt
+Radio Video Studio 0.9.4 — kiểm tra cài đặt
 Hệ điều hành      : linux x86_64
 File chạy         : /opt/radio-video-studio/radio-video-merger
 ffmpeg           : /usr/bin/ffmpeg — ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
@@ -132,66 +125,29 @@ Sau khi cài, **mở cửa sổ terminal mới** để PATH cập nhật rồi c
 
 ### Biến môi trường
 
+Biến dùng nhiều nhất (đặt trước lệnh chạy, vd `RVM_PORT=8080 ./radio-video-merger`):
+
 | Biến | Mặc định | Ý nghĩa |
 | --- | --- | --- |
-| `RVM_PORT` | `3000` | Cổng nghe. Cổng bị chiếm → `RVM_PORT=8080`. |
-| `RVM_HOST` | `127.0.0.1` | Địa chỉ bind. `0.0.0.0` = mở cho máy khác trong LAN (URL in ra + trình duyệt vẫn dùng 127.0.0.1). |
-| `RVM_DATA_DIR` | thư mục chứa file chạy | Nơi đặt `settings.json`, `library/`, `workspace/`, `templates/` (mục "Thư mục dữ liệu"). |
-| `RVM_LIBRARY_MAX_GB` | `5` (hoặc giá trị đã lưu trong UI) | Giới hạn dung lượng kho video, 1–500 GB; ghi đè UI. Ngoài khoảng → bỏ qua + cảnh báo log. |
-| `RVM_LIBRARY_MAX_FILES` | `200` (hoặc UI) | Giới hạn số file kho, 10–5000. |
-| `RVM_MAX_JOBS` | `1` | Số job chạy cùng lúc, 1–4. Vượt 4 → kẹp về 4; giá trị sai → 1 (kèm cảnh báo log). |
-| `RVM_PART_PARALLEL` | `max(1, ncpu/4)`, tối đa 4 | Số PHẦN render song song trong 1 job. Mỗi ffmpeg dùng nhiều luồng CPU + RAM tăng theo tiến trình — mặc định thấp để máy ít RAM không bị swap. |
-| `RVM_MAX_UPLOAD_GB` | `8` | Trần tổng dung lượng upload (multipart). Vượt → 413 với thông báo rõ. 1–512 GB. |
-| `RVM_FFMPEG_PATH` / `RVM_FFPROBE_PATH` | — | Đường dẫn ffmpeg/ffprobe đặt chỗ khác; phải đặt **cả hai** và file phải tồn tại. |
-| `RUST_LOG` | `radio_video_merger=info` | Bộ lọc log, vd `debug`, `radio_video_merger=debug`. |
-| `RVM_FAKE_GPU_ENCODERS` | — | **Chỉ để test** trên máy không GPU: giả bộ dò thấy encoder (vd `h264_nvenc`). |
-| `RVM_PROJECTS_MAX_GB` | `10` | Giới hạn dung lượng kho dự án (`projects/`), 1–1000 GB; ngoài khoảng → dùng mặc định + cảnh báo log. Tối đa 50 dự án. |
-| `RVM_API_TOKEN` | trống = tắt | Bật token cho API: mọi `/api/*` (trừ `/api/health`) yêu cầu `Authorization: Bearer <token>`. UI hỏi token một lần khi nhận 401. Xem [docs/API.md](docs/API.md). |
-| `RVM_CORS_ORIGINS` | trống = tắt | Origin được phép gọi API chéo origin, cách nhau bằng dấu phẩy (vd `http://localhost:5173`). Không dùng `*`. |
-| `RVM_NO_OPEN` | trống = tắt | `1`/`true` → không tự mở trình duyệt lúc khởi động, chỉ in URL lên console — cho script, CI, docker. |
+| `RVM_PORT` · `RVM_HOST` | `3000` · `127.0.0.1` | Cổng nghe và địa chỉ bind (`0.0.0.0` = mở cho máy khác trong LAN). |
+| `RVM_DATA_DIR` | thư mục chứa file chạy | Nơi đặt `settings.json`, `library/`, `workspace/`, `templates/`, `projects/`, cache. |
+| `RVM_NO_OPEN` | tắt | `=1` → không tự mở trình duyệt (server, CI, docker). |
+| `RVM_API_TOKEN` · `RVM_CORS_ORIGINS` | tắt | Bật bảo mật API + cho phép origin khác gọi (xem mục [API](#-api)). |
+| `RVM_MAX_JOBS` · `RVM_PART_PARALLEL` | `1` · `max(1, ncpu/4)` ≤ 4 | Số job chạy cùng lúc; số phần render song song trong 1 job. |
 
-```bash
-RVM_PORT=8080 ./radio-video-merger            # đổi cổng (mặc định 3000)
-RVM_HOST=0.0.0.0 ./radio-video-merger         # mở cho máy khác trong LAN
-                                              # (mặc định 127.0.0.1 — chỉ máy mình)
-RVM_MAX_JOBS=2 ./radio-video-merger           # 2 job chạy cùng lúc (hàng đợi)
-RVM_PART_PARALLEL=2 ./radio-video-merger       # số phần render song song trong 1 job
-RVM_FFMPEG_PATH=/path/ffmpeg \
-RVM_FFPROBE_PATH=/path/ffprobe ./radio-video-merger   # ffmpeg đặt chỗ khác
-RVM_DATA_DIR=/path/to/data ./radio-video-merger       # đặt chỗ lưu dữ liệu
-
-# Để một ứng dụng khác (vd trình dựng ở localhost:5173) điều khiển engine:
-RVM_API_TOKEN='<chuỗi bí mật>' RVM_CORS_ORIGINS='http://localhost:5173' ./radio-video-merger
-```
+Bảng đầy đủ mọi biến (giới hạn kho, trần upload, đường dẫn ffmpeg/whisper riêng, kho dự án, bộ lọc log…) nằm trong [SETUP.md](SETUP.md), mục 4.2.
 
 ### Thư mục dữ liệu
 
-`settings.json`, `library/` (kho video đã xuất), `workspace/` (job đang chạy), `templates/` (template kênh) và `projects/` (kho dự án đã lưu) nằm trong **thư mục chứa file exe**. Thay đổi bằng `RVM_DATA_DIR` (đường dẫn đang dùng in ra lúc khởi động và trong `--check`).
-
-Tương thích ngược: nếu thư mục hiện hành (nơi bạn gọi lệnh) đã có `library/` hoặc `workspace/` từ bản cũ mà thư mục exe chưa có, app dùng thư mục hiện hành và ghi cảnh báo trong log — kho video cũ không bị mất. Muốn chuyển hẳn sang thư mục exe: đặt `RVM_DATA_DIR`, hoặc di chuyển `library/` + `workspace/` + `settings.json` sang đó rồi xoá bản cũ.
-
-`presets_config.json` được tìm ở thư mục hiện hành trước, rồi thư mục chứa file exe (nên bản phát hành chạy từ thư mục nào cũng đọc được file mẫu đi kèm).
-
-Frontend (index.html + `static/css/` + `static/js/`) nhúng thẳng vào binary qua bảng tài nguyên (`src/assets.rs`, `include_bytes!`, MIME + `Cache-Control` + ETag) — 1 file chạy được, không cần nginx, không cần thư mục `static/` cạnh file chạy.
+`settings.json`, `library/` (kho video đã xuất), `workspace/` (job đang chạy), `templates/`, `projects/` và cache nằm trong **thư mục chứa file exe**; đổi bằng `RVM_DATA_DIR`. Frontend nhúng thẳng vào binary (bảng tài nguyên `src/assets.rs`) — 1 file chạy được, không cần thư mục `static/` cạnh file chạy. Chi tiết (sơ đồ thư mục, quy tắc tương thích ngược, `presets_config.json`): [SETUP.md](SETUP.md), mục 4.3.
 
 ### Khắc phục sự cố
 
-| Triệu chứng | Nguyên nhân & cách xử lý |
-| --- | --- |
-| Nhấp đúp rồi cửa sổ đóng ngay, không thấy gì | App thoát vì lỗi khởi động (thường là thiếu ffmpeg). Mở `error.log` cạnh file chạy, hoặc chạy trong terminal `./radio-video-merger --check` để xem hướng dẫn. |
-| Báo `THIẾU CÔNG CỤ: ffmpeg` dù đã cài | Terminal cũ chưa có PATH mới → mở terminal mới. Windows: kiểm `Get-Command ffmpeg`; hoặc chỉ đường dẫn bằng `RVM_FFMPEG_PATH` / `RVM_FFPROBE_PATH`. |
-| Tự tải ffmpeg lâu / thất bại | Lần đầu tải ≈ 50–100 MB từ gyan.dev / GitHub; mạng chặn hoặc thư mục không ghi được → cài ffmpeg theo hệ điều hành, hoặc chép binary cạnh file chạy. |
-| Antivirus / Windows Defender chặn file hoặc cảnh báo | Binary chưa ký số nên một số antivirus cảnh báo heuristics: thêm thư mục chứa `radio-video-merger.exe` vào loại trừ, hoặc khôi phục file từ vùng cách ly. Mã nguồn + workflow build công khai để tự build lại nếu muốn. |
-| `Không bind được 127.0.0.1:3000` | Cổng bị app khác chiếm → `RVM_PORT=3001`. |
-| Trình duyệt không tự mở | Máy không có GUI (server) hoặc trình duyệt mặc định hỏng → tự mở URL in trong console, vd `http://127.0.0.1:3000`. |
-| Điện thoại / máy khác trong LAN không mở được | Mặc định chỉ lắng nghe 127.0.0.1 → chạy với `RVM_HOST=0.0.0.0`, mở cổng trong tường lửa, dùng IP LAN của máy. |
-| Chọn GPU nhưng xuất bằng CPU | Encoder GPU không dò được (thiếu driver, bản ffmpeg không có): `--check` xem danh sách. NVIDIA cần driver mới; Intel QSV cần ffmpeg có `libvpl`; AMD AMF cần driver. App tự rơi về libx264 và ghi chú trong job — không mất bản xuất. |
-| `Cần trống … GB` khi tạo job | Trước khi render app kiểm đĩa còn `tổng input × 3` → dọn đĩa hoặc đặt `RVM_DATA_DIR` sang ổ khác. |
-| Kho video tự xoá file | Giới hạn kho (mặc định 5 GB / 200 file): tăng trong UI hoặc bằng `RVM_LIBRARY_MAX_GB` / `RVM_LIBRARY_MAX_FILES`; file cũ nhất bị xoá sau mỗi job. |
-| Job lỗi giữa chừng | Thẻ **Hàng đợi** → **Thử lại** (chạy lại đúng input đã upload); xem stderr ffmpeg trong chi tiết job. |
-| Muốn đặt lại cấu hình | Xoá `settings.json` + `templates/` trong thư mục dữ liệu (đường dẫn in ở `--check`); giữ `library/` nếu muốn giữ video. |
-| Antivirus/Defender cảnh báo | Binary chưa ký số; build từ source bằng `cargo build --release` nếu không muốn thêm ngoại lệ. |
-| Linux: `version 'GLIBC_2.39' not found` | Distro cũ hơn Ubuntu 24.04 → build từ source trên máy đó. |
+3 lỗi gặp nhiều nhất — bảng đầy đủ (15 dòng) trong [SETUP.md](SETUP.md), mục 8:
+
+- **Nhấp đúp rồi cửa sổ đóng ngay** — thường thiếu ffmpeg: chạy `./radio-video-merger --check` trong terminal, xem `error.log` cạnh file chạy.
+- **Báo `THIẾU CÔNG CỤ: ffmpeg` dù đã cài** — terminal cũ chưa có PATH mới; mở terminal mới, hoặc chỉ đường dẫn bằng `RVM_FFMPEG_PATH` + `RVM_FFPROBE_PATH`.
+- **Cổng 3000 đã bị chiếm** — chạy `RVM_PORT=3001 ./radio-video-merger`.
 
 ## 🎙️ Phụ đề tự động chạy thế nào
 
@@ -229,7 +185,7 @@ khoảng trắng + dấu câu. Chế độ **karaoke theo từ** xuất ASS `\kf
 từng từ theo mốc từ (màu đã đọc/chưa đọc chọn được). API riêng
 `POST /api/asr` tạo job nhận dạng (tiến độ/SSE/huỷ như job xuất) trả
 `{cues[], srt, ass}`; trong UI có bảng cue sửa được (mốc `mm:ss.s`, tìm &
-thay) trước khi xuất — xem `docs/API.md` mục 6.7.
+thay) trước khi xuất — xem mục [API](#-api) — 6.7.
 
 ## 🧩 Kiến trúc & pipeline
 
@@ -275,7 +231,7 @@ Bản 0.9.0 tách các file nguồn lớn thành module nhỏ để dễ bảo t
 
 Tổng `src/` sau tách: **33.274 dòng** (gồm test trong file). Số dòng tăng so với bản cũ một phần do test tách ra file riêng và boilerplate module; logic sản phẩm không tăng.
 
-**Nguyên tắc:** mỗi module sản phẩm ≤ 800 dòng; test đặt cạnh module (`*_tests.rs`) hoặc trong module nếu ngắn; API public của module giữ nguyên để `main.rs` và các route không phải đổi; không đổi tên trường JSON, đường dẫn API, hay thứ tự tham số ffmpeg — test golden `tests/golden/*.json` (431 case) và OpenAPI `docs/openapi.json` chốt hành vi trước/sau.
+**Nguyên tắc:** mỗi module sản phẩm ≤ 800 dòng; test đặt cạnh module (`*_tests.rs`) hoặc trong module nếu ngắn; API public của module giữ nguyên để `main.rs` và các route không phải đổi; không đổi tên trường JSON, đường dẫn API, hay thứ tự tham số ffmpeg — test golden `tests/golden/*.json` (449 vector) và OpenAPI `docs/openapi.json` chốt hành vi trước/sau.
 
 </details>
 
@@ -289,61 +245,868 @@ pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black[v]
 
 ## 🔌 API
 
-| Method | Endpoint | Chức năng |
-| --- | --- | --- |
-| `GET` | `/api/presets` | Danh sách preset (+ safe-zone, max duration). |
-| `GET` | `/api/fonts` | Font hệ thống cho dropdown. |
-| `POST` | `/api/jobs` | Tạo job: multipart `videos`* + `audio`* + `subtitle?` + `logo?` + `font?` + `options` (JSON). |
-| `GET` | `/api/jobs/{id}` | Trạng thái + tiến độ từng preset. |
-| `POST` | `/api/jobs/{id}/cancel` | Huỷ job (kill toàn bộ ffmpeg con). |
-| `POST` | `/api/audio-silence` | Dò im lặng đầu/cuối của 1 file audio (multipart `audio`) → gợi ý `{start, end, duration, silences}` cho nút "Cắt im lặng đầu/cuối". |
-| `GET` | `/api/jobs/{id}/download` | Zip tất cả output (≥2 preset) hoặc file duy nhất. |
-| `GET` | `/api/jobs/{id}/download/{preset}` | Tải 1 output. |
-| `GET` | `/api/jobs/{id}/stream/{preset}` | Stream inline hỗ trợ Range (seek được). |
-| `GET` | `/api/library` | Kho output đã xuất. |
-| `GET` | `/api/library/{job}/{preset}/stream` · `/download` | Stream/tải từ kho. |
-| `DELETE` | `/api/library/{job}/{preset}` | Xoá khỏi kho. |
+Engine (Radio Video Studio) là một server HTTP duy nhất; mọi tính năng của giao diện đều đi qua các route `/api/*` dưới đây, nên một ứng dụng khác — trình dựng chạy ở `localhost:5173`, script, cron — có thể điều khiển engine y như người dùng bấm trong UI.
 
-Ví dụ `options`:
+- **Base URL mặc định:** `http://127.0.0.1:3000` (đổi bằng `RVM_PORT` / `RVM_HOST`).
+- **Dữ liệu:** JSON cho mọi phản hồi và mọi lỗi. Body của `POST /api/jobs`, `POST /api/preview`, template và dự án là `multipart/form-data`.
+- **Bản mô tả dành cho máy đọc:** `GET /api/openapi.json` (OpenAPI 3.0), nhúng thẳng vào binary và có unit test khớp từng route của server với tài liệu. Mục này là bản đọc dành cho người, kèm lệnh `curl` chạy được cho từng nhóm.
+
+Các ví dụ dùng hai biến shell, đặt một lần lúc đầu phiên làm việc:
+
+```bash
+BASE=http://127.0.0.1:3000
+RVM_TOKEN='<giá trị đã đặt cho RVM_API_TOKEN>'   # chỉ cần khi server bật token
+JOB_ID='<job_id trả về bởi POST /api/jobs>'
+```
+
+### 1. Bật điều khiển từ ứng dụng khác (mặc định tắt)
+
+Hai biến môi trường dưới đây **mặc định đều tắt**: không đặt gì thì server giữ nguyên hành vi cũ (không CORS, không token).
+
+| Biến | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `RVM_API_TOKEN` | trống = tắt | Khi đặt, mọi route `/api/*` (trừ `/api/health`) yêu cầu header `Authorization: Bearer <token>`. |
+| `RVM_CORS_ORIGINS` | trống = tắt | Danh sách origin được phép gọi chéo origin, cách nhau bằng dấu phẩy, vd `http://localhost:5173,http://127.0.0.1:5173`. Không hỗ trợ `*`. |
+| `RVM_HOST` | `127.0.0.1` | Địa chỉ bind. Khác loopback (vd `0.0.0.0`) mà chưa đặt `RVM_API_TOKEN` thì server in **cảnh báo lớn** lúc khởi động nhưng vẫn chạy. |
+
+```bash
+# Trình dựng Vite ở localhost:5173 gọi engine; engine chỉ nhận request có token.
+RVM_API_TOKEN='mot-chuoi-bi-mat-du-dai' \
+RVM_CORS_ORIGINS='http://localhost:5173' \
+RVM_PORT=3000 ./radio-video-merger
+```
+
+Token không bao giờ được ghi vào log. Token là chuỗi tuỳ ý; server so sánh bằng hàm so sánh hằng thời gian (`subtle`), nên thời gian phản hồi không tiết lộ chữ nào của token đúng.
+
+### 2. Xác thực bằng token
+
+Gắn header `Authorization: Bearer <token>` vào mọi request `/api/*`, trừ `GET /api/health`. Thiếu hoặc sai token trả `401` kèm header `WWW-Authenticate: Bearer`:
+
+```bash
+# Thiếu token → 401
+curl -s $BASE/api/capabilities
+# {"error":{"code":"unauthorized","message":"Cần token API: đặt header Authorization: Bearer <token> (token lấy từ RVM_API_TOKEN)."}}
+
+# Sai token → 401
+curl -s -H "Authorization: Bearer sai-roi" $BASE/api/capabilities
+# {"error":{"code":"unauthorized","message":"Token API không đúng."}}
+
+# Đúng token → 200
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/capabilities
+
+# Health không cần token
+curl -s $BASE/api/health
+```
+
+Trang giao diện (`GET /`) và tài nguyên tĩnh (`GET /static/{*path}` — css/js nhúng sẵn trong binary, MIME đúng, `Cache-Control` + `ETag` theo hash nội dung, hỗ trợ `If-None-Match` → `304`; chép file exe sang thư mục khác vẫn chạy đủ) không cần token.
+
+Trang giao diện (`GET /`) vẫn tải được khi bật token. Nếu UI nhận `401`, nó hỏi token một lần, lưu vào `sessionStorage` (mất khi đóng tab) và gửi kèm mọi request sau đó.
+
+### 3. CORS
+
+Chỉ bật khi `RVM_CORS_ORIGINS` khác rỗng. Origin trong request được so khớp **chính xác** với một origin trong danh sách (scheme + host + cổng, không phân biệt hoa/thường); không có `*`, không có tiền tố.
+
+| Header trên phản hồi | Khi nào có |
+| --- | --- |
+| `Access-Control-Allow-Origin: <origin đã gửi>` | Request mang `Origin` nằm trong danh sách — kể cả request thường, preflight và cả phản hồi lỗi (401, 404…). |
+| `Access-Control-Expose-Headers: Content-Disposition` | Như trên — để JavaScript của origin được phép đọc tên file khi tải về. |
+| `Vary: Origin` | Khi CORS bật. |
+
+Preflight (`OPTIONS` + header `Origin`) trả `204` không body:
+
+```bash
+curl -s -i -X OPTIONS $BASE/api/jobs \
+  -H "Origin: http://localhost:5173" \
+  -H "Access-Control-Request-Method: POST" \
+  -H "Access-Control-Request-Headers: authorization, content-type"
+```
+
+```
+HTTP/1.1 204 No Content
+Access-Control-Allow-Origin: http://localhost:5173
+Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS
+Access-Control-Allow-Headers: authorization, content-type
+Access-Control-Max-Age: 600
+Vary: Origin
+```
+
+- Origin **không** nằm trong danh sách: phản hồi không có header `Access-Control-*` (trình duyệt sẽ chặn response); preflight vẫn trả `204` nhưng không cấp quyền gì.
+- Khi `RVM_CORS_ORIGINS` trống thì `OPTIONS` không được xử lý riêng (trả `405` như trước đây).
+- `Access-Control-Allow-Headers` luôn gồm `authorization` và `content-type`, cộng thêm những header an toàn mà preflight hỏi tới (`range`, `accept`, `last-event-id`, `x-requested-with`, `cache-control`).
+
+```bash
+# Origin khác danh sách → không có Access-Control-Allow-Origin
+curl -s -i -X OPTIONS $BASE/api/jobs -H "Origin: http://example.com" \
+  -H "Access-Control-Request-Method: POST"
+```
+
+### 4. Mẫu lỗi chung
+
+Mọi lỗi API trả về đúng một dạng JSON, kèm mã HTTP tương ứng:
+
+```json
+{ "error": { "code": "bad_request", "message": "job_id không hợp lệ." } }
+```
+
+`code` là chuỗi ổn định để chương trình phân nhánh; `message` là lời giải thích bằng tiếng Việt dành cho người dùng.
+
+| HTTP | `code` | Nghĩa |
+| --- | --- | --- |
+| 400 | `bad_request` | Thiếu field, options sai, file không đọc được, `callback_url` không hợp lệ, id không đúng dạng… |
+| 401 | `unauthorized` | Thiếu hoặc sai token API. |
+| 403 | `forbidden` | Bị cấm (chỉ do framework sinh ra). |
+| 404 | `not_found` | Job/template/dự án/file không tồn tại, hoặc route `/api/…` không có. |
+| 405 | `method_not_allowed` | Dùng sai phương thức, vd `GET /api/jobs`. |
+| 409 | `conflict` | Kho dự án đã đủ 50 dự án. |
+| 413 | `payload_too_large` | Body vượt giới hạn (xem mục 12). |
+| 415 | `unsupported_media_type` | `Content-Type` không đúng loại route yêu cầu. |
+| 507 | `disk_full` | Không đủ chỗ: đĩa không còn `tổng input × 3` để render, hoặc kho dự án vượt `RVM_PROJECTS_MAX_GB`. |
+| 500 | `internal` | Lỗi không lường trước của server. |
+
+Lỗi do framework tự sinh (không qua handler của engine) cũng được đổi về đúng dạng JSON này trên mọi route `/api/*`.
+
+```bash
+curl -s $BASE/api/jobs/khong-phai-uuid -H "Authorization: Bearer $RVM_TOKEN"
+# {"error":{"code":"bad_request","message":"job_id không hợp lệ."}}
+
+curl -s $BASE/api/jobs/00000000-0000-0000-0000-000000000000 -H "Authorization: Bearer $RVM_TOKEN"
+# {"error":{"code":"not_found","message":"Không tìm thấy job."}}
+```
+
+Một route `/api/…` không tồn tại cũng trả `404 not_found` với cùng dạng JSON này.
+
+Riêng **job đã xếp hàng nhưng thất bại khi render** không báo bằng HTTP: lỗi nằm trong trạng thái job (mục 6.2) — `error` là thông điệp, `error_code` là `ffmpeg_failed` (render/encoder/hết đĩa giữa chừng) hoặc `invalid_input` (file đầu vào hoặc preset không hợp lệ).
+
+### 5. Khám phá engine
+
+Gọi các route này trước khi gửi job để biết engine có đang chạy, phiên bản nào, hỗ trợ gì và giới hạn bao nhiêu.
+
+| Method | Endpoint | Trả về |
+| --- | --- | --- |
+| `GET` | `/api/health` | `{ok, version, ffmpeg, encoders[], queue:{running, queued, max_parallel}}` — không cần token. |
+| `GET` | `/api/version` | `{name, version}`. |
+| `GET` | `/api/capabilities` | Preset, chế độ ghép, các tuỳ chọn được hỗ trợ và mọi giới hạn (mục 12). |
+| `GET` | `/api/openapi.json` | Tài liệu OpenAPI 3.0 của chính API này. |
+
+```bash
+curl -s $BASE/api/health
+# {"ok":true,"version":"0.9.4","ffmpeg":true,"encoders":["libx264"],"queue":{"running":0,"queued":0,"max_parallel":1}}
+
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/version
+# {"name":"Radio Video Studio","version":"0.9.4"}
+
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/capabilities
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/openapi.json | python3 -m json.tool > openapi.json
+```
+
+`ok` bằng `true` khi máy có cả `ffmpeg` và `ffprobe`. `encoders` là tên các encoder video máy này dò được (tuỳ máy). `queue` đếm job đang chạy và đang chờ; `max_parallel` là số job chạy cùng lúc (`RVM_MAX_JOBS`).
+
+`GET /api/capabilities` gồm các khoá: `presets` (danh sách preset đầy đủ), `merge_modes` (`sequential`, `audio_per_video`, `video_per_audio`), `fit_modes` (`cover`, `pad`, `blur`), `qualities` (`fast`, `balanced`, `high`), `split_modes` (`cut`, `split`), `label_positions` (`top`, `middle`, `bottom`), `encoders` (`available[]`, `auto`, `choices[]`) và `limits`.
+
+Ba route phụ trợ cho form nhập liệu:
+
+```bash
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/presets      # {presets:[{id,name,ratio,width,height,fps,note,safe_zone,max_duration_sec,tiers,default_tier,recommended_sec,limit_note,verified_at}]}
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/encoders     # {available:[{id,label,gpu}], auto}
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/fonts        # {fonts:["…"]}
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/name-tokens  # {tokens:[{token,desc}], default:"{ten}"}
+```
+
+### 6. Tạo job và đọc kết quả
+
+#### 6.1 `POST /api/jobs` — tạo job
+
+Body `multipart/form-data`:
+
+| Field | Kiểu | Bắt buộc | Ý nghĩa |
+| --- | --- | --- | --- |
+| `videos` | file, lặp lại | Có (trừ khi chỉ xuất `audio_only`) | Các clip video theo thứ tự xuất hiện. |
+| `audio` | file, lặp lại | Có | File audio radio, tối đa 16 file (nối tiếp nhau). |
+| `options` | text (JSON) | Có | Tuỳ chọn xuất. |
+| `subtitle` | file | Không | File phụ đề `.srt`. |
+| `logo` | file | Không | Logo kênh (png/jpg/webp/gif/bmp). |
+| `bgm` | file | Không | Nhạc nền. |
+| `font` | file, lặp lại | Không | Font upload dùng cho chữ/phụ đề. |
+| `callback_url` | text | Không | URL nhận thông báo khi job kết thúc (mục 6.4). |
+
+`options` tối thiểu chỉ cần `presets`; các trường khác có giá trị mặc định:
 
 ```json
 {
-  "volume": 80, "fade_out": 1, "fast_mode": false, "fit_mode": "pad",
-  "xfade_duration": 0.5, "xfade_transition": "fade",
-  "loop_crossfade_sec": 0.5,
-  "audio_trim": [ { "index": 0, "start": 5, "end": 17 } ],
-  "presets": [ {"id": "tiktok_9x16"}, {"id": "custom", "custom_width": 500, "custom_height": 500} ],
-  "text":     { "enabled": true, "content": "Radio: 100% don't stop!", "size_px": 48,
-                "color": "#FFE082", "border_w": 4, "position": "top", "start_sec": 1, "end_sec": 6,
-                "font": {"kind": "system", "family": "Noto Sans"} },
-  "subtitle": { "enabled": true, "auto": true, "font_size": 30, "color": "#FFFF00" },
-  "watermark":{ "enabled": true, "kind": "text", "channel_name": "@Kenh.Radio.99",
-                "size_px": 36, "opacity_pct": 70, "margin_px": 24,
-                "position": "bottom_right", "moving": false, "logo_scale_pct": 18 }
+  "presets": [ { "id": "tiktok_9x16" } ],
+  "volume": 80,
+  "fade_out": 1,
+  "fit_mode": "pad",
+  "encoder": "auto"
 }
 ```
 
-`fit_mode`: `cover|pad|blur` · `position` chữ: `top|middle|bottom` · watermark: `top_left|top_right|bottom_left|bottom_right|center` · `font.kind`: `default|system|upload`.
+Các khoá âm thanh nhận cả hai dạng: phẳng ở gốc (`volume`, `fade_out`, `fast_mode`, `quality` — dạng giao diện gửi lên, như ví dụ trên) hoặc lồng trong `audio: {volume, fade_out, fast_mode, quality, encoder}`; nếu gửi cả hai thì dạng lồng thắng. Khi engine trả `options` trở lại (chi tiết dự án, template) thì luôn ở dạng lồng `audio`. Các khoá còn lại (`fit_mode`, `text`, `subtitle`, `watermark`, `split`, `mix`, `audio_trim`, `output_name`, `output_pattern`…) đúng như giao diện gửi lên; schema nằm trong `GET /api/openapi.json` (`components.schemas.JobUpload`), danh sách preset và encoder nhận được lấy từ `GET /api/capabilities`.
 
-`loop_crossfade_sec`: `0` tắt, `0.1–2` giây (mặc định 0.5), chỉ có hiệu lực khi chuỗi video phải lặp; không đủ `D ≥ 2f + 0.5` thì server tự giảm `f` và ghi vào `notes` của job (UI hiện toast). `audio_trim`: `index` theo thứ tự file audio trong request, `start`/`end` giây; sai → `400` với lý do (ngoài file, `start ≥ end`, dưới 1 giây, index không tồn tại, khai báo 2 lần).
+```bash
+curl -s -X POST $BASE/api/jobs \
+  -H "Authorization: Bearer $RVM_TOKEN" \
+  -F "videos=@clip1.mp4" \
+  -F "videos=@clip2.mp4" \
+  -F "audio=@radio.mp3" \
+  -F 'options={"presets":[{"id":"tiktok_9x16"}],"volume":80,"fade_out":1}' \
+  -F "callback_url=http://127.0.0.1:5173/api/engine-callback"
+```
 
-### Điều khiển engine từ ứng dụng khác
+```json
+{
+  "job_id": "3f6c2a10-8b1d-4e7a-9c45-2d8f6a1b0c3e",
+  "job_ids": ["3f6c2a10-8b1d-4e7a-9c45-2d8f6a1b0c3e"],
+  "variants": 1,
+  "files": 1,
+  "est_bytes": 188743680,
+  "over_library_limit": false
+}
+```
 
-Tài liệu API đầy đủ (kèm `curl` chạy được cho từng nhóm): [docs/API.md](docs/API.md). Bản mô tả máy đọc được: `GET /api/openapi.json` (OpenAPI 3.0). Các route chính cho một ứng dụng khác:
+- `job_id` là job cha; `job_ids` gồm cả các job anh em khi dùng chế độ ghép — mỗi phần tử là một job độc lập, theo dõi và tải về riêng.
+- `variants` là số bộ file của lần xuất này; `files` và `est_bytes` là ước tính số file và dung lượng kết quả.
+- `over_library_limit: true` nghĩa là kết quả sẽ vượt giới hạn kho video, nên file cũ nhất trong kho sẽ bị dọn.
+- `fast_mode_note` xuất hiện khi engine phải tắt chế độ nhanh (có chữ, phụ đề hoặc watermark).
+
+#### 6.2 `GET /api/jobs/{id}` — trạng thái (poll)
+
+```bash
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/jobs/$JOB_ID
+```
+
+```json
+{
+  "id": "3f6c2a10-8b1d-4e7a-9c45-2d8f6a1b0c3e",
+  "status": "running",
+  "progress": 42.5,
+  "done_count": 0,
+  "total_count": 1,
+  "children": [
+    {
+      "key": "tiktok_9x16",
+      "preset_id": "tiktok_9x16",
+      "label": "TikTok / Reels / Shorts",
+      "status": "running",
+      "progress": 85.0
+    }
+  ],
+  "has_zip": false,
+  "encoder": "libx264",
+  "preview": false,
+  "label": "Xuất video",
+  "seq": 12
+}
+```
+
+- `status` của job và của từng job con: `queued`, `running`, `done`, `error`, `cancelled`. `progress` là số thực 0–100 và không bao giờ giảm.
+- `done_count`/`total_count` đếm job con đã xong. `key` của job con bằng `preset_id`, hoặc `<preset_id>.phan<N>` khi preset được chia phần (lúc đó có thêm `part: {index, total, start, end}`).
+- `children[].filename` chỉ xuất hiện khi job con đã có file kết quả. Không gửi `output_name` thì file mang tên mặc định `radio_<preset_id>_<rộng>x<cao>.mp4` (preset không có kích thước đầu ra cố định, vd `original`, `audio_only`: `radio_<preset_id>.<đuôi>`, như `radio_original.mp4`, `radio_audio_only.mp3`), gom zip thành `radio_outputs.zip`; các ví dụ trên dùng tên mặc định này.
+- Khi job lỗi: `error` là thông điệp, `error_code` là `ffmpeg_failed` hoặc `invalid_input`.
+- `queue_pos` (vị trí trong hàng đợi, từ 1) chỉ có khi job đang chờ; `notes` là mảng ghi chú, vd encoder GPU không dùng được nên rơi về CPU.
+
+#### 6.3 `GET /api/jobs/{id}/events` — Server-Sent Events
+
+Thay vì hỏi lại trạng thái mỗi nửa giây, hãy mở một kết nối SSE: server gửi một sự kiện mỗi khi trạng thái job đổi.
+
+```bash
+curl -N -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/jobs/$JOB_ID/events
+```
+
+```
+data: {"status":"running","progress":42.5,"children":[{"key":"tiktok_9x16","preset_id":"tiktok_9x16","label":"TikTok / Reels / Shorts","status":"running","progress":85.0}]}
+
+data: {"status":"done","progress":100.0,"children":[{"key":"tiktok_9x16","preset_id":"tiktok_9x16","label":"TikTok / Reels / Shorts","status":"done","progress":100.0,"filename":"radio_tiktok_9x16_1080x1920.mp4"}]}
+
+```
+
+Mỗi khung có dạng `data: <JSON>\n\n` với các khoá `status`, `progress`, `children[]` (đúng cấu trúc `children` của mục 6.2) và `error` khi job có lỗi.
+
+- Sự kiện đầu tiên được gửi ngay khi mở kết nối; sau đó chỉ gửi khi trạng thái đổi (server kiểm tra mỗi 250 ms).
+- Không có gì đổi trong 15 giây thì server gửi dòng comment `: keep-alive` để proxy và trình duyệt không đóng kết nối.
+- Server đóng kết nối ngay sau sự kiện có `status` là `done`, `error` hoặc `cancelled`, hoặc khi job bị xoá. Client ngắt kết nối thì tài nguyên phía server được giải phóng ngay.
+- Job không tồn tại trả `404`; id sai dạng trả `400`.
+
+Đọc stream bằng Python (`http.client`, không cần thư viện ngoài):
+
+```python
+import http.client, json
+
+conn = http.client.HTTPConnection("127.0.0.1", 3000, timeout=60)
+conn.request("GET", f"/api/jobs/{JOB_ID}/events",
+             headers={"Authorization": f"Bearer {TOKEN}"})
+resp = conn.getresponse()
+for raw in resp:
+    line = raw.decode("utf-8").strip()
+    if line.startswith("data:"):
+        state = json.loads(line[len("data:"):])
+        print(state["status"], state["progress"])
+```
+
+#### 6.4 `callback_url` — thông báo khi job kết thúc
+
+Gửi kèm field `callback_url` khi tạo job. Khi **mọi job của request đã kết thúc** (xong, lỗi hoặc huỷ), engine POST một lần tới URL đó với `Content-Type: application/json`:
+
+```json
+{
+  "job_id": "3f6c2a10-8b1d-4e7a-9c45-2d8f6a1b0c3e",
+  "status": "done",
+  "outputs": [
+    {
+      "job_id": "3f6c2a10-8b1d-4e7a-9c45-2d8f6a1b0c3e",
+      "preset": "tiktok_9x16",
+      "file": "radio_tiktok_9x16_1080x1920.mp4",
+      "url": "/api/jobs/3f6c2a10-8b1d-4e7a-9c45-2d8f6a1b0c3e/download/tiktok_9x16"
+    }
+  ],
+  "jobs": [
+    { "job_id": "3f6c2a10-8b1d-4e7a-9c45-2d8f6a1b0c3e", "status": "done", "progress": 100.0 }
+  ]
+}
+```
+
+- `status` của cả request là `error` nếu có một job lỗi; nếu không là `cancelled` nếu có một job bị huỷ (hoặc bị xoá trước khi xong); nếu không là `done`. Khi có lỗi, thêm khoá `error` với thông điệp của job lỗi đầu tiên.
+- `outputs[]` chỉ gồm các job con đã xong và có file; `preset` là `key` của job con. Tải file bằng `GET $BASE<url>` với header token như thường lệ.
+- `jobs[]` là trạng thái cuối của từng job trong `job_ids`.
+
+Chỉ chấp nhận URL dạng `http://localhost[:cổng][/đường-dẫn]` hoặc `http://127.0.0.1[:cổng][/đường-dẫn]`. Host khác, `https://`, hay thông tin đăng nhập trong URL bị từ chối ngay lúc tạo job với `400 bad_request`.
+
+Bên nhận cần trả `2xx`. Nếu không nhận được `2xx`, engine gửi lại tối đa 3 lần (tổng tối đa 4 lần, chờ 1 s, 2 s, 4 s giữa các lần); mỗi lần chờ phản hồi tối đa 5 s. Hết lượt, engine ghi một dòng cảnh báo vào log.
+
+Ví dụ server nhận callback, chạy ở `127.0.0.1:5173`:
+
+```python
+# hook.py — chạy: python3 hook.py
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Hook(BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        event = json.loads(self.rfile.read(length))
+        print(json.dumps(event, ensure_ascii=False, indent=2))
+        self.send_response(204)
+        self.end_headers()
+
+HTTPServer(("127.0.0.1", 5173), Hook).serve_forever()
+```
+
+#### 6.5 Tải và phát file output
+
+```bash
+# Zip mọi output (hoặc file duy nhất khi chỉ có 1 file). -OJ lấy tên file từ Content-Disposition.
+curl -s -OJ -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/jobs/$JOB_ID/download
+# Một file theo khoá preset của job con (`key` trong children[]).
+curl -s -OJ -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/jobs/$JOB_ID/download/tiktok_9x16
+# Phát inline, hỗ trợ Range (seek được).
+curl -s -o /dev/null -D - -H "Authorization: Bearer $RVM_TOKEN" -H "Range: bytes=0-1023" $BASE/api/jobs/$JOB_ID/stream/tiktok_9x16
+```
+
+Header `Content-Disposition` có cả `filename` (ASCII) và `filename*` (UTF-8, giữ dấu tiếng Việt); CORS đã phơi bày header này cho JavaScript (mục 3). Tên file thật nằm trong `children[].filename` của trạng thái job. Nếu chưa có file nào để tải, route trả `404`.
+
+#### 6.6 Huỷ, thử lại, xoá job
+
+```bash
+curl -s -X POST   -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/jobs/$JOB_ID/cancel   # {"cancelled":true}
+curl -s -X POST   -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/jobs/$JOB_ID/retry    # {"job_id":"…"}
+curl -s -X DELETE -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/jobs/$JOB_ID           # {"deleted":true}
+```
+
+- `cancel`: huỷ job đang chờ hoặc đang chạy (kill mọi ffmpeg con). Job đã kết thúc trả `{"cancelled": false, "note": "…"}`.
+- `retry`: chạy lại job **đang lỗi** bằng đúng input đã upload; không thử lại được thì `404`.
+- `DELETE`: dừng ffmpeg nếu còn và xoá thư mục tạm của job. File đã vào kho video không bị xoá.
+
+#### 6.7 `POST /api/asr` — nhận dạng giọng nói thành phụ đề
+
+Engine mặc định là **local** (whisper.cpp chạy trên máy bạn — audio không rời máy). Engine `online` (dịch vụ z.ai) chỉ chạy khi bạn chọn. Job ASR là job riêng: tiến độ qua `GET /api/jobs/{id}` hoặc SSE như mọi job, huỷ bằng `POST /api/jobs/{id}/cancel`.
+
+Body `multipart/form-data`:
+
+| Field | Kiểu | Bắt buộc | Ý nghĩa |
+| --- | --- | --- | --- |
+| `audio` | file, lặp lại | Có | File audio (tối đa 16), nhận dạng theo đúng trục thời gian sau `audio_trim`. |
+| `options` | text (JSON) | Có | Tuỳ chọn nhận dạng. |
+
+`options`:
+
+```json
+{
+  "engine": "local",
+  "model": "small",
+  "language": "vi",
+  "karaoke": false,
+  "karaoke_read_color": "#ffd500",
+  "karaoke_unread_color": "#ffffff",
+  "max_chars_per_line": 42,
+  "max_lines": 2,
+  "audio_trim": [ { "index": 0, "start": 0, "end": 120 } ]
+}
+```
+
+- `engine`: `local` (mặc định) hoặc `online`.
+- `model` (local): `tiny` / `base` / `small` (mặc định cho tiếng Việt) / `medium` — lần đầu dùng app tự tải model về thư mục dữ liệu `models/`, kiểm SHA-256, huỷ được và tải tiếp tục được.
+- `language`: `vi` (mặc định), `auto` (tự phát hiện) hoặc mã ngôn ngữ khác của whisper.
+- `karaoke`: xuất `.ass` karaoke theo từng từ (`\kf`) khi có mốc từ; không có thì tự dùng phụ đề thường và ghi cảnh báo.
+- Số luồng CPU của whisper chỉnh bằng biến môi trường `RVM_ASR_THREADS` (mặc định = số lõi).
+
+Tạo job nhận dạng rồi đọc kết quả:
+
+```bash
+curl -sS -X POST "$BASE/api/asr" \
+  -F "audio=@buoi_sang.mp3" \
+  -F 'options={"engine":"local","model":"tiny","language":"vi"};type=application/json'
+# → { "id": "…", "status": "queued", "progress": 0.0, "label": "Nhận dạng phụ đề (whisper local)" }
+
+curl -sS "$BASE/api/jobs/$JOB_ID"      # job xong có khoá "asr"
+```
+
+Khi `status` là `done`, khoá `asr` của `GET /api/jobs/{id}` chứa:
+
+```json
+{
+  "asr": {
+    "engine": "local",
+    "engine_label": "Chạy trên máy bạn",
+    "model": "tiny",
+    "language": "vi",
+    "karaoke": false,
+    "has_words": true,
+    "warnings": [ "…" ],
+    "cues": [ { "start": 0.0, "end": 3.2, "text": "Buổi sáng thứ hai." } ],
+    "srt": "1\n00:00:00,000 --> 00:00:03,200\nBuổi sáng thứ hai.\n\n…",
+    "ass": "[Script Info]\n…"
+  }
+}
+```
+
+Tải file về: `/api/jobs/{id}/download/asr_srt` (`.srt`) và `/api/jobs/{id}/download/asr_ass` (`.ass`). Lỗi thường gặp: `400` khi `engine`/`model` sai, thiếu file audio, hoặc màu karaoke không đúng dạng `#rrggbb`; `507` khi đĩa không đủ chỗ tải model. Nếu máy chưa cài `whisper-cli`, job lỗi kèm hướng dẫn cài đặt theo hệ điều hành (app KHÔNG tự tải binary không rõ nguồn — chỉ tự tải model).
+
+Danh sách model, tình trạng `whisper-cli`, cờ đã dò và ngôn ngữ mặc định nằm trong `GET /api/capabilities` → khoá `asr`.
+
+#### 6.8 Tệp đi kèm khi xuất: ảnh bìa, caption, ghi công
+
+Bật qua `options` của `POST /api/jobs` (tất cả tắt mặc định — job cũ không đổi). Mỗi output video sinh thêm file cùng tên: `<tên>.jpg` (ảnh bìa), `<tên>.txt` (caption + hashtag + ghi công), `<tên>.credits.txt` (ghi công nguồn audio thực dùng sau trim/chia phần). Các file nằm trong zip và kho video.
+
+```json
+{
+  "thumbnail": {
+    "enabled": true,
+    "at_sec": null,
+    "title": "{ten} — Buổi sáng",
+    "font_size": 52,
+    "color": "#FFFFFF",
+    "outline_color": "#000000",
+    "position": "middle"
+  },
+  "caption": {
+    "enabled": true,
+    "platform": "tiktok",
+    "title": "{ten} — {ngay}",
+    "description": "Nghe radio {kenh} mỗi sáng",
+    "hashtags": "nhacviet, buoisang",
+    "common_hashtags": "#radio"
+  },
+  "credits": [
+    { "audio_index": 0, "title": "Nhạc A", "author": "X", "license": "CC-BY 4.0", "url": "https://example.com/a", "attribution_text": "Bởi X" },
+    { "bgm": true, "title": "Nhạc nền", "license": "CC0" }
+  ]
+}
+```
+
+- `thumbnail`: chọn khung tại `at_sec`, hoặc bỏ trống để tự chọn — lấy mẫu ~12 khung rải đều, chấm điểm độ nét bằng Laplacian (khung nét nhất, bỏ khung quá tối/cháy); ảnh đúng kích thước video/preset; `title` vẽ chữ lên ảnh bằng `drawtext` (tự xuống dòng tiếng Việt).
+- `caption`: biến `{ten}` `{kenh}` `{ngay}` `{preset}` `{phan}` `{tong_phan}`; hashtag nhập tự do (tự thêm `#`, bỏ trùng, gộp với `common_hashtags`); cắt gọn theo giới hạn nền tảng lấy từ `captions_config.json` trong thư mục dữ liệu (sửa được) — bị cắt thì job có ghi chú cảnh báo. Chia phần: mỗi phần một file `.txt` kèm dòng `PHẦN x/y`. Danh sách nền tảng + giới hạn có trong `GET /api/capabilities` → `caption_platforms`.
+- `credits`: mục `audio_index` (file audio thứ mấy theo thứ tự upload) hoặc `bgm: true`; chỉ những nguồn THỰC SỬ DÙNG trong video đó (sau trim, theo cửa sổ chia phần, BGM chỉ khi được trộn) mới vào `.credits.txt` và cuối `.txt`. Giấy phép có `by` (CC-BY…) mà thiếu `attribution_text`, hoặc giấy phép `NC` (không dùng thương mại) → job có ghi chú cảnh báo, KHÔNG chặn xuất.
+
+### 7. Hàng đợi
+
+```bash
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/queue
+# {"jobs":[ …mỗi phần tử đúng dạng của GET /api/jobs/{id}… ], "max_jobs":1}
+
+curl -s -X POST -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/queue/cancel-all
+# {"cancelled":2}
+```
+
+`GET /api/queue` trả mọi job, mới nhất trước, cùng `max_jobs` — số job chạy cùng lúc (`RVM_MAX_JOBS`, mặc định 1, tối đa 4). `POST /api/queue/cancel-all` huỷ mọi job đang chờ và đang chạy, trả số job đã huỷ.
+
+### 8. Bản xem thử và các tiện ích
+
+#### 8.1 `POST /api/preview` — bản xem thử 10 giây
+
+```bash
+curl -s -X POST $BASE/api/preview \
+  -H "Authorization: Bearer $RVM_TOKEN" \
+  -F "videos=@clip1.mp4" -F "audio=@radio.mp3" \
+  -F 'options={"presets":[{"id":"tiktok_9x16"}]}' \
+  -F "preset=tiktok_9x16" -F "start_sec=12"
+# {"job_id":"…","preset":"tiktok_9x16","start_sec":12,"seconds":10}
+```
+
+Các field giống `POST /api/jobs`, thêm `preset` (id của một preset có trong `options.presets`, chọn preset nào được dựng bản xem thử) và `start_sec` (thời điểm bắt đầu trong audio, mặc định 0). Từ 0.9.2: `"options": {"…", "preview": {"part": 2}}` đặt cửa sổ vào **đầu phần chia thứ N** theo đúng kế hoạch chia của bản xuất (đúng điểm tay/im lặng), video nền dịch đúng pha và nhạc nền đúng pha tại điểm đó — `start_sec` bị bỏ qua khi có `part`; phần không tồn tại → job lỗi với thông báo rõ. Kết quả đọc như một job thường (`GET /api/jobs/{id}` hoặc SSE); file phát qua `/api/jobs/{id}/stream/{preset}`. Bản xem thử không vào kho video.
+
+#### 8.2 `POST /api/audio-silence` — dò đoạn im lặng
+
+```bash
+curl -s -X POST $BASE/api/audio-silence \
+  -H "Authorization: Bearer $RVM_TOKEN" -F "audio=@radio.mp3"
+# {"duration":3721.4,"silences":[[0.0,0.8],[3717.9,3721.4]],"start":0.8,"end":3717.9}
+```
+
+`silences` là các đoạn im lặng `[bắt đầu, kết thúc]` tính bằng giây; `start`/`end` là đoạn nên giữ sau khi bỏ im lặng đầu/cuối (bằng `0` và `duration` nếu không cần cắt).
+
+#### 8.3 `POST /api/split-preview` — xem trước điểm chia phần
+
+```bash
+curl -s -X POST $BASE/api/split-preview \
+  -H "Authorization: Bearer $RVM_TOKEN" -F "audio=@radio.mp3" \
+  -F "max_duration_sec=10" \
+  -F 'audio_trim=[{"index":0,"start":5,"end":17}]'
+# {"duration":25.0,"max_duration_sec":10,"cuts":[8.0,16.5],
+#  "silence_snapped":[true,false],
+#  "parts":[{"start":0,"end":8},{"start":8,"end":16.5},{"start":16.5,"end":25}]}
+```
+
+Dùng **cùng** `plan_splits` và bộ dò `silencedetect` mà job xuất dùng, nên `cuts` trùng điểm job thật cắt (sai số ≤ 0.05 giây). `audio` nhận một hoặc nhiều file (đúng thứ tự upload); `audio_trim` là JSON cùng dạng field của `POST /api/jobs` (bỏ qua nếu không trim). `silence_snapped[i]` bằng `true` khi điểm cắt thứ `i` nằm trong một đoạn im lặng đã dò được. File tạm được xoá ngay sau khi dò.
+
+#### 8.4 `POST /api/output-names` — xem trước tên file
+
+```bash
+curl -s -X POST $BASE/api/output-names \
+  -H "Authorization: Bearer $RVM_TOKEN" -H "Content-Type: application/json" \
+  -d '{"output_name":"Buổi sáng","strip":true,"presets":["tiktok_9x16","x_16x9"]}'
+```
+
+```json
+{
+  "stem": "Buoi-sang",
+  "preview": "Buoi-sang",
+  "fallback": false,
+  "pattern": "{ten}",
+  "files": [
+    { "preset_id": "tiktok_9x16", "name": "Buoi-sang_tiktok_9x16.mp4", "parts": [] },
+    { "preset_id": "x_16x9", "name": "Buoi-sang_x_16x9.mp4", "parts": [] }
+  ],
+  "zip": "Buoi-sang.zip"
+}
+```
+
+Body: `output_name` (tên sản phẩm), `strip` (bỏ dấu), `presets` (id, tối đa 8), `pattern` (mẫu đặt tên, mặc định `{ten}`), `parts` (số phần nếu chia phần). `strip: true` bỏ dấu tiếng Việt và đổi mỗi khoảng trắng thành gạch nối (`Buổi sáng` → `Buoi-sang`, `Kem chống nắng` → `Kem-chong-nang`); `strip: false` giữ nguyên dấu và khoảng trắng. Với mẫu mặc định, một preset ra `<tên>.mp4`, nhiều preset ra `<tên>_<preset_id>.mp4`. `fallback: true` nghĩa là tên rỗng với mẫu mặc định, nên engine sẽ dùng tên mặc định theo preset. Danh sách thẻ hợp lệ: `GET /api/name-tokens`.
+
+### 9. Dự án
+
+Một dự án là một lần xuất đã được lưu (file media + `options`) trong `<thư mục dữ liệu>/projects/<slug>/`; mở lại để sửa rồi render mà không cần upload lần nữa.
+
+```bash
+# Lưu dự án mới → 201. Các field giống POST /api/jobs, thêm `name`.
+curl -s -X POST $BASE/api/projects \
+  -H "Authorization: Bearer $RVM_TOKEN" \
+  -F "name=Buổi sáng" -F "videos=@clip1.mp4" -F "audio=@radio.mp3" \
+  -F 'options={"presets":[{"id":"tiktok_9x16"}],"volume":80}'
+
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/projects
+# {"projects":[{"slug":"buoi-sang","name":"Buổi sáng","created_at":"…","updated_at":"…","bytes":123456,
+#   "videos":1,"audios":1,"bgm":false,"subtitle":false,"logo":false,"font":false}],
+#  "max_projects":50,"max_gb":2,"used_bytes":123456,"warnings":[]}
+
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/projects/$SLUG
+```
+
+Chi tiết dự án gồm `slug`, `name`, `created_at`, `updated_at`, `inputs` (file theo vai trò), `options`, `bytes`, `files[]` (`role`, `index`, `label`, `url`, `bytes`, `media`), `errors` và `warnings`. `role` của `files[]` là tên vai trò dạng số nhiều: `videos`, `audios`, `bgm`, `subtitle`, `logo`, `font`. `errors` liệt kê file dự án đang tham chiếu nhưng không còn trên đĩa (vd bị xoá tay) hoặc dự án không còn file audio; khi `errors` không rỗng thì dự án không render được cho tới khi gửi lại file còn thiếu. Tên file trong `media/` ghép từ vai trò và số thứ tự **tính từ 0**, giữ đuôi file gốc đã chuyển về chữ thường: `video_000.mp4`, `audio_000.wav`, `audio_001.mp3`…; các vai trò chỉ có một file giữ phần tên theo vai trò kèm đuôi file gốc: `bgm.wav` hoặc `bgm.mp3`, `subtitle.srt`, `logo.png`, `font.<đuôi>`.
+
+```bash
+# Sửa: mọi phần đều tuỳ chọn — file theo vai trò (videos/audio: thêm vào sau file cũ;
+# bgm/subtitle/logo/font: thay file cũ), `options` (ghi đè), `name` (đổi tên),
+# remove=<vai trò> (gỡ cả vai trò) hoặc remove=media/<tên file> (gỡ đúng một file).
+curl -s -X PUT $BASE/api/projects/$SLUG -H "Authorization: Bearer $RVM_TOKEN" \
+  -F "name=Buổi sáng (v2)" -F "audio=@radio2.mp3" -F "remove=media/audio_000.wav"
+
+# Render lại: phản hồi đúng dạng của POST /api/jobs, thêm khoá `project`.
+curl -s -X POST -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/projects/$SLUG/render
+
+# Xoá dự án (job đang render không bị ảnh hưởng).
+curl -s -X DELETE -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/projects/$SLUG
+
+# Tải một file media của dự án (url trong files[]; server trả file trực tiếp nên tự đặt tên file).
+curl -s -o audio_000.wav -H "Authorization: Bearer $RVM_TOKEN" "$BASE/api/projects/$SLUG/media/audio_000.wav"
+```
+
+Lỗi giới hạn: đủ 50 dự án trả `409 conflict`; vượt `RVM_PROJECTS_MAX_GB` trả `507 disk_full`. Engine không bao giờ tự xoá dự án để nhường chỗ. Một dự án luôn phải có ít nhất 1 file audio và 1 file video (trừ khi `options` chỉ xuất `audio_only`); `remove` làm mất file cuối cùng của vai trò bắt buộc trả `400 bad_request` (vd `"Thiếu file audio (cần ít nhất 1)."`).
+
+### 10. Template kênh
+
+```bash
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/templates
+# {"templates":[{"slug":"kenh-am-nhac","name":"Kênh Âm nhạc","version":1,"created_at":"…","updated_at":"…",
+#   "has_logo":false,"has_font":false}],"warnings":[]}
+
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/templates/$SLUG
+# Các trường của templates[] (slug, name, version, created_at, updated_at, has_logo,
+# has_font) nằm ngang cấp với font_name và options:
+# {"slug":"kenh-am-nhac","name":"Kênh Âm nhạc","version":1,"created_at":"…","updated_at":"…",
+#  "has_logo":false,"has_font":false,"font_name":null,"options":{…}}
+```
+
+Tạo hoặc cập nhật template (multipart): field `template` là JSON `{version, name, options}`; thêm `logo` (ảnh) và `font` (file font) khi cần. Không gửi lại logo hoặc font thì bản đã lưu được giữ nguyên.
+
+```bash
+curl -s -X PUT $BASE/api/templates/kenh-am-nhac \
+  -H "Authorization: Bearer $RVM_TOKEN" \
+  -F 'template={"version":1,"name":"Kênh Âm nhạc","options":{"presets":[{"id":"tiktok_9x16"}],"volume":90}}' \
+  -F "logo=@logo.png"
+
+# Logo được trả về trực tiếp để hiển thị (không kèm Content-Disposition) — tự đặt tên file.
+curl -s -o logo.png -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/templates/kenh-am-nhac/logo
+# Font tải về với tên file gốc của font (-OJ lấy tên từ Content-Disposition).
+curl -s -OJ -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/templates/kenh-am-nhac/font
+curl -s -X DELETE -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/templates/kenh-am-nhac
+```
+
+### 11. Kho video và cài đặt
+
+```bash
+# Liệt kê kho, mới nhất trước.
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/library
+# {"items":[{"job_id":"…","preset_id":"tiktok_9x16","file":"tiktok_9x16__radio_tiktok_9x16_1080x1920.mp4",
+#   "display_name":"radio_tiktok_9x16_1080x1920.mp4","size":123456,"modified":1700000000,
+#   "url_stream":"/api/library/…/tiktok_9x16/stream?file=…","url_download":"/api/library/…/tiktok_9x16/download?file=…"}],
+#  "total":1}
+```
+
+```bash
+# Tải / xoá một file của kho. `file` = giá trị trường `file` của item.
+curl -s -OJ -H "Authorization: Bearer $RVM_TOKEN" \
+  "$BASE/api/library/$JOB_ID/tiktok_9x16/download?file=tiktok_9x16__radio_tiktok_9x16_1080x1920.mp4"
+curl -s -X DELETE -H "Authorization: Bearer $RVM_TOKEN" \
+  "$BASE/api/library/$JOB_ID/tiktok_9x16?file=tiktok_9x16__radio_tiktok_9x16_1080x1920.mp4"
+# {"deleted":true}
+
+# Dọn kho về 70% giới hạn (xoá file cũ nhất trước, không đụng file của job đang chạy).
+curl -s -X POST -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/library/cleanup
+# {"deleted":3,"freed_bytes":123456789,"kept_bytes":987654321,"kept_files":17,"warnings":[]}
+```
+
+```bash
+# Đọc giới hạn kho và mức sử dụng.
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/settings
+# {"library_max_gb":5,"library_max_files":200,"library_used_bytes":123456,"library_used_files":2}
+
+# Đổi giới hạn (GB: 1–500, file: 10–5000).
+curl -s -X PUT $BASE/api/settings -H "Authorization: Bearer $RVM_TOKEN" \
+  -H "Content-Type: application/json" -d '{"library_max_gb":10,"library_max_files":500}'
+# {"ok":true,"library_max_gb":10,"library_max_files":500}
+```
+
+Khi giới hạn mới chặt hơn, engine dọn kho về dưới ngưỡng mới ngay sau khi lưu.
+
+#### K2 — giới hạn nền tảng theo cấu hình
+
+Tier / số phút tuỳ chỉnh của từng nền tảng lưu trong `settings.json` (đổi qua
+`/api/preset-limits`, không sửa `presets_config.json`). `GET` trả object
+`{preset_id: {tier?, custom_sec?}}`; `PUT` thay TOÀN BỘ lựa chọn — preset có
+object rỗng (hoặc vắng mặt) là đang dùng mặc định:
+
+```bash
+curl -s $BASE/api/preset-limits -H "Authorization: Bearer $RVM_TOKEN"
+# {"tiktok_9x16":{"tier":"60m"},"threads_4x5":{"custom_sec":60}}
+
+curl -s -X PUT $BASE/api/preset-limits -H "Authorization: Bearer $RVM_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"tiktok_9x16": {"tier": "60m"}, "threads_4x5": {"custom_sec": 60}, "fb_yt_16x9": {}}'
+# {"ok":true,"limits":{"tiktok_9x16":{"tier":"60m"},"threads_4x5":{"custom_sec":60}}}
+```
+
+`tier` là id tier của chính preset đó (xem `tiers` trong `GET /api/presets`);
+`custom_sec` là số giây 0–86400 (0 = không giới hạn, có giá trị thì thắng
+tier). Lỗi 400 khi preset không có thật, tier lạ, hoặc `custom_sec` ngoài
+khoảng.
+
+Chia phần + thẻ tiêu đề (M3): `options.part_title` khi chia ≥ 2 phần —
+`{enabled, seconds (1–10, mặc định 3), fade (0–1.5), position
+("top"/"middle"/"bottom"), text_template ("{ten} — Phần {phan}/{tong_phan}";
+biến: {ten} {phan} {tong_phan} {phan_truoc} {phan_sau} {tieu_de_phan}),
+bg: {kind: "image"|"blur_frame"|"color", color}, end_card: {enabled,
+seconds, text ("Xem tiếp Phần {phan_sau}")}, auto_titles: "off"|"first_cue"
+(câu phụ đề đầu của phần, ≤ 60 ký tự), per_part: [{index, title?,
+image_ref: "part_image_<n>"}]}`. Nền ảnh upload qua field `part_title_image`
+(dùng chung) và `part_image_<index>` (riêng từng phần; PNG/JPG/WEBP ≤ 10
+MB); kiểu chữ dùng đúng bộ chữ overlay (`options.text`); ảnh bìa từng phần:
+`thumbnail.per_part` (lấy khung giữa thẻ); caption có thêm biến
+`{tieu_de_phan}` `{phan_truoc}` `{phan_sau}` `{danh_sach_phan}`.
+
+Audio dài (K3): chiến lược chia gửi qua `options.split.strategy`
+(`platform_max` mặc định / `recommended` / `target_minutes` + `target_minutes`
+1–600 / `none`); từ 0.9.2, `options.split.continuous_background` (mặc định
+`true`, trường cũ thiếu vẫn đọc ra `true`) bật **video nền nối tiếp giữa các
+phần**: phần k đọc chuỗi/lặp từ pha `s_k mod U` (U = độ dài chuỗi trừ
+crossfade điểm nối khi có) — như một video nền lặp liên tục bị cắt ra;
+`false` = hành vi cũ (mỗi phần nền lại từ đầu). Thanh tiến độ khi chia phần
+có phạm vi `options.visuals.progress_scope` = `part` (mặc định) / `overall`
+(chạy theo vị trí trên cả bài); `GET /api/render-stats` cho tốc độ đã đo để UI ước tính số
+phần + dung lượng + thời gian; chưa có số đo (job đầu) thì `POST
+/api/render-stats/probe` chạy phép đo nhanh 3 giây (render mẫu đúng thông số
+phổ biến rồi ghi vào render_stats.json); đĩa trống < 3× ước tính (file render + bản kho + zip) → job bị
+từ chối với thông báo rõ. Job chia phần ghi `parts.json` trong workspace; sau
+khi huỷ/tắt app/lỗi, `POST /api/jobs/{id}/resume` chỉ render lại phần dở
+dang (phần xong còn hợp lệ bỏ qua, kiểm bằng ffprobe; input đổi → 400).
+
+Mỗi job mang giới hạn đã chốt trong `options.presets[i].max_duration_sec`
+(kèm `recommended_sec`): server dùng đúng giá trị gửi lên, KHÔNG đọc lại file
+cấu hình lúc chạy → project.json tự đủ thông tin, render CLI cho kết quả giống
+UI. Project/template cũ thiếu trường thì dùng giới hạn mặc định của preset.
+
+### 12. Giới hạn
+
+Khoá `asr` của phản hồi cho biết engine local đã sẵn sàng chưa (`local_available`), cờ thật của `whisper-cli` đã dò được, danh sách model kèm SHA-256 và ngôn ngữ mặc định.
+
+`GET /api/capabilities` trả các giới hạn trong khoá `limits`:
+
+| Khoá | Nghĩa |
+| --- | --- |
+| `max_body_bytes` | Dung lượng body tối đa của một request, tính cả file upload (8 GiB = `RVM_MAX_UPLOAD_GB`); vượt mức này server chặn SỚM qua `Content-Length` rồi trả `413`, không stream body. |
+| `max_json_body_bytes` | Trần body của request JSON, ví dụ `POST /api/output-names`, `PUT /api/settings` (1 MiB). |
+| `part_parallel` | Số phần render song song trong 1 job (`RVM_PART_PARALLEL`, mặc định `max(1, ncpu/4)`, tối đa 4). |
+| `max_upload_gb` | Trần tổng dung lượng upload (`RVM_MAX_UPLOAD_GB`, mặc định 8 GB). |
+| `max_preset_limit_sec` | Trần giá trị giới hạn nền tảng (86400 giây). |
+| `max_text_field_bytes` | Trần mỗi trường text trong multipart: `options`, `name`, `callback_url`… (1 MiB); file upload không bị giới hạn này. |
+| `max_multipart_preamble_bytes` | Trần phần đầu body multipart trước delimiter `--<boundary>` đầu tiên (64 KiB). |
+| `max_audio_files` | Số file audio tối đa mỗi job (16). |
+| `max_presets_per_job` | Số preset tối đa mỗi job (8). |
+| `max_jobs_parallel` | Số job chạy cùng lúc (`RVM_MAX_JOBS`). |
+| `max_projects` | Số dự án tối đa trong kho (50). |
+| `projects_max_gb` | Dung lượng kho dự án tối đa (`RVM_PROJECTS_MAX_GB`). |
+| `library_max_gb`, `library_max_files` | Giới hạn kho video (đổi qua `/api/settings`). |
+| `library_max_gb_range`, `library_max_files_range` | Khoảng giá trị hợp lệ của hai giới hạn trên. |
+| `max_cuts_per_preset` | Số điểm cắt tối đa của một preset (200). |
+| `preview_seconds` | Độ dài bản xem thử (10 giây). |
+| `max_duration_sec` | Giới hạn độ dài theo từng preset: `[{preset, max_duration_sec}]`; preset không giới hạn không có trong danh sách. |
+
+Vượt bất kỳ trần nào ở trên đều trả `413 payload_too_large` và server vẫn phục vụ request kế tiếp: body JSON quá `max_json_body_bytes`, một trường text quá `max_text_field_bytes`, phần đầu multipart quá `max_multipart_preamble_bytes`, hoặc upload vượt `max_body_bytes` (server ngừng nhận body, các file đã upload của request đó không tạo job).
+
+### 13. Gọi từ JavaScript trong trình duyệt
+
+`EventSource` và thẻ `<a href>`/`<video src>` không gắn được header `Authorization`, nên khi engine bật token hãy dùng `fetch` cho cả stream sự kiện lẫn tải file (chuyển thành blob URL cho `<video>` và cho nút tải).
+
+```js
+const BASE = "http://127.0.0.1:3000";
+const token = sessionStorage.getItem("rvm_api_token");
+
+async function api(path, init = {}) {
+  const res = await fetch(BASE + path, {
+    ...init,
+    headers: { Authorization: `Bearer ${token}`, ...(init.headers || {}) },
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error?.message || res.statusText);
+  return data;
+}
+
+// Đọc SSE bằng fetch: EventSource không gửi được header Authorization.
+async function watchJob(jobId, onUpdate) {
+  const res = await fetch(`${BASE}/api/jobs/${jobId}/events`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error((await res.json()).error?.message || res.statusText);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.indexOf("\n\n")) >= 0) {
+      const frame = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      const line = frame.split("\n").find((l) => l.startsWith("data: "));
+      if (line) onUpdate(JSON.parse(line.slice(6)));
+    }
+  }
+}
+```
+
+```js
+// Tải file output có token: fetch → blob → tải với tên lấy từ Content-Disposition.
+function fileNameFrom(disposition, fallback) {
+  if (!disposition) return fallback;
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+  if (star) return decodeURIComponent(star[1]);
+  const plain = /filename="?([^";]+)"?/i.exec(disposition);
+  return plain ? plain[1] : fallback;
+}
+
+async function download(url) {
+  const res = await fetch(BASE + url, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error((await res.json()).error?.message || res.statusText);
+  const blob = await res.blob();
+  const name = fileNameFrom(res.headers.get("Content-Disposition"), "output");
+  const href = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement("a"), { href, download: name });
+  a.click();
+  URL.revokeObjectURL(href);
+}
+```
+
+### 14. Toàn bộ endpoint
 
 | Method | Endpoint | Chức năng |
 | --- | --- | --- |
-| `GET` | `/api/health` | `{ok, version, ffmpeg, encoders, queue}` — không cần token. |
-| `GET` | `/api/version` · `/api/capabilities` | Phiên bản; preset, chế độ ghép, tuỳ chọn hỗ trợ và mọi giới hạn. |
-| `GET` | `/api/jobs/{id}/events` | Server-Sent Events: mỗi lần trạng thái job đổi (`{status, progress, children[], error?}`), đóng khi job kết thúc, keep-alive mỗi 15 s. |
-| `POST` | `/api/jobs` (+ `callback_url`) | Trường `callback_url` (chỉ `http://localhost` / `http://127.0.0.1`): khi job kết thúc engine POST `{job_id, status, outputs[]}` một lần, thử lại tối đa 3 lần, chờ tối đa 5 s mỗi lần. |
+| `GET` | `/` | Giao diện web nhúng (không cần token). |
+| `GET` | `/api/health` | Tình trạng engine (không cần token). |
+| `GET` | `/api/version` | Tên và phiên bản engine. |
+| `GET` | `/api/capabilities` | Preset, chế độ ghép, tuỳ chọn hỗ trợ và mọi giới hạn. |
+| `GET` | `/api/openapi.json` | Tài liệu OpenAPI 3.0. |
+| `GET` | `/api/presets` | Danh sách preset. |
+| `GET` | `/api/encoders` | Encoder video máy này dò thấy. |
+| `GET` | `/api/fonts` | Font hệ thống. |
+| `GET` | `/api/name-tokens` | Thẻ đặt tên file output. |
+| `POST` | `/api/asr` | Job nhận dạng giọng nói thành phụ đề (local mặc định). |
+| `POST` | `/api/jobs` | Tạo job xuất video. |
+| `GET` | `/api/jobs/{id}` | Trạng thái job. |
+| `GET` | `/api/jobs/{id}/events` | Server-Sent Events của job. |
+| `POST` | `/api/jobs/{id}/cancel` | Huỷ job. |
+| `POST` | `/api/jobs/{id}/retry` | Thử lại job lỗi. |
+| `DELETE` | `/api/jobs/{id}` | Xoá job. |
+| `GET` | `/api/jobs/{id}/download` | Tải zip mọi output (hoặc file duy nhất). |
+| `GET` | `/api/jobs/{id}/download/{preset}` | Tải một file output. |
+| `GET` | `/api/jobs/{id}/stream/{preset}` | Phát một file output (Range). |
+| `POST` | `/api/preview` | Tạo bản xem thử 10 giây. |
+| `POST` | `/api/audio-silence` | Dò đoạn im lặng đầu/cuối. |
+| `POST` | `/api/split-preview` | Xem trước điểm chia phần (khớp job thật). |
+| `POST` | `/api/output-names` | Xem trước tên file output. |
+| `GET` | `/api/queue` | Toàn bộ job và số job chạy song song tối đa. |
+| `POST` | `/api/queue/cancel-all` | Huỷ mọi job đang chờ/đang chạy. |
+| `GET` | `/api/templates` | Danh sách template kênh. |
+| `GET` | `/api/templates/{slug}` | Chi tiết template. |
+| `PUT` | `/api/templates/{slug}` | Tạo/cập nhật template. |
+| `DELETE` | `/api/templates/{slug}` | Xoá template. |
+| `GET` | `/api/templates/{slug}/logo` | File logo của template. |
+| `GET` | `/api/templates/{slug}/font` | File font của template. |
+| `GET` | `/api/settings` | Giới hạn kho video và mức sử dụng. |
+| `PUT` | `/api/settings` | Đổi giới hạn kho video. |
+| `GET` | `/api/preset-limits` | Tier / số phút tuỳ chỉnh giới hạn theo nền tảng. |
+| `GET` | `/api/render-stats` | Tốc độ render đã đo (cho hộp ước tính). |
+| `POST` | `/api/render-stats/probe` | Đo nhanh 3 giây tốc độ render khi chưa có số đo. |
+| `POST` | `/api/jobs/{id}/resume` | Tiếp tục các phần chưa xong của job huỷ/lỗi. |
+| `PUT` | `/api/preset-limits` | Đổi lựa chọn giới hạn nền tảng. |
+| `GET` | `/api/library` | Kho video đã xuất. |
+| `POST` | `/api/library/cleanup` | Dọn kho về 70% giới hạn. |
+| `GET` | `/api/library/{job}/{preset}/stream` | Phát file trong kho. |
+| `GET` | `/api/library/{job}/{preset}/download` | Tải file trong kho. |
+| `DELETE` | `/api/library/{job}/{preset}` | Xoá một file khỏi kho. |
+| `GET` | `/api/projects` | Danh sách dự án. |
+| `POST` | `/api/projects` | Lưu dự án mới. |
+| `GET` | `/api/projects/{slug}` | Chi tiết dự án. |
+| `PUT` | `/api/projects/{slug}` | Sửa dự án. |
+| `DELETE` | `/api/projects/{slug}` | Xoá dự án. |
+| `POST` | `/api/projects/{slug}/render` | Render lại dự án. |
+| `GET` | `/api/projects/{slug}/media/{file}` | Tải một file media của dự án. |
 
-Mọi lỗi API trả JSON `{error: {code, message}}` với `code` ổn định (`bad_request`, `unauthorized`, `not_found`, `conflict`, `disk_full`, …). Bật `RVM_API_TOKEN` và `RVM_CORS_ORIGINS` để trình dựng chạy ở origin khác gọi được engine (mặc định cả hai tắt).
+`fit_mode`: `cover|pad|blur` · `position` chữ: `top|middle|bottom` · watermark: `top_left|top_right|bottom_left|bottom_right|center` · `font.kind`: `default|system|upload`. Mọi lỗi API trả JSON `{error: {code, message}}` với `code` ổn định (`bad_request`, `unauthorized`, `not_found`, `conflict`, `disk_full`, …).
 
 ## 🧪 Kiểm thử
 
 ```bash
-cargo test --release   # 509 test (508 pass, 1 ignored; 0 warning)
+cargo test --release   # 522 test (521 pass, 1 ignored; 0 warning)
 cargo clippy --all-targets -- -D warnings   # CI: mọi cảnh báo = lỗi
 ```
 
@@ -371,10 +1134,12 @@ CI chạy bộ C3+C4+C5 trên ubuntu và C5 trên macOS sau mỗi push/PR — me
 | `e2e_a1_audio_only.py` · `e2e_a2_output_name.py` · `e2e_a3_storage.py` | tách MP3, tên sản phẩm, giới hạn kho | server đang chạy ở `RVM_E2E_BASE` (mặc định :3201) |
 | `e2e_b2_split.py` · `e2e_b4_loop_trim.py` · `e2e_c2.py` · `e2e_c3.py` · `e2e_c4.py` | chia phần, loop mượt + trim, template/BGM, xem thử + encoder, chế độ ghép + hàng đợi | tự khởi server riêng (cổng 3204/3205/3213/3214), cần binary `target/release/radio-video-merger` |
 | `e2e_p1_projects.py` · `e2e_p2_cli.py` | kho dự án (API so với CLI render cùng `project.json`, đủ 50 dự án → 409, vượt `RVM_PROJECTS_MAX_GB` → 507) và CLI headless (`--json`, mã thoát 1/2/130) | tự khởi server riêng (cổng trống), cần binary `target/release/radio-video-merger` |
-| `e2e_f2_control.py` · `e2e_f2_api_doc.py` · `e2e_f2_body_limits.py` | điều khiển engine từ ứng dụng khác (token, CORS + preflight, SSE, `callback_url` tới server nghe tạm, cảnh báo `RVM_HOST`, UI hỏi token), đối chiếu từng ví dụ của `docs/API.md` với server thật, trần body trả 413 | tự khởi server riêng (cổng trống), cần binary release; phần UI cần Playwright (thiếu thì bỏ qua), phần cú pháp ví dụ cần `node` (thiếu thì bỏ qua) |
+| `e2e_f2_control.py` · `e2e_f2_api_doc.py` · `e2e_f2_body_limits.py` | điều khiển engine từ ứng dụng khác (token, CORS + preflight, SSE, `callback_url` tới server nghe tạm, cảnh báo `RVM_HOST`, UI hỏi token), đối chiếu từng ví dụ của mục API trong README với server thật, trần body trả 413 | tự khởi server riêng (cổng trống), cần binary release; phần UI cần Playwright (thiếu thì bỏ qua), phần cú pháp ví dụ cần `node` (thiếu thì bỏ qua) |
 | `e2e_f3_asr.py` · `e2e_f3_ui_asr.py` | ASR local whisper.cpp: job `/api/asr`, cấu trúc `.srt`, huỷ, nhãn engine + bảng cue sửa được | cần `whisper-cli` + model `tiny` (thiếu thì TỰ BỎ QUA kèm lý do rõ); bản UI cần Playwright |
 | `e2e_f4_assets.py` | tệp đi kèm: 1 video 2 preset chia 2 phần → `.jpg` đúng kích thước, `.txt` đủ biến + PHẦN x/y + ghi công, `.credits.txt`, có trong zip + kho | cần binary release + ffmpeg |
 | `e2e_c5_relocate.py` | đóng gói + chép exe sang thư mục khác, `--check`, thiếu ffmpeg, zip. Phần "thiếu ffmpeg": 6a luôn chạy (RVM_FFMPEG_PATH trỏ file hỏng); 6b chỉ áp dụng trên máy không tự tải được ffmpeg (máy có mạng → app tự tải, 6b bỏ qua) | `zip`/`unzip`, `ffmpeg` trong PATH |
+| `e2e_m2_tiep_noi.py` · `e2e_m3_the_tieu_de.py` | nền nối tiếp giữa các phần (khung đầu phần 2/3 khớp bản không chia tại s_k — SSIM ≥ 0.9; 3 khung đầu khác nhau từng đôi; tần số trội nhạc nền khớp ±5%; Tiếp tục sau huỷ khớp framemd5) và thẻ tiêu đề từng phần (màu trội đúng từng phần; khung giây seconds+1 giống hệt bản không bật thẻ; thẻ kết có ở P1–2, không có ở P3; 3 ảnh bìa khác nhau; caption `danh_sach_phan`; validate 400; split-preview trả titles) | tự khởi server riêng, cần binary release + ffmpeg |
+| `e2e_ui_front.py` · `e2e_m2_ui.py` · `e2e_m3_ui.py` | giao diện thật 0.9.1–0.9.3 (Playwright): định dạng thời lượng không bao giờ "x:60", trang Cơ bản ≤ 2500px, nút "Tiếp tục các phần chưa xong" hiện ngay; ô "Xem thử từ phần N"; nhóm thẻ tiêu đề đúng điều kiện hiện/ẩn theo số phần, bảng từng phần, ảnh riêng, lớp xem trước, payload preview mang đúng `part_title` | `pip install playwright && playwright install chromium` |
 | `e2e_templates.py` · `e2e_autosub.py` · `e2e_sweep.py` · `e2e_verify_fixes.py` · `e2e_multiaudio.py` | template, phụ đề tự động (cần mạng + khoá z.ai), quét preset, sửa lỗi cụ thể, nhiều audio | server đang chạy (`RVM_BASE`, mặc định :3000) |
 | `e2e_b4_ui.py` · `e2e_c2_ui.py` | giao diện thật (Playwright Chromium). `e2e_c2_ui.py` kiểm cả pill "N job đang chạy" trên header (bấm Xuất → hiện ≥ 1 trong 1 giây, bấm Huỷ → về 0 trong 1 giây, khớp thẻ hàng đợi) và slug template có Đ/đ | `pip install playwright && playwright install chromium` |
 | `package_release.sh` | đóng gói 1 bản phát hành (dùng bởi release.yml) | bash, `zip`/`tar` |
@@ -400,13 +1165,13 @@ chạy. Từ 0.9.0, `e2e_ui.py`, `e2e_v04.py`, `e2e_viz_wave.py`, `e2e_deep_*.py
 
 **Phát hành** (`.github/workflows/release.yml`) — quy trình:
 
-1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), cập nhật badge + ghi chú bản mới vào mục **Lịch sử phiên bản** trong README (tài liệu dự án gồm README.md + SETUP.md; docs/API.md là tham chiếu API).
-2. Commit rồi đẩy tag trùng version: `git tag v0.9.3 && git push origin v0.9.3`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
+1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), cập nhật badge + ghi chú bản mới vào mục **Lịch sử phiên bản** trong README (tài liệu dự án gồm README.md — tổng quan, kiến trúc, API, lịch sử phiên bản — và SETUP.md — cài đặt & vận hành; không còn file .md nào khác).
+2. Commit rồi đẩy tag trùng version: `git tag v0.9.4 && git push origin v0.9.4`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
 3. Workflow build `--release --locked` cho `linux-x64` (ubuntu-24.04), `windows-x64` (windows-2025), `macos-arm64` (macos-15), `macos-x64` (macos-15-intel); mỗi binary qua `--version` + `--check`. `scripts/package_release.sh` đóng gói zip/tar.gz (file chạy + `presets_config.json` + `README.md` + `LICENSE`); gói Linux được giải nén sang thư mục khác và chạy thử (`--check`, `GET /` so khớp `static/index.html`).
 4. GitHub Release `v<version>` tạo với 4 gói + `SHA256SUMS.txt`; nội dung = lời dẫn tới mục *Lịch sử phiên bản* trong README + danh sách commit tự sinh.
 5. **Kiểm chứng chéo** (job `verify`): tải đúng 4 gói từ Release vừa tạo (không phải artifact nội bộ), đối chiếu SHA256 từng gói, kiểm mỗi gói đủ 4 file (`scripts/verify_release_assets.py`), rồi giải nén và chạy `--check` trên runner đúng nền tảng của từng gói — 4 nền tảng độc lập, fail sớm nếu gói hỏng.
 
-Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.9.3 linux-x64 tar.gz dist`.
+Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.9.4 linux-x64 tar.gz dist`.
 
 ## 🤝 Đóng góp
 
@@ -475,6 +1240,12 @@ MIT — xem [LICENSE](LICENSE).
 
 ## Lịch sử phiên bản
 
+- **Bản 0.9.4 (17/12) — Gộp tài liệu về đúng 2 file · rà soát 0.9.3**:
+  - Tài liệu dự án gộp về **README.md** (tổng quan, kiến trúc, API đầy đủ, lịch sử) + **SETUP.md** (cài đặt & vận hành): gộp `docs/API.md` thành mục **API** trong README; gộp ghi chú kỹ thuật M2/M3 (`docs/REFACTOR_NOTES.md`) và nội dung RELEASE-0.9.2/0.9.3 vào Lịch sử phiên bản; rồi xoá 4 file đó. README bỏ trùng lặp với SETUP (bảng biến đầy đủ, bảng khắc phục sự cố, cài Windows từng bước) — mỗi nội dung chỉ nằm ở một nơi.
+  - Test ràng buộc tài liệu API theo kịp: unit test `control.rs` và E2E `scripts/e2e_f2_api_doc.py` giờ đối chiếu **README.md** với server thật — mọi route của `openapi.json` phải có mặt trong README, mọi route README nhắc phải tồn tại, mọi khối `bash`/`python`/`js` trong README phải đúng cú pháp.
+  - Sửa nhỏ: `Cargo.toml` khai 6 keyword (crates.io chỉ cho tối đa 5 — bỏ `axum`); `docs/openapi.json` còn ghi phiên bản 0.9.1 — đồng bộ về 0.9.4; SETUP cập nhật bảng biến môi trường đầy đủ (thêm `RVM_ASR_THREADS`, `RVM_FAKE_GPU_ENCODERS`, `RVM_PROJECTS_MAX_GB`, `RVM_WHISPER_CLI_PATH`, `RVM_WORKSPACE`), số liệu test (522 unit, golden 449 vector) và các script E2E mới M2/M3.
+  - Rà soát lại toàn bộ mã nguồn 0.9.3 trước khi gộp: 522 unit test pass, clippy `-D warnings` sạch, cú pháp 25 module JS sạch, không còn TODO/nợ kỹ thuật; không phát hiện lỗi mới.
+
 - **Bản 0.9.3 (17/12) — M3 · Thẻ tiêu đề từng phần khi chia (≥ 2 phần)**:
   - Thẻ hiện ở `options.part_title.seconds` giây đầu của MỖI phần (mặc định 3, 1–10; mờ vào/ra 0–1.5s), nền 3 kiểu: ảnh (dùng chung `part_title_image` / riêng từng phần `part_image_<index>`), khung đầu của phần (mờ + tối), màu đặc; chữ dùng đúng bộ kiểu chữ overlay, tự xuống dòng, nằm trong vùng an toàn, né watermark/phụ đề. Thẻ kết `end_card` hiện ở cuối mỗi phần trừ phần cuối ("Xem tiếp Phần {phan_sau}").
   - Tiêu đề tự động `auto_titles: "first_cue"` — câu phụ đề đầu của phần (SRT/ASR) cắt ≤ 60 ký tự; `{tieu_de_phan}` đi vào mẫu + caption (`{phan}` `{tong_phan}` `{phan_truoc}` `{phan_sau}` `{danh_sach_phan}` — danh sách dán được vào bình luận ghim). `/api/split-preview` (kèm SRT) trả tiêu đề đề xuất từng phần.
@@ -487,7 +1258,7 @@ MIT — xem [LICENSE](LICENSE).
   - Tuỳ chọn `split.continuous_background` **mặc định bật** (`false` = hành vi cũ mỗi phần nền từ đầu; project.json cũ đọc ra `true`); `visuals.progress_scope`; `options.preview.part` cho `POST /api/preview`.
   - UI: công tắc "Video nền nối tiếp giữa các phần" (Nâng cao) + nhãn thẻ Tóm tắt tự động + ô "Xem thử từ phần N".
   - Tiếp tục sau khi huỷ: `parts.json` lưu φ_k, pha nhạc nền, cờ; kết quả Tiếp tục khớp tuyệt đối lần chạy thẳng (framemd5 từng phần); đổi cờ/tuỳ chọn giữa hai lần chạy → từ chối (vân tay input đổi).
-  - Hiệu năng: dịch pha bằng input seek `-ss φ` trước `-stream_loop -1` — chi phí chỉ tỉ lệ với φ, không dựng lại nền cho mỗi phần (chi tiết `docs/REFACTOR_NOTES.md`). E2E `scripts/e2e_m2_tiep_noi.py` (60): khung đầu phần 2/3 khớp bản không chia tại s_k (SSIM ≥ 0.9), 3 khung đầu khác nhau, tần số trội nhạc nền khớp ±5%.
+  - Hiệu năng: dịch pha bằng input seek `-ss φ` trước `-stream_loop -1` — chi phí chỉ tỉ lệ với φ, không dựng lại nền cho mỗi phần (chi tiết: khối **Ghi chú kỹ thuật 0.9.2** bên dưới). E2E `scripts/e2e_m2_tiep_noi.py` (60): khung đầu phần 2/3 khớp bản không chia tại s_k (SSIM ≥ 0.9), 3 khung đầu khác nhau, tần số trội nhạc nền khớp ±5%.
 - **Bản 0.9.1 (12/12) — K1 · K2 · K3**:
   - **K1 — Tóm tắt tự động một nguồn:** hàm `autoPlan()` dựng cùng lúc `{context, summary, options}`; thẻ "Tóm tắt tự động" và request xuất không thể lệch nhau. Chỉ sự kiện **thật** của người dùng (`isTrusted`) mới khoá quy tắc; nạp trang/áp template/dự án không tự khoá. Số phần nhất quán mọi nơi (UI, tên file, server) với **dung sai 0,5 s**; bố cục 2 cột ≥ 1200 px, trang Cơ bản ≤ 2600 px @ 1366×900.
   - **K2 — Giới hạn theo cấu hình:** 12 preset builtin (thêm **Instagram Reels** 20 phút/khuyến nghị 3 phút, **YouTube Shorts** 3 phút, **Facebook Reels** không giới hạn), id cũ giữ nguyên. TikTok 5 tier (3/5/10/30/60 phút, mặc định 10 phút); X miễn phí/Premium; Facebook/YouTube theo xác minh. `GET/PUT /api/preset-limits` lưu `settings.json`; job mang giới hạn đã chốt nên project/template/CLI cho kết quả giống UI. Bảng "Giới hạn nền tảng" (Nâng cao) + dòng "Giới hạn: … [Đổi]" (Cơ bản).
@@ -505,6 +1276,28 @@ MIT — xem [LICENSE](LICENSE).
 - **Bản 0.2 (24/11)** — Cắt đúng `max_duration_sec` của preset (fade-out tính lại để kết thúc tại điểm cắt), UI cảnh báo trước khi render, API nhận cả dạng flat + lồng, validate âm lượng/fade sớm, whitelist 18 transition xfade.
 
 Ghi chú đầy đủ từng bản:
+
+<details>
+<summary><strong>Ghi chú kỹ thuật 0.9.2 — nền nối tiếp giữa các phần (M2)</strong></summary>
+
+- Dòng thời gian đầu ra `T` = audio sau trim + nối. Phần k phủ `[s_k, e_k)` trên T (đúng điểm cắt thật, kể cả cắt tại im lặng hoặc kéo tay). Đơn vị lặp `U` = độ dài chuỗi video (sau ghép + xfade giữa clip) trừ `loop_crossfade_sec` **khi tuỳ chọn áp dụng**. Pha video của phần k: `φ_k = s_k mod U` (hàm thuần `ffmpeg::video_phase`); phần k đọc chuỗi/lặp bắt đầu từ `φ_k` trong chu kỳ rồi lặp tiếp — như thể một video nền lặp liên tục bị cắt ra. Nhạc nền: `bgm_k = s_k mod bgm_len` (bản trộn một lần cả timeline rồi từng phần cắt đúng đoạn vốn đã nối tiếp; manifest giờ ghi lại để đối chiếu).
+- Dịch pha bằng **input seek `-ss φ_k` đặt trước `-stream_loop -1 -i chain`**: chi phí chỉ tỉ lệ với φ (bỏ giải mã tối đa một chu kỳ lặp, từ keyframe trước φ), không phụ thuộc độ dài phần hay số phần, không dựng file pha riêng. Phần 1 (φ = 0) và tuỳ chọn tắt → không thêm `-ss`, lệnh ffmpeg giữ nguyên hệt cũ. Phương án đã loại: dựng "đơn vị lặp lệch pha" riêng từng phần rồi `concat` — tốn thêm mỗi phần một lần encode trung gian bằng đúng độ dài chu kỳ.
+- Hiệu ứng theo thời gian dùng **đồng hồ toàn bộ T** khi nền nối tiếp: watermark di chuyển `mod((t + s_k)/p, 4)`; thanh tiến độ có `visuals.progress_scope` = `part` (mặc định, mỗi phần 0→100%) | `overall` (chạy theo vị trí trên cả bài); phụ đề giữ nguyên cách dời về 0 theo từng phần. Chế độ ghép C4: mỗi output là một job riêng → φ = 0 ở phần đầu mỗi output (tự đúng, không cần xử lý).
+- Cờ nằm trong options → nằm trong vân tay input của `parts.json` → đổi cờ giữa hai lần chạy thì **không Tiếp tục được** (route `resume` trả 400), tránh pha lẫn giữa các phần của cùng một job.
+- Điểm cắm pipeline: `jobs/run.rs` (U chung mọi preset cố định → mọi preset có cùng φ_k cho cùng phần k), `jobs/filters.rs` (chuỗi preset "giữ nguyên gốc" dựng **trước** phần đầu dở để tính φ ngay khi resume; watermark nhận `time_offset = s_k`), `ffmpeg/args.rs` (`AudioSegment.video_seek > 0` → đẩy `-ss φ`), `jobs/manifest.rs` (ghi `video_phase` + `bgm_phase` **trước khi render** qua một khoá toàn cục serialise đọc→sửa→ghi), `preview.rs` (`options.preview.part` + `PreviewPlan.video_seek`).
+
+</details>
+
+<details>
+<summary><strong>Ghi chú kỹ thuật 0.9.3 — thẻ tiêu đề từng phần (M3)</strong></summary>
+
+- Thẻ hiện ở `seconds` giây **đầu** mỗi phần khi chia ≥ 2 phần (`PartTitleOptions::active(total)`) — đồng hồ **cục bộ** của phần (khác dòng thời gian audio như M2): thẻ luôn tính `t = 0..seconds`. Thẻ kết ở `[part_len − end_seconds, part_len)`, chỉ khi đủ chỗ (`part_len > seconds + end_seconds + 0.5` — tự bỏ ở phần ngắn) và **không có** ở phần cuối.
+- Dựng bằng filter ngay trong **pass cuối**, không render trước file trung gian nào. Nền ảnh: input cuối của pass (index 3 khi có logo) với `-loop 1 -t <độ dài phần>` — **bắt buộc `-loop 1`**: ảnh tĩnh 1 khung thì `fade=alpha` không có khung để chạy (xác nghiệm bằng ffmpeg thật). Sau đó `scale+crop` (cover theo preset) → `format=rgba` → `split=2` → 2 nhánh fade in/out → 2 `overlay enable='between(t,…)'`. `blur_frame`: lấy chính dòng chính `[vpre]split=2` → nhánh `select='eq(n\,0)',loop=loop=-1:size=1,setpts=N/(fps*TB)` (khung đầu lặp vô hạn) → `boxblur` + tối. `color`: nguồn `color=c=0x…:s=WxH:r=fps` ngay trong filtergraph. Chữ: `drawtext` (textfile — nội dung không lọt vào filtergraph) tái dùng đúng bộ kiểu chữ overlay, `alpha='clip((t-st)/fade,0,1)*clip((en-t)/fade,0,1)'`.
+- **Bảng học filtergraph** (đã trả giá bằng 3 lần E2E hỏng): nhãn phải nối **thẳng** vào filter đầu tiên — `[ptv]drawtext…` đúng, `[ptv],drawtext` **sai** ("No such filter: ''"); `split` mà một nhánh không nối → "output unconnected" — khi chỉ có thẻ đầu thì **không split**, fade thẳng `[ptbase]`.
+- Thứ tự lớp trong `compose_filter_complex`: nền → pre_scale → **thẻ** (base + 2 overlay + chữ thẻ) → chain (chữ overlay/phụ đề) → visualizer → thanh tiến độ → watermark logo — thẻ nằm dưới mọi lớp chữ/hiệu ứng nên **không che watermark**.
+- Tiêu đề dùng chung `jobs::part_title_of`: tiêu đề riêng của phần → câu phụ đề đầu (SRT/ASR) giao trong `[s_k, e_k)`, cắt ≤ 60 ký tự tại ranh giới từ. Dùng cho thẻ, caption (`{tieu_de_phan}`), ảnh bìa (khung giữa thẻ = đúng thiết kế thẻ, không render riêng) và `{danh_sach_phan}` (tính **một lần** theo preset trong `run.rs`, kể cả khi resume bỏ qua phần đã xong).
+
+</details>
 
 <details>
 <summary><strong>Bản 0.9.0 — chi tiết (Cơ bản / Nâng cao · tách module · Windows)</strong></summary>

@@ -10,8 +10,8 @@
 //! - `callback_url` của `POST /api/jobs` — khi job kết thúc, POST (thử lại tối
 //!   đa 3 lần, mỗi lần chờ tối đa 5 s) tới một server nghe trên chính máy này
 //!   (`localhost` / `127.0.0.1`).
-//! - `GET /api/openapi.json` + `docs/API.md` — tài liệu API; test cuối file
-//!   khớp mọi route trong `routes.rs` với tài liệu.
+//! - `GET /api/openapi.json` + mục API trong `README.md` — tài liệu API; test
+//!   cuối file khớp mọi route trong `routes.rs` với tài liệu.
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -683,15 +683,16 @@ mod tests {
             && t.iter().zip(&p).all(|(a, b)| (a.starts_with('{') && a.ends_with('}')) || a == b)
     }
 
-    /// `docs/API.md` không được nhắc một route `/api/…` mà server không có,
-    /// và phải nhắc tới mọi route của openapi.json (bảng endpoint cuối file).
-    /// Quét toàn bộ file (kể cả khối lệnh) trừ URL đầy đủ kiểu
-    /// `http://127.0.0.1:5173/api/…` — đó là địa chỉ của ứng dụng khác.
+    /// `README.md` (mục API — gộp từ docs/API.md từ bản 0.9.4) không được
+    /// nhắc một route `/api/…` mà server không có, và phải nhắc tới mọi route
+    /// của openapi.json (bảng endpoint cuối mục API). Quét toàn bộ file (kể cả
+    /// khối lệnh) trừ URL đầy đủ kiểu `http://127.0.0.1:5173/api/…` — đó là
+    /// địa chỉ của ứng dụng khác.
     #[test]
     fn api_md_chi_dan_route_co_that() {
         let doc: Value = serde_json::from_str(OPENAPI_JSON).expect("docs/openapi.json phải parse được");
         let paths: Vec<&str> = doc["paths"].as_object().expect("openapi.paths").keys().map(String::as_str).collect();
-        let md = include_str!("../docs/API.md");
+        let md = include_str!("../README.md");
 
         let mut mentioned = std::collections::BTreeSet::new();
         let mut rest = md;
@@ -716,13 +717,13 @@ mod tests {
         for path in &mentioned {
             assert!(
                 paths.iter().any(|t| path_matches(t, path)),
-                "docs/API.md nhắc route không tồn tại: {path}"
+                "README.md nhắc route không tồn tại: {path}"
             );
         }
         for path in &paths {
-            assert!(md.contains(path), "docs/API.md thiếu route {path}");
+            assert!(md.contains(path), "README.md thiếu route {path}");
         }
-        assert!(mentioned.len() >= 40, "API.md nhắc quá ít route: {}", mentioned.len());
+        assert!(mentioned.len() >= 40, "README.md nhắc quá ít route: {}", mentioned.len());
     }
 
     #[test]
