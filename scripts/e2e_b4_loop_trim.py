@@ -372,14 +372,16 @@ def main():
             # (f_c) tại s_2 = 7.5s, và khác khung đầu phần 1 (φ = 0). Điểm nối
             # lặp trong phần 2 nằm tại 3.0s và 6.5s (0.5 + k×3.5).
             f0a, f0b = frame_rgb(parts[0], 0.0).astype(np.int16), frame_rgb(parts[1], 0.0).astype(np.int16)
-            fref = frame_rgb(f_c, 7.5).astype(np.int16)
+            # Pha của phần 2 = 7.5 mod 3.5 = 0.5s → khung đầu phần 2 phải bằng
+            # khung của chính phần 1 tại 0.5s (cùng chuỗi lặp, không lệch preset).
+            fref = frame_rgb(parts[0], 0.5).astype(np.int16)
             same0 = float(np.abs(f0a - f0b).mean()) if f0a.shape == f0b.shape else 99.0
             match_ref = float(np.abs(fref - f0b).mean()) if fref.shape == f0b.shape else 99.0
             mads_p2, fps_p2 = frame_mads(parts[1])
             jp2 = junction_mad(mads_p2, fps_p2, [3.0, 6.5])
             rep.check(same0 > 5, "nền nối tiếp: khung đầu phần 2 ≠ phần 1 (nối đúng chỗ phần trước)",
                       f"MAD={same0:.3f}")
-            rep.check(match_ref < 2.0, "khung đầu phần 2 = khung bản không chia tại s_2=7.5s",
+            rep.check(match_ref < 2.0, "khung đầu phần 2 = khung phần 1 tại pha 0.5s (7.5 mod 3.5)",
                       f"MAD={match_ref:.3f}")
             rep.check(abs(duration(parts[1]) - 7.5) < 0.3 and max(jp2) < 4 * max(float(np.median(mads_p2)), 0.5),
                       "phần 2 dài 7.5s, điểm nối lặp (3.0s/6.5s) liền mạch", f"d={duration(parts[1]):.2f} MAD={max(jp2):.2f}")
