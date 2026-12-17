@@ -84,9 +84,15 @@ jobs:
       - name: Cài FFmpeg (Ubuntu)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Cài FFmpeg (macOS)
         if: runner.os == 'macOS'
-        run: command -v ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+        run: |
+          command -v ffmpeg >/dev/null 2>&1 && exit 0
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          for i in 1 2; do brew install ffmpeg && exit 0; echo "brew install ffmpeg lần $i lỗi — thử lại"; sleep 5; done
+          echo "Không cài được ffmpeg qua brew sau 2 lần"; exit 1
+
       - name: Cài FFmpeg (Windows)
         if: runner.os == 'Windows'
         run: winget install --id=Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements
@@ -243,9 +249,15 @@ jobs:
       - name: Cài FFmpeg (Ubuntu)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Cài FFmpeg (macOS)
         if: runner.os == 'macOS'
-        run: command -v ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+        run: |
+          command -v ffmpeg >/dev/null 2>&1 && exit 0
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          for i in 1 2; do brew install ffmpeg && exit 0; echo "brew install ffmpeg lần $i lỗi — thử lại"; sleep 5; done
+          echo "Không cài được ffmpeg qua brew sau 2 lần"; exit 1
+
       - name: Cài FFmpeg (Windows)
         if: runner.os == 'Windows'
         run: winget install --id=Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements

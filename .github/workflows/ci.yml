@@ -36,7 +36,11 @@ jobs:
 
       - name: Cài FFmpeg (macOS)
         if: runner.os == 'macOS'
-        run: brew install ffmpeg
+        run: |
+          command -v ffmpeg >/dev/null 2>&1 && exit 0
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          for i in 1 2; do brew install ffmpeg && exit 0; echo "brew install ffmpeg lần $i lỗi — thử lại"; sleep 5; done
+          echo "Không cài được ffmpeg qua brew sau 2 lần"; exit 1
 
       # Windows: runner không có sẵn ffmpeg và bước smoke `--check` bên dưới
       # cần ffmpeg thật (nhiều test cũng gọi ffmpeg). KHÔNG dựa vào việc app
@@ -142,7 +146,11 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Cài FFmpeg
-        run: command -v ffmpeg >/dev/null 2>&1 || brew install ffmpeg
+        run: |
+          command -v ffmpeg >/dev/null 2>&1 && exit 0
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+          for i in 1 2; do brew install ffmpeg && exit 0; echo "brew install ffmpeg lần $i lỗi — thử lại"; sleep 5; done
+          echo "Không cài được ffmpeg qua brew sau 2 lần"; exit 1
 
       - uses: dtolnay/rust-toolchain@master
         with:
