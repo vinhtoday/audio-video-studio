@@ -358,6 +358,13 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
                 target.height.unwrap_or(1920),
                 registry_safe(&registry, &target.preset_id),
             );
+            // M3: danh sách "Phần n/N — tiêu đề" của preset này — tính MỘT
+            // lần (đúng cả khi resume bỏ qua phần đã xong).
+            let danh_sach = {
+                let cps: Vec<crate::jobs::ChildPart> =
+                    parts_for(target, &split_plans).into_iter().filter_map(|p| p.part).collect();
+                crate::jobs::danh_sach_phan(&options, &uploads, &cps)
+            };
             for part in parts_for(target, &split_plans) {
                 // K3: phần đã xong hợp lệ (job tiếp tục) bỏ qua.
                 if resume_skip.contains(&part.key) {
@@ -391,6 +398,7 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
                 let audio_usage = audio_usage.clone();
                 let multi = targets.len() > 1;
                 let key = part.key.clone();
+                let danh_sach = danh_sach.clone();
                 set.spawn(async move {
                     // Chưa tới lượt hoặc job đã huỷ → thoát sớm, không chiếm slot.
                     if is_cancelled(&store, &job_id).await {
@@ -412,7 +420,7 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
                     if let Ok(out) = &res {
                         generate_side_files(
                             &store, &job_id, &options, &uploads, &target, part.part.as_ref(),
-                            &name_plan, &audio_usage, out,
+                            &name_plan, &audio_usage, out, &danh_sach,
                         )
                         .await;
                     }
@@ -462,6 +470,12 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
             let audio_usage = audio_usage.clone();
             let multi = targets.len() > 1;
             let parts = parts_for(&target, &split_plans);
+            // M3: danh sách "Phần n/N — tiêu đề" tính trên MỌI phần (kể cả
+            // phần đã xong bị bỏ qua dưới đây).
+            let danh_sach = {
+                let cps: Vec<crate::jobs::ChildPart> = parts.iter().filter_map(|p| p.part).collect();
+                crate::jobs::danh_sach_phan(&options, &uploads, &cps)
+            };
             // K3: phần đã xong hợp lệ bỏ qua; keys còn lại dùng đánh dấu huỷ.
             let parts: Vec<_> =
                 parts.into_iter().filter(|p| !resume_skip.contains(&p.key)).collect();
@@ -532,7 +546,7 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
                     if let Ok(out) = &res {
                         generate_side_files(
                             &store, &job_id, &options, &uploads, &target, part.part.as_ref(),
-                            &name_plan, &audio_usage, out,
+                            &name_plan, &audio_usage, out, &danh_sach,
                         )
                         .await;
                     }
@@ -596,7 +610,7 @@ pub(super) async fn render_targets(prepared: PreparedJob) -> Option<RenderDone> 
                 if let Ok(out) = &res {
                     generate_side_files(
                         &store, &job_id, &options, &uploads, &target, None,
-                        &name_plan, &audio_usage, out,
+                        &name_plan, &audio_usage, out, "",
                     )
                     .await;
                 }

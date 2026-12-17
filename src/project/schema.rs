@@ -73,6 +73,13 @@ pub struct ProjectInputs {
     /// bằng `{"kind":"upload","id":<tên hiển thị của font>}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font: Option<InputFile>,
+    /// M3: ảnh nền thẻ tiêu đề dùng chung (`part_title_image`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_title_image: Option<InputFile>,
+    /// M3: ảnh thẻ riêng từng phần — khoá "part_image_<index>", giá trị là
+    /// tham chiếu tương đối tới file trong `media/`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub part_images: std::collections::BTreeMap<String, InputFile>,
 }
 
 /// Nội dung `project.json`.
@@ -102,7 +109,8 @@ pub(super) const TOP_KEYS: [&str; 7] = ["version", "name", "created_at", "update
 
 /// Mọi field của `inputs` (`videos`, `audios` nhận danh sách; bốn field còn
 /// lại nhận đúng một file).
-pub(crate) const INPUT_ROLES: [&str; 6] = ["videos", "audios", "bgm", "subtitle", "logo", "font"];
+pub(crate) const INPUT_ROLES: [&str; 7] =
+    ["videos", "audios", "bgm", "subtitle", "logo", "font", "part_title_image"];
 
 /// Kết quả kiểm tra một dự án: `errors` chặn việc render, `warnings` chỉ để
 /// báo cho người dùng biết.

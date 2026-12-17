@@ -1186,7 +1186,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "job_id": { "type": "string" },
+                    "job_id": {
+                      "type": "string"
+                    },
                     "skipped_done": {
                       "type": "integer",
                       "description": "Số phần đã xong được bỏ qua"
@@ -1223,10 +1225,18 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "bytes_per_sec": { "type": "number" },
-                    "sec_per_sec": { "type": "number" },
-                    "samples": { "type": "integer" },
-                    "updated_at": { "type": "integer" }
+                    "bytes_per_sec": {
+                      "type": "number"
+                    },
+                    "sec_per_sec": {
+                      "type": "number"
+                    },
+                    "samples": {
+                      "type": "integer"
+                    },
+                    "updated_at": {
+                      "type": "integer"
+                    }
                   }
                 }
               }
@@ -1253,11 +1263,21 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "ok": { "type": "boolean" },
-                    "bytes_per_sec": { "type": "number" },
-                    "sec_per_sec": { "type": "number" },
-                    "samples": { "type": "integer" },
-                    "probe_seconds": { "type": "number" }
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "bytes_per_sec": {
+                      "type": "number"
+                    },
+                    "sec_per_sec": {
+                      "type": "number"
+                    },
+                    "samples": {
+                      "type": "integer"
+                    },
+                    "probe_seconds": {
+                      "type": "number"
+                    }
                   }
                 }
               }
@@ -1668,6 +1688,16 @@
                   "font": {
                     "type": "string",
                     "format": "binary"
+                  },
+                  "part_title_image": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "M3: ảnh nền thẻ tiêu đề dùng chung (PNG/JPG/WEBP ≤ 10 MB)"
+                  },
+                  "part_image_N": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "M3: ảnh thẻ riêng của phần N — field `part_image_<index>` (lặp lại theo số phần; PNG/JPG/WEBP ≤ 10 MB)"
                   }
                 }
               }
@@ -2231,7 +2261,6 @@
           }
         }
       },
-
       "Error": {
         "type": "object",
         "required": [
@@ -2498,6 +2527,16 @@
           "callback_url": {
             "type": "string",
             "description": "Khi job kết thúc server POST một lần `{job_id, status, outputs[]}` tới URL này (thử lại tối đa 3 lần, chờ tối đa 5 s mỗi lần). Chỉ nhận http://localhost hoặc http://127.0.0.1."
+          },
+          "part_title_image": {
+            "type": "string",
+            "format": "binary",
+            "description": "M3: ảnh nền thẻ tiêu đề dùng chung (PNG/JPG/WEBP ≤ 10 MB)"
+          },
+          "part_image_N": {
+            "type": "string",
+            "format": "binary",
+            "description": "M3: ảnh thẻ riêng của phần N — field `part_image_<index>` (lặp lại theo số phần; PNG/JPG/WEBP ≤ 10 MB)"
           }
         }
       },

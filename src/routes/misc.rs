@@ -389,6 +389,9 @@ pub(super) async fn split_preview(mut multipart: Multipart) -> AppResult<Json<se
     let mut audio_paths: Vec<PathBuf> = Vec::new();
     let mut trims: Vec<crate::jobs::AudioTrim> = Vec::new();
     let mut max_sec: Option<f64> = None;
+    // M3: SRT (tuỳ chọn) — trả kèm tiêu đề đề xuất của từng phần (câu phụ đề
+    // đầu của phần, ≤ 60 ký tự) để UI điền sẵn bảng thẻ tiêu đề.
+    let mut subtitle: Option<PathBuf> = None;
     while let Some(mut field) = multipart
         .next_field()
         .await
@@ -415,6 +418,11 @@ pub(super) async fn split_preview(mut multipart: Multipart) -> AppResult<Json<se
                     .map_err(|e| AppError::bad_request(format!("audio_trim không đọc được: {e}")))?;
                 trims = serde_json::from_str(&text)
                     .map_err(|e| AppError::bad_request(format!("audio_trim phải là JSON hợp lệ: {e}")))?;
+            }
+            "subtitle" => {
+                let path = tmp_dir.join("subtitle.srt");
+                stream_to_file(&mut field, &path).await?;
+                subtitle = Some(path);
             }
             "max_duration_sec" => {
                 let text = field
@@ -499,6 +507,19 @@ pub(super) async fn split_preview(mut multipart: Multipart) -> AppResult<Json<se
             "cuts": plan.cuts,
             "silence_snapped": plan.silence_snapped,
             "parts": plan.parts.iter().map(|(s, e)| json!({"start": s, "end": e})).collect::<Vec<_>>(),
+            // M3: tiêu đề đề xuất từng phần (câu phụ đề đầu, ≤ 60 ký tự) — có
+            // khi request mang field `subtitle`; thiếu SRT/câu trong phần → null.
+            "titles": plan.parts.iter().enumerate().map(|(i, (s, e))| {
+                let title = subtitle.as_deref().and_then(|srt| {
+                    std::fs::read_to_string(srt).ok().and_then(|text| {
+                        crate::cues::cues_from_srt(&text).ok().and_then(|cues| {
+                            cues.iter().find(|c| c.end > *s && c.start < *e)
+                                .map(|c| crate::textover::cue_title(&c.text))
+                        })
+                    })
+                }).filter(|x| !x.is_empty());
+                json!({"index": i + 1, "title": title})
+            }).collect::<Vec<_>>(),
         })))
     }
     .await;

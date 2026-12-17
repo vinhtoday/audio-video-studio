@@ -3,7 +3,7 @@
 **Ghép audio radio vào video và xuất đồng loạt cho mọi nền tảng — TikTok, Reels, YouTube Shorts, Facebook, Instagram, Threads, X — chỉ bằng 1 cú bấm.**
 
 [![CI](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-0.9.2-6366f1)](https://github.com/vinhtoday/audio-video-studio/releases)
+[![Release](https://img.shields.io/badge/release-0.9.3-6366f1)](https://github.com/vinhtoday/audio-video-studio/releases)
 [![Downloads](https://img.shields.io/badge/tải-Windows%20%7C%20macOS%20%7C%20Linux-0ea5e9)](https://github.com/vinhtoday/audio-video-studio/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-334155)](LICENSE)
 
@@ -89,7 +89,7 @@ Kiểm tra máy đã sẵn sàng chưa (không tạo thư mục, không mở tr�
 ```
 
 ```text
-Radio Video Studio 0.9.2 — kiểm tra cài đặt
+Radio Video Studio 0.9.3 — kiểm tra cài đặt
 Hệ điều hành      : linux x86_64
 File chạy         : /opt/radio-video-studio/radio-video-merger
 ffmpeg           : /usr/bin/ffmpeg — ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
@@ -401,12 +401,12 @@ chạy. Từ 0.9.0, `e2e_ui.py`, `e2e_v04.py`, `e2e_viz_wave.py`, `e2e_deep_*.py
 **Phát hành** (`.github/workflows/release.yml`) — quy trình:
 
 1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), cập nhật badge + ghi chú bản mới vào mục **Lịch sử phiên bản** trong README (tài liệu dự án gồm README.md + SETUP.md; docs/API.md là tham chiếu API).
-2. Commit rồi đẩy tag trùng version: `git tag v0.9.2 && git push origin v0.9.2`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
+2. Commit rồi đẩy tag trùng version: `git tag v0.9.3 && git push origin v0.9.3`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
 3. Workflow build `--release --locked` cho `linux-x64` (ubuntu-24.04), `windows-x64` (windows-2025), `macos-arm64` (macos-15), `macos-x64` (macos-15-intel); mỗi binary qua `--version` + `--check`. `scripts/package_release.sh` đóng gói zip/tar.gz (file chạy + `presets_config.json` + `README.md` + `LICENSE`); gói Linux được giải nén sang thư mục khác và chạy thử (`--check`, `GET /` so khớp `static/index.html`).
 4. GitHub Release `v<version>` tạo với 4 gói + `SHA256SUMS.txt`; nội dung = lời dẫn tới mục *Lịch sử phiên bản* trong README + danh sách commit tự sinh.
 5. **Kiểm chứng chéo** (job `verify`): tải đúng 4 gói từ Release vừa tạo (không phải artifact nội bộ), đối chiếu SHA256 từng gói, kiểm mỗi gói đủ 4 file (`scripts/verify_release_assets.py`), rồi giải nén và chạy `--check` trên runner đúng nền tảng của từng gói — 4 nền tảng độc lập, fail sớm nếu gói hỏng.
 
-Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.9.2 linux-x64 tar.gz dist`.
+Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.9.3 linux-x64 tar.gz dist`.
 
 ## 🤝 Đóng góp
 
@@ -475,6 +475,13 @@ MIT — xem [LICENSE](LICENSE).
 
 ## Lịch sử phiên bản
 
+- **Bản 0.9.3 (17/12) — M3 · Thẻ tiêu đề từng phần khi chia (≥ 2 phần)**:
+  - Thẻ hiện ở `options.part_title.seconds` giây đầu của MỖI phần (mặc định 3, 1–10; mờ vào/ra 0–1.5s), nền 3 kiểu: ảnh (dùng chung `part_title_image` / riêng từng phần `part_image_<index>`), khung đầu của phần (mờ + tối), màu đặc; chữ dùng đúng bộ kiểu chữ overlay, tự xuống dòng, nằm trong vùng an toàn, né watermark/phụ đề. Thẻ kết `end_card` hiện ở cuối mỗi phần trừ phần cuối ("Xem tiếp Phần {phan_sau}").
+  - Tiêu đề tự động `auto_titles: "first_cue"` — câu phụ đề đầu của phần (SRT/ASR) cắt ≤ 60 ký tự; `{tieu_de_phan}` đi vào mẫu + caption (`{phan}` `{tong_phan}` `{phan_truoc}` `{phan_sau}` `{danh_sach_phan}` — danh sách dán được vào bình luận ghim). `/api/split-preview` (kèm SRT) trả tiêu đề đề xuất từng phần.
+  - Ảnh bìa từng phần `thumbnail.per_part` — lấy khung giữa thẻ (đúng thiết kế thẻ, ảnh + chữ); nhãn "Phần i/n" cũ vẫn độc lập.
+  - Dựng bằng filter trong pass cuối (ảnh input `-loop 1 -t`, `overlay enable='between'`, `fade alpha`) — không render trước; bật thẻ không đổi lệnh của tuỳ chọn khác (golden 4 vector mới, 105 vector cũ không đổi). Tiếp tục sau khi huỷ ra nội dung giống hệt (framemd5).
+  - UI: Cơ bản chỉ hiện khi ≥ 2 phần (công tắc + mẫu + ảnh dùng chung); Nâng cao có bảng từng phần (tiêu đề sửa được, ảnh riêng chọn/kéo-thả), thời lượng/fade/vị trí/thẻ kết/tiêu đề tự động/ảnh bìa từng phần; lớp CSS xem trước thẻ trên khung preview; thẻ tóm tắt "Thẻ tiêu đề: N giây đầu mỗi phần"; mobile 375px không tràn.
+  - E2E mới: `scripts/e2e_m3_the_tieu_de.py` (52 kiểm: ảnh đỏ P2/xanh lá P3 — màu trội đúng; giây seconds+1 giống hệt bản không thẻ; thẻ kết P1–2 không có ở P3; 3 ảnh bìa khác nhau; caption có danh_sach_phan; resume giống hệt; validate 400; split-preview titles) + `scripts/e2e_m3_ui.py` (24 kiểm Playwright).
 - **Bản 0.9.2 (17/12) — M2 · Video nền nối tiếp giữa các phần (THAY ĐỔI HÀNH VI MẶC ĐỊNH)**:
   - Chia phần: phần k dựng video nền bắt đầu **đúng chỗ phần k-1 kết thúc** (pha `s_k mod U` của chu kỳ lặp, dùng đúng điểm cắt thật kể cả khi cắt tại im lặng/kéo tay) — như thể một video nền lặp liên tục bị cắt ra. Phần 1 và job không chia: lệnh ffmpeg **không đổi** (golden 101 vector cũ giữ nguyên một ký tự, thêm 5 vector mới). Nhạc nền nối tiếp theo đúng pha (`bgm_k = s_k mod độ dài bgm`); watermark di chuyển dùng đồng hồ toàn bộ audio; thanh tiến độ có phạm vi `part` (mặc định) / `overall`.
   - Tuỳ chọn `split.continuous_background` **mặc định bật** (`false` = hành vi cũ mỗi phần nền từ đầu; project.json cũ đọc ra `true`); `visuals.progress_scope`; `options.preview.part` cho `POST /api/preview`.

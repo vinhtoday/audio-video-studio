@@ -675,6 +675,19 @@ curl -s -X PUT $BASE/api/preset-limits -H "Authorization: Bearer $RVM_TOKEN" \
 tier). Lỗi 400 khi preset không có thật, tier lạ, hoặc `custom_sec` ngoài
 khoảng.
 
+Chia phần + thẻ tiêu đề (M3): `options.part_title` khi chia ≥ 2 phần —
+`{enabled, seconds (1–10, mặc định 3), fade (0–1.5), position
+("top"/"middle"/"bottom"), text_template ("{ten} — Phần {phan}/{tong_phan}";
+biến: {ten} {phan} {tong_phan} {phan_truoc} {phan_sau} {tieu_de_phan}),
+bg: {kind: "image"|"blur_frame"|"color", color}, end_card: {enabled,
+seconds, text ("Xem tiếp Phần {phan_sau}")}, auto_titles: "off"|"first_cue"
+(câu phụ đề đầu của phần, ≤ 60 ký tự), per_part: [{index, title?,
+image_ref: "part_image_<n>"}]}`. Nền ảnh upload qua field `part_title_image`
+(dùng chung) và `part_image_<index>` (riêng từng phần; PNG/JPG/WEBP ≤ 10
+MB); kiểu chữ dùng đúng bộ chữ overlay (`options.text`); ảnh bìa từng phần:
+`thumbnail.per_part` (lấy khung giữa thẻ); caption có thêm biến
+`{tieu_de_phan}` `{phan_truoc}` `{phan_sau}` `{danh_sach_phan}`.
+
 Audio dài (K3): chiến lược chia gửi qua `options.split.strategy`
 (`platform_max` mặc định / `recommended` / `target_minutes` + `target_minutes`
 1–600 / `none`); từ 0.9.2, `options.split.continuous_background` (mặc định

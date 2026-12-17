@@ -9,6 +9,8 @@ import { estimateExportWarning, syncMergeControls } from "./mix.js";
 import { startPolling } from "./progress.js";
 import { collectCaptionOptions, collectCredits, collectThumbnailOptions, warnCreditsBeforeExport } from "./post.js";
 import { collectOverlayOptions } from "./fonts.js";
+// M3: thẻ tiêu đề từng phần.
+import { payload as ptPayload } from "./part_title.js";
   // ======================================================= export
   function canExport() {
     // A1: chỉ chọn "Tách âm thanh" thì không cần video.
@@ -96,7 +98,7 @@ import { collectOverlayOptions } from "./fonts.js";
       subtitle: overlay.subtitle,
       watermark: overlay.watermark,
       // F4: file đi kèm để đăng bài nhanh.
-      thumbnail: collectThumbnailOptions(),
+      thumbnail: { ...collectThumbnailOptions(), ...(ptPayload() && $("opt-pt-thumb")?.checked ? { per_part: true } : {}) },
       caption: collectCaptionOptions(),
       credits: collectCredits(),
       // M4: gửi đủ trường visuals — trùng tên backend (visualizer_position,
@@ -113,6 +115,8 @@ import { collectOverlayOptions } from "./fonts.js";
         // M2: phạm vi thanh tiến độ khi chia phần ("part" | "overall").
         progress_scope: $("opt-progress-scope").value,
       },
+      // M3: thẻ tiêu đề từng phần (khi chia ≥ 2 phần).
+      ...(ptPayload() ? { part_title: ptPayload() } : {}),
       // B2: chế độ khi audio vượt giới hạn + nhãn "Phần i/n" + điểm cắt kéo tay.
       split: {
         mode: state.splitMode,

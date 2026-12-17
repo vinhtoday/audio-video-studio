@@ -9,6 +9,7 @@ import { pollQueue } from "./queue.js";
 import { collectOverlayOptions, updateOverlayPreview } from "./fonts.js";
 // M2: biên từng phần (điểm tay → kế hoạch server → ước lượng) cho ô chọn phần xem thử.
 import { partBoundaries } from "./split.js";
+import { imageFiles as ptImageFiles } from "./part_title.js";
   // ======================================================= preview frame
   $("fit-row").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-fit]");
@@ -119,6 +120,8 @@ import { partBoundaries } from "./split.js";
     for (const [name, file] of state.fontUploads) {
       form.append("font", file, name);
     }
+    // M3: ảnh nền thẻ tiêu đề (dùng chung + riêng từng phần).
+    for (const [name, fname, file] of ptImageFiles()) form.append(name, file, fname);
     // Options gửi server luôn lấy từ autoPlan() — CÙNG hàm dựng thẻ "Tóm tắt
     // tự động" (auto_rules.js) nên request thật luôn khớp điều tóm tắt ghi.
     form.append("options", JSON.stringify(autoPlanNow().options));

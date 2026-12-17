@@ -66,6 +66,15 @@ impl Project {
                 logo: single(&self.inputs.logo),
                 fonts,
                 bgm: single(&self.inputs.bgm),
+                part_title_image: single(&self.inputs.part_title_image),
+                part_images: self
+                    .inputs
+                    .part_images
+                    .iter()
+                    .filter_map(|(k, f)| {
+                        k.strip_prefix("part_image_")?.parse::<usize>().ok().map(|i| (i, abs(f)))
+                    })
+                    .collect(),
             },
             video_paths: list_paths(&self.inputs.videos),
             video_names: list_names(&self.inputs.videos),

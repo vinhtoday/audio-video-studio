@@ -130,6 +130,7 @@ fn tweaks_mac_dinh_khong_doi_lenh_ban_xuat() {
         &ov,
         None,
         seg,
+        None,
     );
     let b = build_final_args_tweaked(
         Path::new("/tmp/chain.mp4"),
@@ -142,6 +143,7 @@ fn tweaks_mac_dinh_khong_doi_lenh_ban_xuat() {
         None,
         seg,
         PassTweaks::default(),
+        None,
     );
     assert_eq!(a, b);
     let s = a.join(" ");
@@ -166,6 +168,7 @@ fn tweaks_ban_xem_thu_ultrafast_va_co_khung() {
         None,
         seg,
         tweaks,
+        None,
     );
     let s = args.join(" ");
     let fc = args.iter().position(|a| a == "-filter_complex").expect("thiếu filter_complex");
@@ -191,6 +194,7 @@ fn tweaks_ban_xem_thu_ultrafast_va_co_khung() {
         None,
         seg,
         tweaks,
+        None,
     );
     let s = args.join(" ");
     assert!(s.contains("-filter_complex [0:v:0]null[vout];[vout]scale=540:960[vprev] -map [vprev] -map 1:a:0"), "{s}");
@@ -233,6 +237,7 @@ fn limit_va_preset_cho_ban_xem_thu() {
         None,
         None,
         PassTweaks::default(),
+        None,
     );
     assert_eq!(with_x264_preset(nv.clone(), "ultrafast"), nv);
 }
@@ -383,6 +388,7 @@ fn seg_args(seg: Option<AudioSegment>, fade_out: f64) -> Vec<String> {
         &crate::textover::OverlaySpec::default(),
         None,
         seg,
+        None,
     )
 }
 

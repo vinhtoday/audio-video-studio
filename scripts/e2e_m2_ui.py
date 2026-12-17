@@ -173,8 +173,14 @@ def main():
                       "/api/preview gửi split.continuous_background",
                       str(op.get("split", {}))[:80])
             # Chuyển sang chế độ "Cắt cụt" → không chia phần → ô ẩn.
-            page.wait_for_timeout(1500)
-            page.keyboard.press("Escape")
+            # Đóng hẳn hộp xem video của bản xem thử (nếu mở) + xác nhận
+            # dialog "Cắt cụt mất X% audio" đã có handler từ đầu script.
+            for _ in range(24):
+                if page.locator("#video-modal:not([hidden])").count():
+                    page.click("#video-modal-close", no_wait_after=True)
+                    page.wait_for_timeout(400)
+                else:
+                    break
             page.click("#split-mode [data-split='cut']")
             page.wait_for_timeout(700)
             rep.check(page.locator("#opt-preview-part").is_hidden(),

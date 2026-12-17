@@ -269,6 +269,9 @@ pub(super) async fn generate_side_files(
     name_plan: &OutputNamePlan,
     usage: &crate::caption::AudioUsage,
     out_path: &std::path::Path,
+    // M3: danh sách "Phần n/N — tiêu đề" của các phần của preset này (rỗng khi
+    // không chia) — cho biến {danh_sach_phan} của caption.
+    danh_sach: &str,
 ) {
     let stem = out_path
         .file_stem()
@@ -286,15 +289,24 @@ pub(super) async fn generate_side_files(
         .map(|e| e != "mp3")
         .unwrap_or(true);
 
-    // 1. Ảnh bìa: tự chọn khung nét nhất (hoặc đúng giây chỉ định).
+    // 1. Ảnh bìa: tự chọn khung nét nhất (hoặc đúng giây chỉ định). M3:
+    //    `thumbnail.per_part` + thẻ tiêu đề bật → lấy khung GIỮA thẻ của phần
+    //    (thẻ đã burn vào video) — ảnh bìa đúng thiết kế thẻ (ảnh + chữ).
     if options.thumbnail.active() && is_video {
         let jpg = dir.join(format!("{stem}.jpg"));
         let font = options.thumbnail.font.resolve(&uploads.fonts);
         let cancel = store.get_cancel_token(job_id).await.unwrap_or_default();
+        let mut topts = options.thumbnail.clone();
+        if let Some(pp) = part.filter(|p| options.thumbnail.per_part && options.part_title.active(p.total)) {
+            let mid = (options.part_title.seconds / 2.0)
+                .min((pp.end - pp.start).max(0.0) / 2.0)
+                .max(0.0);
+            topts.at_sec = Some(mid);
+        }
         match crate::thumb::generate_thumbnail(
             out_path,
             &jpg,
-            &options.thumbnail,
+            &topts,
             &font,
             &cancel,
         )
@@ -328,6 +340,11 @@ pub(super) async fn generate_side_files(
     }
     let credits_block = crate::caption::credits_block(&used);
     if options.caption.active() {
+        let pnum = |n: usize| crate::naming::part_num(n, total.unwrap_or(n));
+        let tieu_de = part
+            .map(|p| crate::jobs::part_title_of(options, uploads, p))
+            .unwrap_or(None)
+            .unwrap_or_default();
         let vars = crate::caption::CaptionVars {
             ten: name_plan.stem.clone().unwrap_or_else(|| stem.clone()),
             kenh: options.watermark.channel_name.clone(),
@@ -335,6 +352,14 @@ pub(super) async fn generate_side_files(
             preset: target.preset_id.clone(),
             phan,
             tong_phan: total,
+            tieu_de_phan: tieu_de,
+            phan_truoc: phan.filter(|n| *n > 1).map(|n| pnum(n - 1)).unwrap_or_default(),
+            phan_sau: phan
+                .zip(total)
+                .filter(|(n, tt)| n < tt)
+                .map(|(n, _)| pnum(n + 1))
+                .unwrap_or_default(),
+            danh_sach_phan: danh_sach.to_string(),
         };
         let (text, warns) = crate::caption::caption_text(&options.caption, &vars, &credits_block);
         for w in warns {

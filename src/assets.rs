@@ -48,6 +48,7 @@ pub static ASSETS: &[Asset] = &[
     Asset { path: "js/fonts.js", body: include_bytes!("../static/js/fonts.js"), mime: "text/javascript; charset=utf-8" },
     Asset { path: "js/library.js", body: include_bytes!("../static/js/library.js"), mime: "text/javascript; charset=utf-8" },
     Asset { path: "js/main.js", body: include_bytes!("../static/js/main.js"), mime: "text/javascript; charset=utf-8" },
+    Asset { path: "js/part_title.js", body: include_bytes!("../static/js/part_title.js"), mime: "text/javascript; charset=utf-8" },
     Asset { path: "js/ux.js", body: include_bytes!("../static/js/ux.js"), mime: "text/javascript; charset=utf-8" },
 ];
 

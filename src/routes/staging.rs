@@ -438,6 +438,50 @@ pub(crate) async fn read_multipart(
                     field.file_name().map(|n| n.to_string()).unwrap_or_default(),
                 ));
             }
+            // M3: ảnh nền thẻ tiêu đề dùng chung (PNG/JPG/WEBP ≤ 10 MB —
+            // kích thước + định dạng kiểm ở validate_job_options bằng ffprobe).
+            "part_title_image" => {
+                let orig = field
+                    .file_name()
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "part_title.png".to_string());
+                let ext = orig
+                    .rsplit('.')
+                    .next()
+                    .map(|e| e.to_ascii_lowercase())
+                    .filter(|e| ["png", "jpg", "jpeg", "webp"].contains(&e.as_str()))
+                    .ok_or_else(|| AppError::bad_request("Ảnh thẻ tiêu đề chỉ nhận PNG/JPG/WEBP."))?;
+                let path = job_dir.join(format!("input_part_title.{ext}"));
+                stream_to_file(&mut field, &path).await?;
+                uploads.part_title_image = Some(path);
+                extra.push(("part_title_image_name".to_string(), orig));
+            }
+            // M3: ảnh thẻ riêng từng phần — field "part_image_<index>".
+            other if other.starts_with("part_image_") => {
+                let index: usize = other["part_image_".len()..]
+                    .parse()
+                    .map_err(|_| AppError::bad_request(format!("Field {other} đúng dạng part_image_<số phần>.")))?;
+                if index == 0 {
+                    return Err(AppError::bad_request("Số phần của ảnh thẻ phải từ 1 trở lên.".to_string()));
+                }
+                if uploads.part_images.contains_key(&index) {
+                    return Err(AppError::bad_request(format!("Chỉ được upload 1 ảnh thẻ cho phần {index}.")));
+                }
+                let orig = field
+                    .file_name()
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| format!("part_image_{index}.png"));
+                let ext = orig
+                    .rsplit('.')
+                    .next()
+                    .map(|e| e.to_ascii_lowercase())
+                    .filter(|e| ["png", "jpg", "jpeg", "webp"].contains(&e.as_str()))
+                    .ok_or_else(|| AppError::bad_request("Ảnh thẻ phần chỉ nhận PNG/JPG/WEBP."))?;
+                let path = job_dir.join(format!("input_part_{index}.{ext}"));
+                stream_to_file(&mut field, &path).await?;
+                uploads.part_images.insert(index, path);
+                extra.push((format!("part_image_{index}_name"), orig));
+            }
             // Giai đoạn 3: font upload — field "font" lặp lại, id lấy từ
             // filename gốc (UI đặt filename = id để đối chiếu FontChoice::Upload).
             "font" => {

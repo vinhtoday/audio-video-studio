@@ -82,6 +82,7 @@ impl Ctx {
         let logo = self.uploads.logo.as_deref();
         let audio_opts = options.audio();
         let output = format!("work/out_{preset}.mp4");
+        let card = Self::card_image_for(options, part.as_ref(), &output);
         let list = match part {
             Some(p) => build_final_args_with_segment(
                 Path::new(CHAIN),
@@ -96,6 +97,7 @@ impl Ctx {
                     AudioSegment::new(p.start, p.end, p.index == 1, p.index == p.total)
                         .with_video_seek(chain_seek),
                 ),
+                card.as_ref().map(|(p, d)| (p.as_path(), *d)),
             ),
             None => build_final_args(
                 Path::new(CHAIN),
@@ -112,7 +114,20 @@ impl Ctx {
         self.out.push(args(name, norm_list));
     }
 
-    /// Bản xem thử 10 giây (`preview_final_args`) — cùng overlay như bản xuất.
+    /// M3: ảnh nền thẻ của một case golden (khi thẻ dùng ảnh) — đường dẫn giả
+/// lập đúng vị trí input cuối (sau logo).
+fn card_image_for(options: &JobOptions, part: Option<&ChildPart>, output: &str) -> Option<(std::path::PathBuf, f64)> {
+    let p = part?;
+    if !options.part_title.active(p.total) {
+        return None;
+    }
+    options.part_title.bg.kind.eq("image").then(|| {
+        let ext = if output.contains("tiktok") { "png" } else { "jpg" };
+        (std::path::PathBuf::from(format!("work/the_{ext}")), p.end - p.start)
+    })
+}
+
+/// Bản xem thử 10 giây (`preview_final_args`) — cùng overlay như bản xuất.
     async fn push_preview(&mut self, name: impl Into<String>, preset: &str, options: &JobOptions, start_sec: f64) {
         let target = self.reg.resolve_target(preset, Some(1080), Some(1080)).expect("preset builtin");
         let (w, h) = (target.width.unwrap_or(1080), target.height.unwrap_or(1920));
@@ -173,7 +188,7 @@ pub(crate) async fn cases(dir: &Path, dir_esc: &str) -> Vec<Value> {
         reg,
         dir: dir.to_path_buf(),
         dir_esc: dir_esc.to_string(),
-        uploads: Uploads { subtitle: None, logo: None, fonts, bgm: None },
+        uploads: Uploads { subtitle: None, logo: None, fonts, bgm: None, part_title_image: None, part_images: Default::default() },
         out: Vec::new(),
     };
 
@@ -424,6 +439,35 @@ pub(crate) async fn cases(dir: &Path, dir_esc: &str) -> Vec<Value> {
         off.split.continuous_background = false;
         chu(&mut off, "Chữ trong phần");
         c.push_part("noi-tiep-nen/tat-tuy-chon-hanh-vi-cu", P, &off, Some(giua), 0.0).await;
+    }
+
+    // M3: thẻ tiêu đề từng phần — nền màu + thẻ kết + biến mẫu; blur_frame;
+    // ảnh input riêng (-loop 1 -t). Tắt tuỳ chọn → lệnh giữ nguyên hệt vector
+    // "chia-phan/giua-khong-nhan" (không đổi gì).
+    {
+        let (_, giua) = parts[1];
+        let mut o = opts(P);
+        chu(&mut o, "Chữ trong phần");
+        o.part_title.enabled = true;
+        o.part_title.bg.kind = "color".into();
+        o.part_title.bg.color = "#101418".into();
+        o.part_title.end_card.enabled = true;
+        c.push_part("the-tieu-de/phan-giua-nen-mau", P, &o, Some(giua), 0.0).await;
+        // blur_frame: khung đầu của phần (tách dòng chính) làm mờ + tối.
+        let mut b = o.clone();
+        b.part_title.bg.kind = "blur_frame".into();
+        c.push_part("the-tieu-de/blur-frame", P, &b, Some(giua), 0.0).await;
+        // Ảnh dùng chung: input cuối `-loop 1 -t <độ dài phần> -i Ảnh`.
+        let mut im = o.clone();
+        im.part_title.bg.kind = "image".into();
+        c.uploads.part_title_image = Some(std::path::PathBuf::from("work/anh_the.png"));
+        c.push_part("the-tieu-de/anh-dung-chung", P, &im, Some(giua), 0.0).await;
+        c.uploads.part_title_image = None;
+        // Tiêu đề riêng từng phần (per_part) — chữ thẻ là đúng tiêu đề đó.
+        let mut pp = o.clone();
+        pp.part_title.text_template = "{tieu_de_phan}".into();
+        pp.part_title.per_part = vec![crate::jobs::PartTitlePart { index: 2, title: Some("Bản tin buổi sáng".into()), image_ref: None }];
+        c.push_part("the-tieu-de/tieu-de-rieng", P, &pp, Some(giua), 0.0).await;
     }
 
     // 9. Bản xem thử 10 giây.

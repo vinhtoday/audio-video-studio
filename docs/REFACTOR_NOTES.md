@@ -96,3 +96,76 @@ dựng lại video nền cho mỗi phần, không dựng file pha riêng:
   từng phần khớp **framemd5 + md5 audio** lần chạy thẳng; vân tay đổi →
   400; `options.preview.part` render đúng tần số tại s_2, nền khác phần 1,
   phần không tồn tại → lỗi rõ.
+
+---
+
+# M3 — Thẻ tiêu đề từng phần khi chia (bản 0.9.3)
+
+> Liên quan: `src/textover/part_title.rs` (mới), `src/jobs/{model,manifest,
+> filters,run,post}.rs`, `src/routes/{staging,validate,misc}.rs`,
+> `src/textover/compose.rs`, `src/ffmpeg/args.rs`, `static/js/part_title.js`
+> (mới), `scripts/e2e_m3_{the_tieu_de,ui}.py`.
+
+## Quy tắc
+
+- Thẻ hiện ở `seconds` giây ĐẦU của mỗi phần khi chia ≥ 2 phần
+  (`PartTitleOptions::active(total)`) — đồng hồ CỤC BỘ của phần (không phải
+  dòng thời gian audio như chữ overlay M2): thẻ luôn tính t = 0..seconds.
+- Thẻ kết hiện ở `[part_len − end_seconds, part_len)`, chỉ khi đủ chỗ
+  (`part_len > seconds + end_seconds + 0.5` — tự bỏ ở phần ngắn), và KHÔNG có
+  ở phần cuối.
+- Nền: ảnh riêng phần (`per_part[].image_ref` → upload `part_image_<n>`) →
+  ảnh dùng chung (`part_title_image`) → `blur_frame` (khung đầu) → `color`.
+  Ảnh là input CUỐI của pass cuối (index 3 khi có logo, 2 khi không —
+  `build_overlay_spec` tính đúng index cho graph).
+
+## Cách dựng đã chọn (không render trước)
+
+Filter trong pass cuối — không dựng file trung gian nào:
+
+- **Ảnh**: `-loop 1 -t <độ dài phần> -i ảnh` — BẮT BUỘC `-loop 1`: ảnh tĩnh
+  1 khung thì `fade=alpha` không có khung để chạy (xác nghiệm bằng ffmpeg
+  thật). Sau đó `scale+crop` (cover theo preset) → `format=rgba` →
+  `split=2` → 2 nhánh `fade in/out` theo cửa sổ thẻ đầu/thẻ kết → 2
+  `overlay enable='between(t,…)'`.
+- **blur_frame**: lấy chính dòng chính `[vpre]split=2` → nhánh
+  `select='eq(n,0)',loop=loop=-1:size=1,setpts=N/(fps*TB)` (khung đầu lặp
+  vô hạn) → `boxblur` + `eq=brightness=-0.15`.
+- **color**: nguồn `color=c=0x…:s=WxH:r=fps` ngay trong filtergraph (như
+  thanh tiến độ vẫn làm).
+- **Chữ**: `drawtext` (textfile — nội dung không lọt vào filtergraph) tái
+  dùng đúng bộ kiểu chữ overlay, `alpha='clip((t-st)/fade,0,1)*clip((en-t)/fade,0,1)'`.
+
+BẢNG HỌC (đã trả giá bằng 3 lần E2E hỏng): **nhãn filtergraph phải nối
+THẲNG vào filter đầu tiên** — `[ptv],drawtext` hoặc `[ptv][v0]` là cú pháp
+SAI ("No such filter: ''"); đúng là `[ptv]drawtext…` hoặc `[ptv]null[v0];`.
+Và `split` mà một nhánh không nối (không có thẻ kết) → "output unconnected"
+— khi chỉ có thẻ đầu, KHÔNG split, fade thẳng `[ptbase]`.
+
+## Thứ tự lớp
+
+`compose_filter_complex`: `[0:v]` → pre_scale → **thẻ (base + 2 overlay +
+chữ thẻ)** → chain (chữ overlay/phụ đề) → visualizer → thanh tiến độ →
+watermark logo. Thẻ nằm DƯỚI mọi lớp chữ/hiệu ứng nên không che watermark —
+đúng thứ tự đề bài.
+
+## Tiêu đề dùng chung
+
+`jobs::part_title_of(options, uploads, part)` — thứ tự: tiêu đề riêng của
+phần → câu phụ đề đầu (`cues_from_srt`, giao trong `[s_k, e_k)`), cắt ≤ 60
+ký tự tại ranh giới từ. Dùng cho thẻ, caption (`{tieu_de_phan}`), ảnh bìa
+và `{danh_sach_phan}` (tính MỘT lần theo preset trong `run.rs`, kể cả khi
+resume bỏ qua phần đã xong).
+
+## Ảnh bìa từng phần
+
+`thumbnail.per_part` → `generate_thumbnail` với `at_sec = seconds/2` —
+khung GIỮA thẻ (thẻ đã burn vào video) = đúng thiết kế thẻ (ảnh + chữ),
+không cần render riêng.
+
+## Kiểm thử
+
+Golden: 105 vector cũ KHÔNG đổi một ký tự (bật thẻ không đổi lệnh của tuỳ
+chọn khác — thẻ tắt = `part_card: None`); 4 vector mới cho 3 kiểu nền +
+tiêu đề riêng. E2E `e2e_m3_the_tieu_de.py` (52) + Playwright
+`e2e_m3_ui.py` (24) — xem `RELEASE-0.9.3.md`.

@@ -70,6 +70,7 @@ pub fn build_final_args(
         overlay,
         logo,
         None,
+        None,
     )
 }
 
@@ -177,6 +178,8 @@ pub fn build_final_args_with_segment(
     overlay: &crate::textover::OverlaySpec,
     logo: Option<&Path>,
     segment: Option<AudioSegment>,
+    // M3: ảnh nền thẻ tiêu đề (đường dẫn + độ dài phần cho `-loop 1 -t`).
+    card_image: Option<(&Path, f64)>,
 ) -> Vec<String> {
     build_final_args_tweaked(
         chain,
@@ -189,6 +192,7 @@ pub fn build_final_args_with_segment(
         logo,
         segment,
         PassTweaks::default(),
+        card_image,
     )
 }
 
@@ -207,6 +211,7 @@ pub fn build_final_args_tweaked(
     logo: Option<&Path>,
     segment: Option<AudioSegment>,
     tweaks: PassTweaks,
+    card_image: Option<(&Path, f64)>,
 ) -> Vec<String> {
     let mut args: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
 
@@ -239,6 +244,21 @@ pub fn build_final_args_tweaked(
         if let Some(logo) = logo {
             args.push("-i".into());
             args.push(logo.to_string_lossy().into_owned());
+        }
+    }
+
+    // M3: ảnh nền thẻ tiêu đề — input CUỐI (index 3 khi có logo, 2 khi
+    // không — đúng index mà build_overlay_spec đã tính cho graph). Nhập
+    // ảnh tĩnh PHẢI `-loop 1 -t <độ dài phần>`: chỉ 1 khung thì fade alpha
+    // không có khung để chạy (đã xác nghiệm bằng ffmpeg thật).
+    if overlay.part_card.is_some() {
+        if let Some((img, dur)) = card_image {
+            args.push("-loop".into());
+            args.push("1".into());
+            args.push("-t".into());
+            args.push(format!("{:.3}", dur.max(0.1)));
+            args.push("-i".into());
+            args.push(img.to_string_lossy().into_owned());
         }
     }
 

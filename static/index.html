@@ -235,6 +235,62 @@
       </div>
       </details>
       <div class="dur-warnings" id="dur-warnings"></div>
+      <!-- M3 (Cơ bản): chỉ hiện khi số phần ≥ 2 — công tắc + mẫu + ảnh dùng chung. -->
+      <div class="field basic-only" id="pt-basic" hidden>
+        <div class="checkbox-row"><input type="checkbox" id="opt-pt-enable-basic"> <label for="opt-pt-enable-basic">Thẻ tiêu đề từng phần</label></div>
+        <div id="pt-basic-opts" hidden>
+          <div class="field"><label for="opt-pt-template-basic">Mẫu tiêu đề</label><input type="text" id="opt-pt-template-basic" value="{ten} — Phần {phan}/{tong_phan}"></div>
+          <div class="field"><label for="file-pt-image-basic">Ảnh nền thẻ dùng chung</label><input type="file" id="file-pt-image-basic" accept="image/png,image/jpeg,image/webp" class="file-input"></div>
+          <div class="fast-note" id="pt-basic-note">Thẻ hiện 3 giây đầu mỗi phần. Tuỳ chọn đầy đủ (ảnh riêng, thẻ kết, vị trí…) ở chế độ Nâng cao.</div>
+        </div>
+      </div>
+      <!-- M3: thẻ tiêu đề từng phần (Nâng cao) — hiện khi chia ≥ 2 phần. -->
+      <details class="adv-group all-adv" id="pt-advanced" hidden><summary>Thẻ tiêu đề từng phần</summary>
+        <div class="fields">
+          <div class="checkbox-row"><input type="checkbox" id="opt-pt-enable"> <label for="opt-pt-enable">Thẻ tiêu đề từng phần</label></div>
+          <div id="pt-opts" hidden>
+            <div class="field"><label for="opt-pt-seconds">Thời lượng thẻ — <span class="value" id="pt-seconds-value">3 giây</span></label><input type="range" id="opt-pt-seconds" min="1" max="10" step="0.5" value="3" aria-label="Thời lượng thẻ tiêu đề (giây)"></div>
+            <div class="field"><label for="opt-pt-fade">Độ mờ vào/ra — <span class="value" id="pt-fade-value">0.4 giây</span></label><input type="range" id="opt-pt-fade" min="0" max="1.5" step="0.1" value="0.4" aria-label="Độ mờ vào/ra của thẻ (giây)"></div>
+            <div class="field"><label id="pt-position-label">Vị trí chữ trên thẻ</label>
+              <div class="seg-row" id="pt-position" role="radiogroup" aria-labelledby="pt-position-label">
+                <button type="button" class="seg-btn" data-ptpos="top" role="radio" aria-checked="false">Trên</button>
+                <button type="button" class="seg-btn selected" data-ptpos="middle" role="radio" aria-checked="true">Giữa</button>
+                <button type="button" class="seg-btn" data-ptpos="bottom" role="radio" aria-checked="false">Dưới</button>
+              </div>
+            </div>
+            <div class="field"><label for="opt-pt-template">Mẫu tiêu đề (biến: {ten} {phan} {tong_phan} {tieu_de_phan})</label><input type="text" id="opt-pt-template" value="{ten} — Phần {phan}/{tong_phan}"></div>
+            <div class="field"><label for="opt-pt-bg">Nền thẻ</label>
+              <select id="opt-pt-bg" aria-label="Kiểu nền thẻ">
+                <option value="image" selected>Ảnh (dùng chung / riêng từng phần)</option>
+                <option value="blur_frame">Khung đầu của phần (mờ + tối)</option>
+                <option value="color">Màu đặc</option>
+              </select>
+            </div>
+            <div class="field" id="pt-color-field" hidden><label for="opt-pt-color">Màu nền thẻ</label><input type="color" id="opt-pt-color" value="#101418"></div>
+            <div class="field" id="pt-image-field">
+              <label for="file-pt-image">Ảnh dùng chung (PNG/JPG/WEBP ≤ 10 MB)</label>
+              <input type="file" id="file-pt-image" accept="image/png,image/jpeg,image/webp" class="file-input">
+              <div class="fast-note" id="pt-image-name" hidden></div>
+            </div>
+            <div class="field"><label for="opt-pt-auto">Tiêu đề tự động</label>
+              <select id="opt-pt-auto" aria-label="Tiêu đề tự động từ phụ đề">
+                <option value="off" selected>Tắt (dùng mẫu)</option>
+                <option value="first_cue">Câu phụ đề đầu của phần</option>
+              </select>
+            </div>
+            <div class="checkbox-row"><input type="checkbox" id="opt-pt-end"> <label for="opt-pt-end">Thẻ kết cuối mỗi phần (trừ phần cuối)</label></div>
+            <div id="pt-end-opts" hidden>
+              <div class="field"><label for="opt-pt-end-seconds">Thời lượng thẻ kết — <span class="value" id="pt-end-seconds-value">3 giây</span></label><input type="range" id="opt-pt-end-seconds" min="1" max="10" step="0.5" value="3" aria-label="Thời lượng thẻ kết (giây)"></div>
+              <div class="field"><label for="opt-pt-end-text">Chữ thẻ kết</label><input type="text" id="opt-pt-end-text" value="Xem tiếp Phần {phan_sau}"></div>
+            </div>
+            <div class="checkbox-row"><input type="checkbox" id="opt-pt-thumb"> <label for="opt-pt-thumb">Ảnh bìa từng phần dựng từ thẻ tiêu đề</label></div>
+            <div class="field">
+              <label>Bảng từng phần — tiêu đề sửa được, ảnh riêng (kéo thả được)</label>
+              <div id="pt-table" class="pt-table" aria-label="Bảng thẻ tiêu đề từng phần"></div>
+            </div>
+          </div>
+        </div>
+      </details>
       <!-- K2 (Nâng cao): bảng "Giới hạn nền tảng" — dropdown tier, số phút tuỳ chỉnh, về mặc định. -->
       <details class="adv-group all-adv" id="pg-limits">
         <summary>Giới hạn nền tảng</summary>
@@ -756,6 +812,8 @@
         <div class="frame-wrap" id="frame-wrap">
           <video id="preview-video-bg" class="bg" muted playsinline></video>
           <video id="preview-video" class="main" muted playsinline></video>
+          <!-- M3: lớp thẻ tiêu đề (CSS) xem trước cho phần đang chọn. -->
+          <div id="pt-preview-layer" hidden><div class="ptpv-bg"></div><div class="ptpv-text"></div><div class="ptpv-note">Thẻ tiêu đề — xem trước</div></div>
           <div class="ovl ovl-title pos-bottom" id="ovl-title"></div>
           <div class="ovl ovl-wm pos-bottom_right" id="ovl-wm"></div>
           <div class="wm-logo-prev pos-bottom_right" id="wm-logo-prev"><img alt=""></div>

@@ -403,6 +403,65 @@ pub(crate) async fn validate_job_options(
             "Phần cần xem thử phải là số thứ tự ≥ 1.",
         ));
     }
+    // M3: thẻ tiêu đề từng phần — khoảng + giá trị lạ; ảnh upload phải đọc
+    // được bằng ffprobe, là ảnh thật, ≤ 10 MB.
+    options.part_title.validate().map_err(AppError::bad_request)?;
+    // M3: ảnh upload chỉ cần kiểm khi thẻ đang BẬT (tắt thẻ = ảnh không dùng).
+    let mut card_images: Vec<(String, &std::path::Path)> = Vec::new();
+    if !options.part_title.enabled {
+        card_images.clear();
+    }
+    if options.part_title.enabled {
+        if let Some(pth) = uploads.part_title_image.as_deref() {
+            card_images.push(("ảnh thẻ dùng chung".into(), pth));
+        }
+        for (i, pth) in &uploads.part_images {
+            card_images.push((format!("ảnh thẻ phần {i}"), pth.as_path()));
+        }
+    }
+    for (nhat, pth) in card_images {
+        let meta = std::fs::metadata(pth)
+            .map_err(|e| AppError::bad_request(format!("Không đọc được {nhat}: {e}")))?;
+        if meta.len() > 10 * 1024 * 1024 {
+            return Err(AppError::bad_request(format!(
+                "{nhat} vượt 10 MB ({:.1} MB).",
+                meta.len() as f64 / 1048576.0
+            )));
+        }
+        match crate::ffmpeg::probe(pth).await {
+            Ok(info) if info.has_video && info.width.is_some() && info.duration <= 0.5 => {}
+            Ok(_) => {
+                return Err(AppError::bad_request(format!(
+                    "{nhat} không phải file ảnh hợp lệ (PNG/JPG/WEBP)."
+                )));
+            }
+            Err(e) => {
+                return Err(AppError::bad_request(format!("Không đọc được {nhat}: {e:#}")));
+            }
+        }
+    }
+    // Ảnh riêng mà tuỳ chọn tham chiếu phải có file tương ứng.
+    for pp in options.part_title.per_part.iter().filter(|_| options.part_title.enabled) {
+        if let Some(r) = &pp.image_ref {
+            let want = r.strip_prefix("part_image_").and_then(|n| n.parse::<usize>().ok());
+            if !matches!(want, Some(i) if uploads.part_images.contains_key(&i)) {
+                return Err(AppError::bad_request(format!(
+                    "Tuỳ chỉnh thẻ phần {} tham chiếu ảnh \"{r}\" nhưng không có file nào upload cho field đó.",
+                    pp.index
+                )));
+            }
+        }
+    }
+    // kind = "image" cần ít nhất ảnh dùng chung hoặc ảnh riêng từng phần.
+    if options.part_title.enabled
+        && options.part_title.bg.kind == "image"
+        && uploads.part_title_image.is_none()
+        && uploads.part_images.is_empty()
+    {
+        return Err(AppError::bad_request(
+            "Thẻ tiêu đề dùng nền ảnh — cần chọn ảnh dùng chung (part_title_image) hoặc ảnh riêng từng phần (part_image_<n>).",
+        ));
+    }
 
     // C2: tham số nhạc nền/ducking/loudnorm trong khoảng; mẫu đặt tên
     // chỉ chứa thẻ hợp lệ (rỗng/`{ten}` = mặc định → bỏ field); file

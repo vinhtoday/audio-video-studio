@@ -87,6 +87,13 @@ pub use text::{TextItem, text_items, build_text_filter};
 #[allow(unused_imports)]
 pub use text::parse_scene_script;
 pub use watermark::{build_watermark_text_filter, build_watermark_logo};
+// M3: thẻ tiêu đề từng phần.
+pub mod part_title;
+#[allow(unused_imports)] // CUE_TITLE_MAX_CHARS/pad_part chỉ dùng trong test + API ngoài
+pub use part_title::{
+    CardBase, PartCardStage, build_part_card_full, card_text_filter, cue_title, fill_title_vars,
+    pad_part, wrap_card_text, CUE_TITLE_MAX_CHARS,
+};
 #[allow(unused_imports)]
 pub use watermark::LogoOverlay;
 pub use subtitle::{build_subtitle_filter, subtitle_style};

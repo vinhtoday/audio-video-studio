@@ -15,6 +15,10 @@ use crate::textover::{FontChoice, ResolvedFont, TextPosition};
 pub struct ThumbnailOpts {
     #[serde(default)]
     pub enabled: bool,
+    /// M3: ảnh bìa từng phần dựng bằng đúng thiết kế thẻ tiêu đề — lấy khung
+    /// GIỮA thẻ (thẻ đã burn vào video) thay vì khung tự chọn.
+    #[serde(default)]
+    pub per_part: bool,
     /// Giây chỉ định (0 = đầu video); None = tự chọn khung nét nhất.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_sec: Option<f64>,
@@ -37,7 +41,7 @@ pub struct ThumbnailOpts {
 impl Default for ThumbnailOpts {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: false, per_part: false,
             at_sec: None,
             title: String::new(),
             font_size: default_font_size(),

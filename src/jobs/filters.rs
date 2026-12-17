@@ -220,6 +220,8 @@ pub(super) async fn render_preset_from_chain(
     let out_final = job_dir.join(output_filename(target, name_plan, multi, part));
     let segment = part
         .map(|p| AudioSegment::new(p.start, p.end, p.index == 1, p.index == p.total).with_video_seek(chain_seek));
+    // M3: ảnh nền thẻ tiêu đề (nếu thẻ của phần này dùng ảnh).
+    let card_image = overlay.part_card.as_ref().and_then(|c| c.image.as_deref()).map(|img| (img, out_duration));
     // C3: pass cuối dùng encoder đã chọn cho job; encoder GPU lỗi → tự thử lại
     // bằng libx264 + ghi cảnh báo vào job (run_final_pass).
     let audio_opts = options.audio();
@@ -243,6 +245,7 @@ pub(super) async fn render_preset_from_chain(
                 &overlay,
                 uploads.logo.as_deref(),
                 segment,
+                card_image,
             )
         },
     )
@@ -360,6 +363,8 @@ pub(super) async fn render_preset_original(
     let out_final = job_dir.join(output_filename(target, name_plan, multi, part));
     let segment = part
         .map(|p| AudioSegment::new(p.start, p.end, p.index == 1, p.index == p.total).with_video_seek(chain_seek));
+    // M3: ảnh nền thẻ tiêu đề (nếu thẻ của phần này dùng ảnh).
+    let card_image = overlay.part_card.as_ref().and_then(|c| c.image.as_deref()).map(|img| (img, out_duration));
     // C3: pass cuối với tự thử lại libx264 khi encoder GPU lỗi (run_final_pass).
     let audio_opts = options.audio();
     let result = run_final_pass(
@@ -376,6 +381,7 @@ pub(super) async fn render_preset_original(
                 &overlay,
                 uploads.logo.as_deref(),
                 segment,
+                card_image,
             )
         },
     )
@@ -479,6 +485,51 @@ pub(super) async fn prepare_original_chain(
     let built = PreparedOriginal { norm_paths, chain_path, list_path, single_source, chain_duration: 0.0, loop_unit: None };
     let chain_duration = probe(built.chain()).await.map(|i| i.duration).unwrap_or(0.0);
     Ok(PreparedOriginal { chain_duration, ..built })
+}
+
+/// M3: tiêu đề của một phần — theo thứ tự ưu tiên: tiêu đề riêng
+/// (`part_title.per_part`) → câu phụ đề đầu của phần (`auto_titles =
+/// "first_cue"`) → None (dùng mẫu). Dùng cho thẻ, caption và ảnh bìa.
+pub(crate) fn part_title_of(options: &JobOptions, uploads: &Uploads, part: &ChildPart) -> Option<String> {
+    options
+        .part_title
+        .per_part
+        .iter()
+        .find(|x| x.index == part.index)
+        .and_then(|x| x.title.clone())
+        .or_else(|| (options.part_title.auto_titles == "first_cue").then(|| first_cue_of_part(uploads, part)).flatten())
+        .filter(|s| !s.trim().is_empty())
+}
+
+/// M3: danh sách "Phần n/N — tiêu đề" của các phần (mỗi dòng 1 phần, dán vào
+/// bình luận ghim được). Không chia phần → chuỗi rỗng.
+pub(crate) fn danh_sach_phan(options: &JobOptions, uploads: &Uploads, parts: &[ChildPart]) -> String {
+    parts
+        .iter()
+        .map(|p| {
+            let tieu_de = part_title_of(options, uploads, p).unwrap_or_default();
+            let n = crate::textover::pad_part(p.index, p.total);
+            if tieu_de.is_empty() {
+                format!("Phần {n}/{}", p.total)
+            } else {
+                format!("Phần {n}/{} — {tieu_de}", p.total)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// M3: tiêu đề đề xuất từ câu phụ đề ĐẦU của phần (SRT/ASR — mốc toàn cục
+/// trên audio), cắt ≤ 60 ký tự. Không có phụ đề / không có câu trong phần →
+/// None (caller dùng mẫu). Thuần (đọc file ở caller).
+fn first_cue_of_part(uploads: &Uploads, part: &ChildPart) -> Option<String> {
+    let srt = uploads.subtitle.as_deref()?;
+    let text = std::fs::read_to_string(srt).ok()?;
+    let cues = crate::cues::cues_from_srt(&text).ok()?;
+    cues.iter()
+        .find(|c| c.end > part.start && c.start < part.end)
+        .map(|c| crate::textover::cue_title(&c.text))
+        .filter(|s| !s.is_empty())
 }
 
 /// Dựng [`OverlaySpec`] từ options + uploads cho 1 khung `frame`. Mỗi lớp chữ
@@ -677,6 +728,93 @@ pub(crate) async fn build_overlay_spec(
         }
     }
 
+    // 3c. M3 — thẻ tiêu đề từng phần (≥ 2 phần, bật tuỳ chọn): thẻ đầu ở
+    //     `seconds` giây đầu của phần + thẻ kết ở cuối (trừ phần cuối).
+    //     Dựng bằng filter trong pass cuối (ảnh nền = input riêng khi kind =
+    //     image — index sau logo); chữ dùng đúng bộ kiểu chữ overlay, nằm
+    //     TRƯỚC chữ overlay/phụ đề/watermark (compose chèn sau pre_scale)
+    //     nên không che watermark.
+    if let Some(p) = part.filter(|p| options.part_title.active(p.total)) {
+        let pt = &options.part_title;
+        let part_len = (p.end - p.start).max(0.0);
+        let per = pt.per_part.iter().find(|x| x.index == p.index);
+        // Nền: ảnh riêng của phần → ảnh dùng chung → blur_frame / color.
+        let img_path = per
+            .and_then(|x| x.image_ref.as_deref())
+            .and_then(|r| r.strip_prefix("part_image_").and_then(|n| n.parse::<usize>().ok()))
+            .and_then(|i| uploads.part_images.get(&i))
+            .or(uploads.part_title_image.as_ref());
+        let logo_on = options.watermark.active_logo() && uploads.logo.is_some();
+        let hex = pt.bg.color.trim().trim_start_matches('#').to_ascii_uppercase();
+        let base = match pt.bg.kind.as_str() {
+            "blur_frame" => Some(crate::textover::CardBase::BlurFrame),
+            "color" => Some(crate::textover::CardBase::Color(hex)),
+            _ => img_path.map(|_| crate::textover::CardBase::Image(2 + usize::from(logo_on))),
+        };
+        // kind = image mà không có ảnh nào (bản xem thử thiếu upload…) → nền
+        // màu tối thay vì bỏ thẻ.
+        let base = base.or_else(|| {
+            (pt.bg.kind == "image").then(|| crate::textover::CardBase::Color("101010".into()))
+        });
+        if let Some(base) = base {
+            let end_seconds =
+                if pt.end_card.enabled && p.index < p.total { pt.end_card.seconds } else { 0.0 };
+            let mut card = crate::textover::build_part_card_full(
+                base, frame.width, frame.height, frame.fps,
+                pt.seconds, pt.fade, end_seconds, part_len,
+            );
+            // Tiêu đề: riêng của phần → câu phụ đề đầu (first_cue) → mẫu.
+            let tieu_de = crate::jobs::part_title_of(options, uploads, p);
+            let ten = options
+                .output_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| options.watermark.channel_name.trim())
+                .trim();
+            let ten = if ten.is_empty() { "Radio" } else { ten };
+            let title_text = if pt.text_template.contains("{tieu_de_phan}") {
+                crate::textover::fill_title_vars(
+                    &pt.text_template, ten, p.index, p.total, tieu_de.as_deref().unwrap_or(""), "",
+                )
+            } else if let Some(td) = &tieu_de {
+                td.clone()
+            } else {
+                crate::textover::fill_title_vars(&pt.text_template, ten, p.index, p.total, "", "")
+            };
+            let mut texts: Vec<String> = Vec::new();
+            let wrapped = crate::textover::wrap_card_text(&title_text);
+            let tpath = job_dir.join(format!("pt_title_{tag}.txt"));
+            tokio::fs::write(&tpath, &wrapped)
+                .await
+                .map_err(|e| format!("Không ghi được file chữ thẻ tiêu đề: {e}"))?;
+            if let Some(f) = crate::textover::card_text_filter(
+                &wrapped, &options.text, &tpath, &text_font, frame, pt.position, 0.0, pt.seconds, pt.fade,
+            ) {
+                texts.push(f);
+            }
+            if end_seconds > 0.0 {
+                let end_text = crate::textover::fill_title_vars(
+                    &pt.end_card.text, ten, p.index, p.total, tieu_de.as_deref().unwrap_or(""), "",
+                );
+                let ewrapped = crate::textover::wrap_card_text(&end_text);
+                let epath = job_dir.join(format!("pt_end_{tag}.txt"));
+                tokio::fs::write(&epath, &ewrapped)
+                    .await
+                    .map_err(|e| format!("Không ghi được file chữ thẻ kết: {e}"))?;
+                if let Some(f) = crate::textover::card_text_filter(
+                    &ewrapped, &options.text, &epath, &text_font, frame, pt.position,
+                    part_len - end_seconds, end_seconds, pt.fade,
+                ) {
+                    texts.push(f);
+                }
+            }
+            card.texts = texts.join(",");
+            card.image = img_path.cloned();
+            spec.part_card = Some(card);
+        }
+    }
+
     // 4. Watermark logo — cần input logo (index 2: chain, audio, logo).
     if options.watermark.active_logo() && uploads.logo.is_some() {
         let logo = build_watermark_logo(&options.watermark, frame, 2, viz_reserve, wm_offset);
@@ -699,10 +837,12 @@ fn final_args(
     overlay: &crate::textover::OverlaySpec,
     logo: Option<&std::path::Path>,
     segment: Option<AudioSegment>,
+    // M3: ảnh nền thẻ tiêu đề của phần (đường dẫn + độ dài phần cho -t).
+    card_image: Option<(&std::path::Path, f64)>,
 ) -> Vec<String> {
     match segment {
         Some(seg) => build_final_args_with_segment(
-            chain, audio, output, audio_duration, max_duration_sec, options, overlay, logo, Some(seg),
+            chain, audio, output, audio_duration, max_duration_sec, options, overlay, logo, Some(seg), card_image,
         ),
         None => build_final_args(
             chain, audio, output, audio_duration, max_duration_sec, options, overlay, logo,

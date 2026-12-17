@@ -192,6 +192,13 @@ pub struct CaptionVars {
     /// 1-based; None khi không chia phần.
     pub phan: Option<usize>,
     pub tong_phan: Option<usize>,
+    /// M3: tiêu đề của phần (từ thẻ tiêu đề — per-part/câu phụ đề đầu).
+    pub tieu_de_phan: String,
+    /// M3: số phần liền trước/sau (đã đệm như {phan}); phần đầu/cuối → rỗng.
+    pub phan_truoc: String,
+    pub phan_sau: String,
+    /// M3: mỗi dòng "Phần n/N — tiêu đề" của toàn bộ các phần (ghim bình luận).
+    pub danh_sach_phan: String,
 }
 
 /// Thay `{ten}` `{kenh}` `{ngay}` `{preset}` `{phan}` `{tong_phan}` — biến
@@ -204,6 +211,11 @@ pub fn render_pattern(pattern: &str, v: &CaptionVars) -> String {
         .replace("{preset}", &v.preset)
         .replace("{phan}", &v.phan.map(|n| crate::naming::part_num(n, v.tong_phan.unwrap_or(n))).unwrap_or_default())
         .replace("{tong_phan}", &v.tong_phan.map(|n| n.to_string()).unwrap_or_default())
+        // M3: biến thẻ tiêu đề từng phần.
+        .replace("{tieu_de_phan}", &v.tieu_de_phan)
+        .replace("{phan_truoc}", &v.phan_truoc)
+        .replace("{phan_sau}", &v.phan_sau)
+        .replace("{danh_sach_phan}", &v.danh_sach_phan)
 }
 
 // ---------------------------------------------------------------------------
@@ -544,6 +556,7 @@ mod tests {
             preset: "tiktok_9x16".into(),
             phan: Some(2),
             tong_phan: Some(3),
+            tieu_de_phan: String::new(), phan_truoc: String::new(), phan_sau: String::new(), danh_sach_phan: String::new(),
         };
         let s = render_pattern("{ten} — {kenh} {ngay} {preset} p{phan}/{tong_phan}", &v);
         assert_eq!(s, "Sáng nay — Radio 99 2026-12-05 tiktok_9x16 p2/3");
@@ -604,6 +617,7 @@ mod tests {
             preset: "tiktok_9x16".into(),
             phan: Some(1),
             tong_phan: Some(2),
+                    tieu_de_phan: String::new(), phan_truoc: String::new(), phan_sau: String::new(), danh_sach_phan: String::new(),
         };
         let (text, warns) = caption_text(&opts, &v, "Audio nguồn: Nhạc sáng — A (CC-BY 4.0)");
         assert!(text.contains("TIÊU ĐỀ\nSáng nay"), "{text}");

@@ -76,6 +76,12 @@ fn find_remove_target(inputs: &ProjectInputs, target: &str) -> Option<RemoveMatc
             return Some(RemoveMatch::File { list, index: None });
         }
     }
+    // M3: gỡ ảnh thẻ riêng theo đúng khoá "part_image_<n>".
+    if let Some(f) = inputs.part_images.get(target) {
+        if is_target(f) {
+            return Some(RemoveMatch::File { list: "part_image", index: None });
+        }
+    }
     None
 }
 
@@ -106,6 +112,11 @@ pub(super) fn remove_target(inputs: &mut ProjectInputs, options: &mut JobOptions
                     }
                 }
                 vec![inputs.audios.remove(i)]
+            }
+            ("part_image", None) => {
+                // Gỡ đúng ảnh của phần được nêu trong tên mục.
+                let key = Path::new(target).file_name().and_then(|n| n.to_str()).unwrap_or(target);
+                inputs.part_images.remove(key).into_iter().collect()
             }
             ("bgm", None) => inputs.bgm.take().into_iter().collect(),
             ("subtitle", None) => inputs.subtitle.take().into_iter().collect(),
@@ -249,6 +260,28 @@ pub(super) async fn read_incoming(multipart: &mut Multipart, media: &Path) -> Ap
     .map_err(AppError::internal)?;
     inputs.logo = rename_one(media, &mut req.uploads.logo, extra_text(&extra, "logo_name").unwrap_or("logo.png"), "logo")
         .map_err(AppError::internal)?;
+    // M3: ảnh thẻ tiêu đề — dùng chung 1 file, riêng từng phần theo khoá
+    // "part_image_<index>" (tham chiếu tương đối trong media/).
+    inputs.part_title_image = rename_one(
+        media,
+        &mut req.uploads.part_title_image,
+        extra_text(&extra, "part_title_image_name").unwrap_or("part_title.png"),
+        "part_title_image",
+    )
+    .map_err(AppError::internal)?;
+    let mut part_images = std::collections::BTreeMap::new();
+    for (i, pth) in req.uploads.part_images.iter_mut() {
+        let orig = extra_text(&extra, &format!("part_image_{i}_name"))
+            .unwrap_or(&format!("part_image_{i}.png"))
+            .to_string();
+        let ext = clean_ext(&orig);
+        let base = if ext.is_empty() { format!("part_image_{i}") } else { format!("part_image_{i}.{ext}") };
+        let dst = media.join(&base);
+        std::fs::rename(&*pth, &dst).map_err(|e| AppError::internal(format!("Đổi tên ảnh thẻ phần {i}: {e}")))?;
+        *pth = dst;
+        part_images.insert(format!("part_image_{i}"), InputFile { path: format!("{MEDIA_DIR}/{base}"), label: Some(orig) });
+    }
+    inputs.part_images = part_images;
     // Font: `read_multipart` đã đặt tên `font_<id đã làm sạch>`; dự án chỉ lưu
     // một file font — id (khóa của `uploads.fonts`) giữ nguyên để khớp với
     // `options.text.font`.
@@ -289,10 +322,21 @@ pub(super) fn new_roles(inputs: &ProjectInputs) -> Vec<(&'static str, Vec<InputF
     if !inputs.audios.is_empty() {
         roles.push(("audios", inputs.audios.clone()));
     }
-    for (role, file) in [("bgm", &inputs.bgm), ("subtitle", &inputs.subtitle), ("logo", &inputs.logo), ("font", &inputs.font)] {
+    for (role, file) in [
+        ("bgm", &inputs.bgm),
+        ("subtitle", &inputs.subtitle),
+        ("logo", &inputs.logo),
+        ("font", &inputs.font),
+        ("part_title_image", &inputs.part_title_image),
+    ] {
         if let Some(f) = file {
             roles.push((role, vec![f.clone()]));
         }
+    }
+    if !inputs.part_images.is_empty() {
+        // Ảnh thẻ từng phần đi theo "part_image_<index>" — coi như file mới
+        // của vai trò dùng chung để API dự án copy đủ media.
+        roles.push(("part_title_image", inputs.part_images.values().cloned().collect()));
     }
     roles
 }
@@ -306,6 +350,11 @@ pub(super) fn take_role(inputs: &mut ProjectInputs, role: &str) -> Vec<InputFile
         "subtitle" => inputs.subtitle.take().into_iter().collect(),
         "logo" => inputs.logo.take().into_iter().collect(),
         "font" => inputs.font.take().into_iter().collect(),
+        "part_title_image" => {
+            let mut out = inputs.part_title_image.take().into_iter().collect::<Vec<_>>();
+            out.extend(std::mem::take(&mut inputs.part_images).into_values());
+            out
+        }
         _ => Vec::new(),
     }
 }
@@ -319,6 +368,7 @@ pub(super) fn set_role(inputs: &mut ProjectInputs, role: &str, files: Vec<InputF
         "subtitle" => inputs.subtitle = files.into_iter().next(),
         "logo" => inputs.logo = files.into_iter().next(),
         "font" => inputs.font = files.into_iter().next(),
+        "part_title_image" => inputs.part_title_image = files.into_iter().next(),
         _ => {}
     }
 }

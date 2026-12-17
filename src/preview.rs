@@ -253,6 +253,8 @@ pub fn preview_final_args(
     )
     .with_video_seek(plan.video_seek);
     let tweaks = PassTweaks { x264_preset: Some("ultrafast"), out_size: Some((plan.width, plan.height)) };
+    // M3: ảnh nền thẻ tiêu đề của phần đang xem thử (đúng thiết kế bản xuất).
+    let card_image = overlay.part_card.as_ref().and_then(|c| c.image.as_deref()).map(|img| (img, plan.len));
     ffmpeg::build_final_args_tweaked(
         chain,
         audio,
@@ -264,6 +266,7 @@ pub fn preview_final_args(
         logo,
         Some(segment),
         tweaks,
+        card_image,
     )
 }
 
@@ -426,6 +429,7 @@ pub async fn run_preview(
     // M2: "Xem thử từ phần N" — đặt cửa sổ vào ĐẦU phần N theo đúng kế hoạch
     // chia của bản xuất (cùng plan_splits + dò im lặng + điểm kéo tay). Phần
     // không tồn tại → lỗi rõ ràng, không lùi về 0 âm thầm.
+    let mut pv_part: Option<(usize, usize)> = None;
     let start_sec = match options.preview.part.filter(|n| *n >= 1) {
         Some(n) => {
             let plans = jobs::plan_splits_for_job(
@@ -438,7 +442,10 @@ pub async fn run_preview(
                 &parent_token,
             )
             .await;
-            match plans.get(&target.preset_id).and_then(|spans| spans.get(n - 1)) {
+            // M3: xem thử phần N → thẻ tiêu đề của ĐÚNG phần N (index/total thật).
+            let spans = plans.get(&target.preset_id).cloned().unwrap_or_default();
+            pv_part = Some((n.min(spans.len().max(1)), spans.len().max(n)));
+            match spans.get(n - 1) {
                 Some((s, _e)) => *s,
                 None => {
                     jobs::fail(
@@ -646,7 +653,8 @@ pub async fn run_preview(
     //    khớp khung, timeline = audio gốc dời theo mốc cửa sổ) → chỉ khác: thanh
     //    tiến độ tính trên độ dài bản xuất và bắt đầu từ mốc cửa sổ.
     let tag = preview_tag(&tid);
-    let part = ChildPart { index: 1, total: 1, start: plan.start, end: plan.start + plan.len };
+    let (pi, pt) = pv_part.unwrap_or((1, 1));
+    let part = ChildPart { index: pi, total: pt, start: plan.start, end: plan.start + plan.len };
     let mut overlay = match jobs::build_overlay_spec(
         &popts,
         &uploads,
@@ -863,6 +871,7 @@ mod tests {
             &overlay,
             None,
             Some(AudioSegment::new(45.0, 55.0, true, true)),
+            None,
         );
         let preview = preview_final_args(
             Path::new("/job/chain.mp4"),

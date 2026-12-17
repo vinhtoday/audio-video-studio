@@ -63,6 +63,8 @@ pub use model::{
 #[allow(unused_imports)]
 pub use model::SplitOptions;
 pub use model::SPLIT_STRATEGIES;
+#[allow(unused_imports)] // chỉ dùng trong test golden
+pub use model::PartTitlePart;
 pub use queue::JobStore;
 pub(crate) use manifest::PartsManifest;
 #[allow(unused_imports)]
@@ -86,7 +88,10 @@ pub(crate) use srt::srt_time;
 #[allow(unused_imports)]
 pub(crate) use run::is_cancelled;
 pub(crate) use run::{PresetError, run_final_pass, run_step, fail, fail_input};
-use filters::{common_frame, prepare_original_chain, render_preset_from_chain, render_preset_original, render_audio_only};
+use filters::{
+    common_frame, danh_sach_phan, part_title_of, prepare_original_chain, render_audio_only, render_preset_from_chain,
+    render_preset_original,
+};
 #[cfg(test)]
 use filters::output_filename;
 #[cfg(test)]

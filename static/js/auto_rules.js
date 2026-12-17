@@ -104,6 +104,8 @@ import {
       splitMode: state.splitMode,
       splitStrategy: state.splitStrategy,
       continuousBg: !!($("opt-continuous-bg") && $("opt-continuous-bg").checked),
+      ptEnabled: !!($("opt-pt-enable") && $("opt-pt-enable").checked),
+      ptSeconds: Number($("opt-pt-seconds")?.value || 3),
       loudnormOn: $("opt-loudnorm").checked, loudnormI: num("opt-loudnorm-i"),
       ducking: $("opt-ducking").checked, bgm: !!state.bgmFile,
       fade: num("opt-fade"), xfade: num("opt-xfade"), transition: $("opt-transition").value,

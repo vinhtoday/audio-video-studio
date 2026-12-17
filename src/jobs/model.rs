@@ -28,6 +28,10 @@ pub struct Uploads {
     pub fonts: HashMap<String, PathBuf>,
     /// C2: nhạc nền (1 file, tuỳ chọn) — trộn với radio ở bước [0b].
     pub bgm: Option<PathBuf>,
+    /// M3: ảnh nền thẻ tiêu đề dùng chung (field `part_title_image`).
+    pub part_title_image: Option<PathBuf>,
+    /// M3: ảnh nền thẻ riêng từng phần (field `part_image_<index>`).
+    pub part_images: std::collections::BTreeMap<usize, PathBuf>,
 }
 
 // ---------------------------------------------------------------------------
@@ -175,6 +179,9 @@ pub struct JobOptions {
     /// B2: chia phần khi audio dài hơn `max_duration_sec` của preset.
     #[serde(default)]
     pub split: SplitOptions,
+    /// M3: thẻ tiêu đề từng phần khi chia (≥ 2 phần).
+    #[serde(default)]
+    pub part_title: PartTitleOptions,
     /// B4: crossfade tại điểm nối khi chuỗi video phải lặp (video ngắn hơn
     /// audio), giây. 0 = tắt; mặc định 0.5; UI cho 0–2.
     #[serde(default = "default_loop_crossfade")]
@@ -279,6 +286,7 @@ impl Default for JobOptions {
             merge_mode: String::new(),
             merge_names: None,
             preview: Default::default(),
+            part_title: Default::default(),
         }
     }
 }
@@ -402,6 +410,12 @@ impl Default for SplitOptions {
             cuts: HashMap::new(),
             continuous_background: default_continuous_background(),
         }
+    }
+}
+
+impl Default for PartTitlePart {
+    fn default() -> Self {
+        Self { index: 1, title: None, image_ref: None }
     }
 }
 
@@ -566,12 +580,191 @@ fn default_loudnorm_i() -> f64 {
     -14.0
 }
 
+/// Mức phủ của thẻ tiêu đề cuối mỗi phần (trừ phần cuối).
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct PartTitleEndCard {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Thời lượng thẻ kết (1–10 giây).
+    #[serde(default = "pt_end_seconds")]
+    pub seconds: f64,
+    /// Mẫu chữ: biến {phan_sau}, {tieu_de_phan}, {ten}… đều dùng được.
+    #[serde(default = "pt_end_text")]
+    pub text: String,
+}
+
+impl Default for PartTitleEndCard {
+    fn default() -> Self {
+        Self { enabled: false, seconds: pt_end_seconds(), text: pt_end_text() }
+    }
+}
+
+fn pt_end_seconds() -> f64 {
+    3.0
+}
+fn pt_end_text() -> String {
+    "Xem tiếp Phần {phan_sau}".into()
+}
+
+/// Nền của thẻ tiêu đề.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct PartTitleBg {
+    /// "image" (ảnh dùng chung `part_title_image` / ảnh riêng phần) |
+    /// "blur_frame" (khung đầu của phần, làm mờ + tối) | "color".
+    #[serde(default = "pt_bg_kind")]
+    pub kind: String,
+    /// Màu nền khi kind = "color" (hex #RRGGBB).
+    #[serde(default = "pt_bg_color")]
+    pub color: String,
+}
+
+impl Default for PartTitleBg {
+    fn default() -> Self {
+        Self { kind: pt_bg_kind(), color: pt_bg_color() }
+    }
+}
+
+fn pt_bg_kind() -> String {
+    "image".into()
+}
+fn pt_bg_color() -> String {
+    "#000000".into()
+}
+
+/// Tuỳ chỉnh riêng một phần: tiêu đề và/hoặc ảnh nền riêng.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct PartTitlePart {
+    /// Số phần, 1-based.
+    pub index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Tham chiếu ảnh riêng: "part_image_<index>" (đúng tên field upload).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_ref: Option<String>,
+}
+
+/// M3: thẻ tiêu đề hiện ở `seconds` giây đầu của MỖI phần khi chia (≥ 2
+/// phần). Nền phủ kín khung (cover) theo preset; chữ dùng đúng bộ kiểu chữ
+/// overlay (options.text: font/cỡ/màu/viền/viết hoa), tự xuống dòng, nằm
+/// trong vùng an toàn, né watermark/phụ đề. Kiểu chữ không có trường riêng.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct PartTitleOptions {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Thời lượng thẻ (1–10 giây).
+    #[serde(default = "pt_seconds")]
+    pub seconds: f64,
+    /// Mờ vào/ra (0–1.5 giây).
+    #[serde(default = "pt_fade")]
+    pub fade: f64,
+    /// Vị trí chữ: trên / giữa / dưới.
+    #[serde(default = "pt_position")]
+    pub position: TextPosition,
+    /// Mẫu tiêu đề: {ten} {phan} {tong_phan} {phan_truoc} {phan_sau}
+    /// {tieu_de_phan} {phan_sau_tieu_de}.
+    #[serde(default = "pt_template")]
+    pub text_template: String,
+    #[serde(default)]
+    pub bg: PartTitleBg,
+    #[serde(default)]
+    pub end_card: PartTitleEndCard,
+    /// "off" (mặc định) | "first_cue": lấy câu phụ đề đầu của phần (từ SRT/
+    /// ASR), cắt ≤ 60 ký tự, làm {tieu_de_phan}; thiếu thì dùng mẫu.
+    #[serde(default)]
+    pub auto_titles: String,
+    /// Tuỳ chỉnh từng phần: tiêu đề / ảnh riêng.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub per_part: Vec<PartTitlePart>,
+}
+
+impl Default for PartTitleOptions {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            seconds: pt_seconds(),
+            fade: pt_fade(),
+            position: pt_position(),
+            text_template: pt_template(),
+            bg: Default::default(),
+            end_card: Default::default(),
+            auto_titles: String::new(),
+            per_part: Vec::new(),
+        }
+    }
+}
+
+fn pt_seconds() -> f64 {
+    3.0
+}
+fn pt_fade() -> f64 {
+    0.4
+}
+fn pt_position() -> TextPosition {
+    TextPosition::Middle
+}
+fn pt_template() -> String {
+    "{ten} — Phần {phan}/{tong_phan}".into()
+}
+
+impl PartTitleOptions {
+    /// Có thẻ nào để dựng không (khi chia ≥ 2 phần).
+    pub fn active(&self, total_parts: usize) -> bool {
+        self.enabled && total_parts >= 2
+    }
+
+    /// Kiểm tra khoảng + giá trị lạ (khi bật). Ảnh upload kiểm riêng ở
+    /// create_job (đọc được, đúng định dạng, ≤ 10 MB).
+    pub fn validate(&self) -> Result<(), String> {
+        if !self.enabled {
+            return Ok(());
+        }
+        if !(1.0..=10.0).contains(&self.seconds) {
+            return Err("Thời lượng thẻ tiêu đề phải từ 1 đến 10 giây.".into());
+        }
+        if !(0.0..=1.5).contains(&self.fade) {
+            return Err("Độ mờ vào/ra của thẻ tiêu đề phải từ 0 đến 1.5 giây.".into());
+        }
+        if !matches!(self.bg.kind.as_str(), "image" | "blur_frame" | "color") {
+            return Err("Nền thẻ tiêu đề chỉ nhận \"image\", \"blur_frame\" hoặc \"color\".".into());
+        }
+        if !matches!(self.auto_titles.as_str(), "" | "off" | "first_cue") {
+            return Err("Tiêu đề tự động chỉ nhận \"off\" hoặc \"first_cue\".".into());
+        }
+        if !(1.0..=10.0).contains(&self.end_card.seconds) {
+            return Err("Thời lượng thẻ kết phải từ 1 đến 10 giây.".into());
+        }
+        let hex = self.bg.color.trim().strip_prefix('#').unwrap_or(self.bg.color.trim());
+        if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err("Màu nền thẻ tiêu đề phải là hex #RRGGBB.".into());
+        }
+        let mut seen = std::collections::HashSet::new();
+        for p in &self.per_part {
+            if p.index == 0 {
+                return Err("Số phần trong tuỳ chỉnh thẻ phải ≥ 1.".into());
+            }
+            if !seen.insert(p.index) {
+                return Err(format!("Tuỳ chỉnh thẻ có số phần {} lặp lại.", p.index));
+            }
+            if let Some(r) = &p.image_ref {
+                let tail = r.strip_prefix("part_image_");
+                let ok = tail.is_some_and(|n| n.parse::<usize>().is_ok());
+                if !ok {
+                    return Err(format!(
+                        "Tham chiếu ảnh thẻ \"{r}\" không hợp lệ (phải là \"part_image_<số phần>\")."
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 /// C2: tuỳ chọn trộn nhạc nền + ducking + loudnorm (`mix` trong options).
 /// Nhạc nền là file upload riêng (field multipart `bgm`); struct này chỉ mô
 /// tả cách trộn nó với radio. Mặc định = "hợp lý" cho radio + nhạc nhẹ:
 /// nhạc nền 15%, ducking ngưỡng −26 dB / tỉ lệ 6 / attack 20 ms / release
 /// 400 ms (tắt), loudnorm I = −14 (tắt).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MixOptions {
     /// Âm lượng nhạc nền, % (0–100). 0 = có file nhưng làm im → không trộn.
     #[serde(default = "default_bgm_volume")]

@@ -87,6 +87,10 @@ import { sanitizeLocks } from "./auto.js";
       "opt-label-enable", "opt-label-size", "opt-label-color",
       // M2: video nền nối tiếp giữa các phần (bật mặc định).
       "opt-continuous-bg",
+      // M3: thẻ tiêu đề từng phần (bảng tiêu đề/ảnh riêng theo phiên, không lưu).
+      "opt-pt-enable", "opt-pt-seconds", "opt-pt-fade", "opt-pt-template",
+      "opt-pt-bg", "opt-pt-color", "opt-pt-auto", "opt-pt-end", "opt-pt-end-seconds",
+      "opt-pt-end-text", "opt-pt-thumb", "opt-pt-enable-basic", "opt-pt-template-basic",
       // K3: chiến lược chia + số phút mục tiêu.
       "split-strategy", "split-target-minutes",
       // Visualizer + thanh tiến độ (M4) + phạm vi thanh khi chia phần (M2)

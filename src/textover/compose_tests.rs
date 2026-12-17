@@ -108,6 +108,7 @@ fn compose_day_du_viz_tien_do_logo() {
         logo_prep: Some("[2:v]n[wm]".into()),
         logo_xy: Some(("a".into(), "b".into())),
         pre_scale: None,
+        part_card: None,
     };
     assert_eq!(
         compose_filter_complex(&spec),

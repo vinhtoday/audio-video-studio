@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 
-use super::{FrameCtx, drawtext_color};
+use super::{FrameCtx, PartCardStage, drawtext_color};
 
 // ---------------------------------------------------------------------------
 // Kết quả lắp overlay
@@ -77,6 +77,10 @@ pub struct OverlaySpec {
     /// Watermark logo: `[2:v]scale…[wm]` + toạ độ overlay.
     pub logo_prep: Option<String>,
     pub logo_xy: Option<(String, String)>,
+    /// M3: thẻ tiêu đề từng phần — stage chèn SAU nền (pre_scale), TRƯỚC
+    /// chữ/phụ đề/watermark (xem compose_filter_complex) nên không che
+    /// watermark.
+    pub part_card: Option<PartCardStage>,
 }
 
 impl OverlaySpec {
@@ -87,6 +91,7 @@ impl OverlaySpec {
             || self.viz_overlay.is_some()
             || self.progress.is_some()
             || self.logo_xy.is_some()
+            || self.part_card.is_some()
     }
 
     /// Pass cuối có cần thêm input logo (input thứ 3) không?
@@ -104,8 +109,32 @@ pub fn compose_filter_complex(spec: &OverlaySpec) -> String {
         g.push_str(pre);
         has_filter = true;
     }
+    // M3: thẻ tiêu đề từng phần — chèn NGAY SAU nền (pre_scale), TRƯỚC chữ
+    // overlay/phụ đề: thẻ nằm dưới mọi lớp chữ/hiệu ứng nên KHÔNG che
+    // watermark. blur_frame tách dòng chính trong graph của chính nó. Graph
+    // của thẻ kết thúc ở nhãn `[ptv]` — nhãn phải được TIÊU THỤ bởi chuỗi
+    // filter kế tiếp (chữ thẻ → chain) hoặc bằng `null` trước các stage.
+    let mut cur_label: Option<&'static str> = None;
+    if let Some(card) = &spec.part_card {
+        g.push_str(if has_filter { "[vpre];" } else { "null[vpre];" });
+        g.push_str(&card.graph);
+        cur_label = Some("[ptv]");
+        has_filter = true;
+    }
+    if let Some(card) = &spec.part_card {
+        if !card.texts.is_empty() {
+            // Nhãn nối THẲNG vào filter đầu tiên (không có dấu phẩy).
+            if let Some(l) = cur_label.take() {
+                g.push_str(l);
+            }
+            g.push_str(&card.texts);
+            has_filter = true;
+        }
+    }
     if !spec.chain.is_empty() {
-        if has_filter {
+        if let Some(l) = cur_label.take() {
+            g.push_str(l); // nhãn nối thẳng filter đầu của chain
+        } else if has_filter {
             g.push(',');
         }
         g.push_str(&spec.chain.join(","));
@@ -115,10 +144,17 @@ pub fn compose_filter_complex(spec: &OverlaySpec) -> String {
         + usize::from(spec.progress.is_some())
         + usize::from(spec.logo_xy.is_some());
     if stages == 0 {
+        if let Some(l) = cur_label.take() {
+            g.push_str(l);
+        }
         g.push_str("[vout]");
         return g;
     }
-    g.push_str(if has_filter { "[v0];" } else { "null[v0];" });
+    match cur_label.take() {
+        // Thẻ là stage cuối cùng có filter → nối nhãn bằng null filter.
+        Some(l) => g.push_str(&format!("{l}null[v0];")),
+        None => g.push_str(if has_filter { "[v0];" } else { "null[v0];" }),
+    }
 
     let mut cur = String::from("v0");
     let mut done = 0usize;

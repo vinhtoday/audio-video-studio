@@ -245,6 +245,12 @@
         c.continuousBg ? "phần sau nối đúng chỗ phần trước — như một video lặp liên tục bị cắt ra" : "hành vi cũ — bật lại ở Nâng cao",
         { group: "pg-split", control: "#opt-continuous-bg" });
     }
+    // M3: thẻ tiêu đề từng phần — chỉ nói khi thật có phần và đang bật.
+    if (c.splitMode === "split" && c.ptEnabled && over.some((t) => partsOf(t) > 1)) {
+      one("pt", `Thẻ tiêu đề: ${c.ptSeconds} giây đầu mỗi phần`,
+        "nền + chữ theo kiểu chữ overlay — phần cuối không có thẻ kết",
+        { group: "pt-advanced", control: "#opt-pt-enable" });
+    }
     const ft = fitTarget(c.targets);
     if (ft && c.video.w > 0 && c.video.h > 0) {
       const auto = decideFit(c.video.w, c.video.h, ft.w, ft.h);
