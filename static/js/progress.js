@@ -202,15 +202,26 @@ import { pokeAuto } from "./ui.js";
           discardPreviewJob(); // C3: bản xem thử lỗi → xoá job tạm
           state.busy = false;
           refreshExportButton();
+          pollQueue(); // 0.10: thẻ Hàng đợi vẽ lại ngay (nút Tiếp tục hiện < 1s)
           break;
         case "cancelled":
           finishPolling();
           renderChildren(data.children || [], true);
           $("progress-label").textContent = "Đã huỷ.";
-          toast("Đã huỷ job.", "info");
+          // 0.10: job huỷ mà đã có ≥ 1 phần xong → queue.js tự mở rộng thẻ
+          // Hàng đợi + toast "Đã huỷ — N/M phần xong" kèm nút "Tiếp tục" —
+          // không toast "Đã huỷ job." trùng lời nữa.
+          {
+            const resumable = results.some(
+              (r) => r.status === "cancelled"
+                && (r.children || []).some((c) => c && c.part && c.status === "done"),
+            );
+            if (!resumable) toast("Đã huỷ job.", "info");
+          }
           discardPreviewJob(); // C3: huỷ bản xem thử → xoá file tạm ngay
           state.busy = false;
           refreshExportButton();
+          pollQueue(); // 0.10: thẻ Hàng đợi vẽ lại ngay (nút Tiếp tục hiện < 1s)
           break;
       }
     } catch (err) {

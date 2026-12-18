@@ -134,6 +134,13 @@ import { etaSeconds, etaClock } from "./auto.js";
   // Job đã thấy ở trạng thái done — dùng phát hiện "job vừa xong" để nạp lại
   // kho video và thu gọn giới thiệu (job Tiếp tục/Thử lại xong ngoài luồng xuất).
   const seenDoneJobs = new Set();
+  // 0.10: job đang thấy ở trạng thái sống (queued/running) — để nhận ra khoảnh
+  // khắc nó VỪA dừng vì huỷ/lỗi (phát hiện chuyển trạng thái, không phải trạng
+  // thái tĩnh — trang mở ra khi job đã huỷ sẵn thì không toast lại).
+  const seenLiveJobs = new Set();
+  // Job đã mở rộng thẻ + toast "Đã huỷ/lỗi — N/M phần xong" cho đợt dừng này;
+  // job chạy lại (Tiếp tục/Thử lại) → xoá để đợt dừng sau được báo lại.
+  const announcedResumeJobs = new Set();
 
   // "▶ Tiếp tục các phần chưa xong" chỉ có nghĩa khi job bị HUỶ / LỖI có phần
   // đã XONG (≥ 1): những phần còn lại mới là "chưa xong". Chưa có phần nào
@@ -142,6 +149,30 @@ import { etaSeconds, etaClock } from "./auto.js";
   export function canResumeParts(j) {
     return !!j && (j.status === "cancelled" || j.status === "error")
       && (j.children || []).some((c) => c && c.part && c.status === "done");
+  }
+
+  /** Bấm "Tiếp tục các phần chưa xong" (nút trên thẻ job HOẶC nút trong
+   * toast "Đã huỷ — N/M phần xong"): POST /resume → theo dõi tiến độ job
+   * như một lần xuất (rvm:track-job) + vẽ lại thẻ. Trả về true khi đã xếp
+   * lại vào hàng đợi. */
+  export async function resumeJob(id) {
+    try {
+      const res = await fetch(`/api/jobs/${id}/resume`, { method: "POST" });
+      if (!res.ok) {
+        const d = await res.json().catch(() => null);
+        toast((d && d.error) || "Không làm được.", "err");
+        return false;
+      }
+      toast("Đã xếp lại job vào hàng đợi.", "info");
+      // K3: theo dõi tiến độ như job xuất — progress.js nghe sự kiện này và
+      // bật polling nếu đang rảnh.
+      window.dispatchEvent(new CustomEvent("rvm:track-job", { detail: { id } }));
+      pollQueue();
+      return true;
+    } catch {
+      toast("Không làm được.", "err");
+      return false;
+    }
   }
 
   // Thẻ job vừa được bấm nút Huỷ / Tiếp tục / Thử lại trong danh sách: id +
@@ -180,23 +211,49 @@ import { etaSeconds, etaClock } from "./auto.js";
         jobMaxProgress.delete(k);
       }
     }
+    // Job rời danh sách (xoá) → quên luôn mốc "đã thấy sống"/"đã báo".
+    for (const k of [...seenLiveJobs]) if (!ids.has(k)) seenLiveJobs.delete(k);
+    for (const k of [...announcedResumeJobs]) if (!ids.has(k)) announcedResumeJobs.delete(k);
     const newlyDone = (d.jobs || []).filter((j) => j.status === "done" && !seenDoneJobs.has(j.id));
     for (const j of d.jobs || []) {
       if (j.status === "done") seenDoneJobs.add(j.id);
       else seenDoneJobs.delete(j.id);
+    }
+    // 0.10: nhận ra job VỪA chuyển từ đang chạy → huỷ/lỗi khi đã có ≥ 1 phần
+    // xong: tự mở rộng thẻ Hàng đợi, cuộn tới job và toast "Đã huỷ — N/M phần
+    // xong" kèm nút "Tiếp tục" (nút không nằm trong phần đang thu gọn). Tính
+    // TRƯỚC guard focus để sự kiện không bị nuốt khi focus đang nằm trong
+    // danh sách; vẽ đợt này cũng được ép qua guard (thẻ job phải có nút ngay).
+    const resumableEvents = [];
+    for (const j of d.jobs || []) {
+      if (isLiveJob(j)) {
+        seenLiveJobs.add(j.id);
+        announcedResumeJobs.delete(j.id);
+        continue;
+      }
+      if (announcedResumeJobs.has(j.id) || !seenLiveJobs.has(j.id) || !canResumeParts(j)) continue;
+      const parts = (j.children || []).filter((c) => c && c.part);
+      resumableEvents.push({
+        id: j.id,
+        error: j.status === "error",
+        n: parts.filter((c) => c.status === "done").length,
+        m: parts.length,
+      });
+      announcedResumeJobs.add(j.id);
     }
     if (actedJob && (Date.now() - actedJob.at > ACTED_TTL_MS || !ids.has(actedJob.id))) actedJob = null;
     const acted = actedJob
       ? (d.jobs || []).find((j) => j.id === actedJob.id && j.status !== actedJob.from) || null
       : null;
     // Giữ focus cho người dùng bàn phím (nút Huỷ / Tiếp tục / Tải) — trừ đúng
-    // thẻ vừa được bấm nút mà trạng thái đã đổi (vẽ lại luôn) và thẻ đang giữ
-    // focus do ta trả về (thẻ đó, cùng các thẻ khác, phải cập nhật tiếp).
+    // thẻ vừa được bấm nút mà trạng thái đã đổi (vẽ lại luôn), thẻ đang giữ
+    // focus do ta trả về (thẻ đó, cùng các thẻ khác, phải cập nhật tiếp), và
+    // đợt vẽ có job vừa dừng huỷ/lỗi còn phần chưa xong (phải ra nút ngay).
     const activeEl = document.activeElement;
     const focusRow = list.contains(activeEl) ? activeEl.closest(".q-row") : null;
     const followed = followJob ? (d.jobs || []).find((j) => j.id === followJob) : null;
     const follow = !!(focusRow && followed && focusRow.dataset.id === followJob);
-    if (focusRow && !acted && !follow) {
+    if (focusRow && !acted && !follow && !resumableEvents.length) {
       if (newlyDone.length) scheduleQueueRefreshOnBlur();
       return;
     }
@@ -322,6 +379,23 @@ import { etaSeconds, etaClock } from "./auto.js";
       focusActedRow(followJob, true);
     }
     if (followJob && !isLiveJob((d.jobs || []).find((j) => j.id === followJob))) followJob = null;
+    // 0.10: job vừa dừng huỷ/lỗi còn phần chưa xong → tự MỞ RỘNG thẻ Hàng đợi
+    // (nút "Tiếp tục các phần chưa xong" không nằm trong phần thu gọn), cuộn
+    // tới đúng job đó, và toast kèm nút "Tiếp tục" (nút thứ hai luôn nhìn thấy
+    // được, dù người dùng đang ở đâu trên trang). Chỉ báo 1 lần cho mỗi đợt
+    // dừng — các vòng polling sau không toast lại.
+    for (const ev of resumableEvents) {
+      const card = $("card-queue");
+      if (card) card.open = true;
+      const row = list.querySelector(`.q-row[data-id="${CSS.escape(String(ev.id))}"]`);
+      if (row) row.scrollIntoView({ behavior: "smooth", block: "center" });
+      toast(
+        ev.error ? `Lỗi — ${ev.n}/${ev.m} phần xong` : `Đã huỷ — ${ev.n}/${ev.m} phần xong`,
+        "info",
+        9000,
+        [{ label: "Tiếp tục", onClick: () => resumeJob(ev.id) }],
+      );
+    }
     // Job vừa chuyển sang done (Tiếp tục/Thử lại ở thẻ Hàng đợi) → nạp lại
     // kho video + pokeAuto("exported") như khi xuất bình thường.
     if (newlyDone.length) {
@@ -381,6 +455,16 @@ import { etaSeconds, etaClock } from "./auto.js";
     if (method === "DELETE") b.classList.add("destructive");
     b.addEventListener("click", async () => {
       b.disabled = true;
+      // Nút "Tiếp tục các phần chưa xong" — dùng chung resumeJob() với nút
+      // Tiếp tục trong toast (cùng 1 đường POST /resume + theo dõi tiến độ).
+      if (o.resume) {
+        if (await resumeJob(o.track)) {
+          actedJob = { id: o.job, from: o.from || "", at: Date.now() };
+        } else {
+          b.disabled = false;
+        }
+        return;
+      }
       try {
         const res = await fetch(url, { method });
         if (!res.ok) {

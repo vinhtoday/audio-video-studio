@@ -89,8 +89,8 @@ pub(crate) use srt::srt_time;
 pub(crate) use run::is_cancelled;
 pub(crate) use run::{PresetError, run_final_pass, run_step, fail, fail_input};
 use filters::{
-    common_frame, danh_sach_phan, part_title_of, prepare_original_chain, render_audio_only, render_preset_from_chain,
-    render_preset_original,
+    common_frame, danh_sach_phan, part_title_full, part_title_of, prepare_original_chain, render_audio_only,
+    render_preset_from_chain, render_preset_original,
 };
 #[cfg(test)]
 use filters::output_filename;

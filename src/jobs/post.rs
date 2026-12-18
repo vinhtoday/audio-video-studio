@@ -341,10 +341,9 @@ pub(super) async fn generate_side_files(
     let credits_block = crate::caption::credits_block(&used);
     if options.caption.active() {
         let pnum = |n: usize| crate::naming::part_num(n, total.unwrap_or(n));
-        let tieu_de = part
-            .map(|p| crate::jobs::part_title_of(options, uploads, p))
-            .unwrap_or(None)
-            .unwrap_or_default();
+        // 0.10: {tieu_de_phan} LUÔN có giá trị — 3 mức ưu tiên (tiêu đề riêng
+        // → first_cue → mẫu thẻ đã thay biến) xem part_title_full.
+        let tieu_de = part.map(|p| crate::jobs::part_title_full(options, uploads, p)).unwrap_or_default();
         let vars = crate::caption::CaptionVars {
             ten: name_plan.stem.clone().unwrap_or_else(|| stem.clone()),
             kenh: options.watermark.channel_name.clone(),

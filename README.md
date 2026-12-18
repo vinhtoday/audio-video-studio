@@ -3,7 +3,7 @@
 **Ghép audio radio vào video và xuất đồng loạt cho mọi nền tảng — TikTok, Reels, YouTube Shorts, Facebook, Instagram, Threads, X — chỉ bằng 1 cú bấm.**
 
 [![CI](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/vinhtoday/audio-video-studio/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/release-0.9.4-6366f1)](https://github.com/vinhtoday/audio-video-studio/releases)
+[![Release](https://img.shields.io/badge/release-0.10.0-6366f1)](https://github.com/vinhtoday/audio-video-studio/releases)
 [![Downloads](https://img.shields.io/badge/tải-Windows%20%7C%20macOS%20%7C%20Linux-0ea5e9)](https://github.com/vinhtoday/audio-video-studio/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-334155)](LICENSE)
 
@@ -82,7 +82,7 @@ Kiểm tra máy đã sẵn sàng chưa (không tạo thư mục, không mở tr�
 ```
 
 ```text
-Radio Video Studio 0.9.4 — kiểm tra cài đặt
+Radio Video Studio 0.10.0 — kiểm tra cài đặt
 Hệ điều hành      : linux x86_64
 File chạy         : /opt/radio-video-studio/radio-video-merger
 ffmpeg           : /usr/bin/ffmpeg — ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
@@ -390,10 +390,10 @@ Gọi các route này trước khi gửi job để biết engine có đang chạ
 
 ```bash
 curl -s $BASE/api/health
-# {"ok":true,"version":"0.9.4","ffmpeg":true,"encoders":["libx264"],"queue":{"running":0,"queued":0,"max_parallel":1}}
+# {"ok":true,"version":"0.10.0","ffmpeg":true,"encoders":["libx264"],"queue":{"running":0,"queued":0,"max_parallel":1}}
 
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/version
-# {"name":"Radio Video Studio","version":"0.9.4"}
+# {"name":"Radio Video Studio","version":"0.10.0"}
 
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/capabilities
 curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/openapi.json | python3 -m json.tool > openapi.json
@@ -1106,7 +1106,7 @@ async function download(url) {
 ## 🧪 Kiểm thử
 
 ```bash
-cargo test --release   # 522 test (521 pass, 1 ignored; 0 warning)
+cargo test --release   # 526 test (525 pass, 1 ignored; 0 warning)
 cargo clippy --all-targets -- -D warnings   # CI: mọi cảnh báo = lỗi
 ```
 
@@ -1161,17 +1161,17 @@ chạy. Từ 0.9.0, `e2e_ui.py`, `e2e_v04.py`, `e2e_viz_wave.py`, `e2e_deep_*.py
 
 ## 🔄 Phát hành bản mới (GitHub Actions)
 
-**CI** (`.github/workflows/ci.yml`) chạy với mọi push lên `main` và mọi pull request: `cargo clippy --all-targets -- -D warnings` (mọi cảnh báo rustc/clippy đều FAIL), `cargo build --release --locked`, `cargo test --release --locked`, rồi chạy thử `--version` và `--check` trên binary vừa build — trên Ubuntu, Windows, macOS. Ngoài ra có 2 job **E2E backend thật** (media test tự sinh bằng ffmpeg, không phụ thuộc máy phát triển): ubuntu chạy `scripts/e2e_c3.py` + `scripts/e2e_c4.py` + `scripts/e2e_c5_relocate.py`, macOS chạy `scripts/e2e_c5_relocate.py` — mỗi job giới hạn 15 phút, có cache cargo.
+**CI** (`.github/workflows/ci.yml`) chạy với mọi push lên `main` và mọi pull request: `cargo clippy --all-targets -- -D warnings` (mọi cảnh báo rustc/clippy đều FAIL), `cargo build --release --locked`, `cargo test --release --locked`, rồi chạy thử `--version` và `--check` trên binary vừa build — trên Ubuntu, Windows, macOS. Ngoài ra có 2 job **E2E backend thật** (media test tự sinh bằng ffmpeg, không phụ thuộc máy phát triển): ubuntu chạy `scripts/e2e_c3.py` + `scripts/e2e_c4.py` + `scripts/e2e_c5_relocate.py` (trần 15 phút), macOS chạy `scripts/e2e_c5_relocate.py` (trần 30 phút — lần đầu cache cargo lạnh build ~10–14 phút), đều có cache cargo.
 
 **Phát hành** (`.github/workflows/release.yml`) — quy trình:
 
-1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), cập nhật badge + ghi chú bản mới vào mục **Lịch sử phiên bản** trong README (tài liệu dự án gồm README.md — tổng quan, kiến trúc, API, lịch sử phiên bản — và SETUP.md — cài đặt & vận hành; không còn file .md nào khác).
-2. Commit rồi đẩy tag trùng version: `git tag v0.9.4 && git push origin v0.9.4`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
-3. Workflow build `--release --locked` cho `linux-x64` (ubuntu-24.04), `windows-x64` (windows-2025), `macos-arm64` (macos-15), `macos-x64` (macos-15-intel); mỗi binary qua `--version` + `--check`. `scripts/package_release.sh` đóng gói zip/tar.gz (file chạy + `presets_config.json` + `README.md` + `LICENSE`); gói Linux được giải nén sang thư mục khác và chạy thử (`--check`, `GET /` so khớp `static/index.html`).
+1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), cập nhật badge + ghi chú bản mới vào mục **Lịch sử phiên bản** trong README và file `RELEASE-<version>.md` (tài liệu dự án gồm README.md — tổng quan, kiến trúc, API, lịch sử phiên bản; SETUP.md — cài đặt & vận hành; RELEASE-<version>.md — ghi chú phát hành; scripts/README.md — hướng dẫn script kiểm thử).
+2. Commit rồi đẩy tag trùng version: `git tag v0.10.0 && git push origin v0.10.0`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
+3. Workflow build `--release --locked` cho `linux-x64` (ubuntu-24.04), `windows-x64` (windows-2025), `macos-arm64` (macos-15), `macos-x64` (macos-15 — cross-compile `x86_64-apple-darwin`, chạy kiểm binary bằng Rosetta 2; Homebrew ngừng build bottle cho macOS Intel từ 9/2026 nên không dùng runner Intel nữa); mỗi binary qua `--version` + `--check`. `scripts/package_release.sh` đóng gói zip/tar.gz (file chạy + `presets_config.json` + `README.md` + `LICENSE`); gói Linux được giải nén sang thư mục khác và chạy thử (`--check`, `GET /` so khớp `static/index.html`).
 4. GitHub Release `v<version>` tạo với 4 gói + `SHA256SUMS.txt`; nội dung = lời dẫn tới mục *Lịch sử phiên bản* trong README + danh sách commit tự sinh.
-5. **Kiểm chứng chéo** (job `verify`): tải đúng 4 gói từ Release vừa tạo (không phải artifact nội bộ), đối chiếu SHA256 từng gói, kiểm mỗi gói đủ 4 file (`scripts/verify_release_assets.py`), rồi giải nén và chạy `--check` trên runner đúng nền tảng của từng gói — 4 nền tảng độc lập, fail sớm nếu gói hỏng.
+5. **Kiểm chứng chéo** (job `verify`): tải đúng 4 gói từ Release vừa tạo (không phải artifact nội bộ), đối chiếu SHA256 từng gói, kiểm mỗi gói đủ 4 file (`scripts/verify_release_assets.py`), rồi giải nén và chạy `--check` trên runner đúng nền tảng của từng gói — 3 job độc lập (linux, windows, macos), job macOS kiểm CẢ HAI gói arm64 (native) + x64 (Rosetta 2) trên runner ARM, fail sớm nếu gói hỏng.
 
-Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.9.4 linux-x64 tar.gz dist`.
+Chỉ thử build mà không phát hành: **Run workflow** (workflow_dispatch) — các gói nằm trong Artifacts `release-packages`. Toolchain pin ở `RUST_VERSION` trong cả hai workflow (hiện `1.100.1`) để kết quả "0 warning" ổn định giữa các lần chạy; nâng tại đó khi muốn kiểm với toolchain mới. Kiểm cú pháp workflow bằng `actionlint` (kèm shellcheck). Đóng gói thử ở máy Linux: `scripts/package_release.sh target/release/radio-video-merger 0.10.0 linux-x64 tar.gz dist`.
 
 ## 🤝 Đóng góp
 
@@ -1240,6 +1240,11 @@ MIT — xem [LICENSE](LICENSE).
 
 ## Lịch sử phiên bản
 
+- **Bản 0.10.0 (18/12) — Khoá hành vi chuẩn + nút Tiếp tục chủ động + CI macOS xanh** (chi tiết: `RELEASE-0.10.0.md`):
+  - **Nút "Tiếp tục các phần chưa xong" chủ động**: job bị huỷ/lỗi khi đã có ≥ 1 phần xong → app **tự mở rộng thẻ Hàng đợi**, **cuộn tới đúng job** và hiện toast **"Đã huỷ — N/M phần xong"** kèm nút **"Tiếp tục"** — nhìn thấy được ngay trong 1 giây, không nằm trong phần thu gọn; bấm nút trong toast hoặc trên thẻ job đều chạy nốt đúng phần còn thiếu (Playwright: kịch bản C4 mới trong `scripts/e2e_ui_front.py`, ngưỡng "hiện trong 1 giây" siết từ 1,5s cũ).
+  - **Caption `.txt`**: `{tieu_de_phan}` **luôn có giá trị** — 3 mức ưu tiên: tiêu đề riêng của phần (`part_title.per_part`) → tiêu đề tự động (first_cue) → chuỗi `text_template` của thẻ tiêu đề đã thay biến (mặc định `"{ten} — Phần {phan}/{tong_phan}"`); `{danh_sach_phan}` giờ MỌI dòng đều có dạng "Phần n/N — <tiêu đề>" (không còn dòng trơ "Phần n/N"); unit test cho đủ 3 mức + danh sách phần.
+  - **CI/Release macOS xanh**: Homebrew ngừng build bottle cho macOS Intel (9/2026) — job trên `macos-15-intel` từng compile ffmpeg + 17 dependency từ mã nguồn 75+ phút rồi bị huỷ vì timeout ("Cancelled after 20m"), job ARM bị "not acquired by Runner" do GitHub thiếu capacity. Sửa: build `macos-x64` cross-compile trên runner ARM + chạy kiểm bằng Rosetta 2; gộp 2 job `Kiểm chứng gói` macOS thành 1 (arm64 native + x64 Rosetta); job E2E macOS nâng trần 15 → 30 phút.
+  - Khôi phục **`scripts/README.md`** (script nào chạy trong CI, script nào chạy tay, thứ tự `make_media.py`); `e2e_ui_k3.py` / `e2e_m2_ui.py` / `e2e_m3_ui.py` tự tạo `e2e_media/` khi thiếu (gọi `make_media.py` + `ensure_media()`) — clone sạch chạy ngay không FileNotFoundError.
 - **Bản 0.9.4 (17/12) — Gộp tài liệu về đúng 2 file · rà soát 0.9.3**:
   - Tài liệu dự án gộp về **README.md** (tổng quan, kiến trúc, API đầy đủ, lịch sử) + **SETUP.md** (cài đặt & vận hành): gộp `docs/API.md` thành mục **API** trong README; gộp ghi chú kỹ thuật M2/M3 (`docs/REFACTOR_NOTES.md`) và nội dung RELEASE-0.9.2/0.9.3 vào Lịch sử phiên bản; rồi xoá 4 file đó. README bỏ trùng lặp với SETUP (bảng biến đầy đủ, bảng khắc phục sự cố, cài Windows từng bước) — mỗi nội dung chỉ nằm ở một nơi.
   - Test ràng buộc tài liệu API theo kịp: unit test `control.rs` và E2E `scripts/e2e_f2_api_doc.py` giờ đối chiếu **README.md** với server thật — mọi route của `openapi.json` phải có mặt trong README, mọi route README nhắc phải tồn tại, mọi khối `bash`/`python`/`js` trong README phải đúng cú pháp.

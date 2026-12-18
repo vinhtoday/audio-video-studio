@@ -2,7 +2,7 @@
 
 Tài liệu này là **hướng dẫn setup duy nhất** của dự án: cài bản chạy sẵn, cài FFmpeg, build từ source, cấu hình, kiểm tra, khắc phục sự cố và gỡ cài đặt. Tổng quan tính năng, kiến trúc, API và lịch sử phiên bản nằm trong [README.md](README.md).
 
-- Phiên bản tài liệu: **0.9.4**
+- Phiên bản tài liệu: **0.10.0**
 - Trang phát hành: <https://github.com/vinhtoday/audio-video-studio/releases/latest>
 - Repo: <https://github.com/vinhtoday/audio-video-studio>
 
@@ -221,19 +221,23 @@ Build mất vài phút lần đầu (tải dependency + LTO). Muốn build nhanh
 ### 5.2 Kiểm thử
 
 ```bash
-cargo test --release                 # 522 test (golden 449 vector lệnh ffmpeg)
+cargo test --release                 # 526 test (golden 449 vector lệnh ffmpeg)
 cargo clippy --all-targets -- -D warnings
 node scripts/auto_test.mjs           # test hàm thuần auto.js (không cần npm)
 python3 scripts/e2e_k3.py            # E2E K2/K3 (tự khởi server, cần ffmpeg)
 ```
 
 E2E tính năng theo bản (tự khởi server riêng, cần binary release + ffmpeg):
-`scripts/e2e_ui_front.py` (0.9.1 — giao diện Cơ bản), `scripts/e2e_m2_tiep_noi.py` /
-`scripts/e2e_m2_ui.py` (0.9.2 — nền nối tiếp), `scripts/e2e_m3_the_tieu_de.py` /
-`scripts/e2e_m3_ui.py` (0.9.3 — thẻ tiêu đề từng phần); các script UI cần
-`pip install playwright && playwright install chromium`.
+`scripts/e2e_ui_front.py` (0.9.1 + 0.10 — giao diện Cơ bản, nút Tiếp tục +
+toast), `scripts/e2e_m2_tiep_noi.py` / `scripts/e2e_m2_ui.py` (0.9.2 — nền
+nối tiếp), `scripts/e2e_m3_the_tieu_de.py` / `scripts/e2e_m3_ui.py` (0.9.3 —
+thẻ tiêu đề từng phần); các script UI cần
+`pip install playwright && playwright install chromium`. Danh sách đầy đủ
+(script nào chạy trong CI, script nào chạy tay, thứ tự `make_media.py`):
+`scripts/README.md`.
 
-E2E cần media mẫu trong `e2e_media/` (hoặc đặt `RVM_E2E_MEDIA`). Các script tự khởi server trên cổng riêng, không đụng app đang chạy.
+E2E cần media mẫu trong `e2e_media/` (hoặc đặt `RVM_E2E_MEDIA`) — các script
+UI tự sinh khi thiếu (gọi `scripts/make_media.py`), clone sạch chạy được ngay.
 
 ---
 
@@ -246,7 +250,7 @@ E2E cần media mẫu trong `e2e_media/` (hoặc đặt `RVM_E2E_MEDIA`). Các s
 Kết quả mong muốn:
 
 ```text
-Radio Video Studio 0.9.4 — kiểm tra cài đặt
+Radio Video Studio 0.10.0 — kiểm tra cài đặt
 Hệ điều hành      : linux x86_64
 ffmpeg           : /usr/bin/ffmpeg — ...
 ffprobe          : /usr/bin/ffprobe — ...
@@ -260,7 +264,7 @@ Nếu thiếu ffmpeg, app in đúng lệnh cài cho hệ điều hành và cách
 
 ```bash
 curl -s http://127.0.0.1:3000/api/health
-# {"encoders":["libx264"],"ffmpeg":true,"ok":true,"queue":{...},"version":"0.9.4"}
+# {"encoders":["libx264"],"ffmpeg":true,"ok":true,"queue":{...},"version":"0.10.0"}
 ```
 
 ---
@@ -327,7 +331,7 @@ Mẹo:
 ```bash
 # Build + đóng gói Linux (ví dụ)
 cargo build --release --locked
-scripts/package_release.sh target/release/radio-video-merger 0.9.4 linux-x64 tar.gz dist
+scripts/package_release.sh target/release/radio-video-merger 0.10.0 linux-x64 tar.gz dist
 
 # Kiểm workflow
 actionlint

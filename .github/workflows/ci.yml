@@ -141,7 +141,10 @@ jobs:
   e2e-macos:
     name: E2E backend (macos — C5)
     runs-on: macos-15
-    timeout-minutes: 15
+    # 30 phút: lần chạy đầu cache cargo lạnh (build + brew bottle ffmpeg
+    # ~10–14 phút) — 15 phút cũ làm job bị "Cancelled after 15m" dù job
+    # từng pass trong 3,4 phút khi có cache (xem lịch sử run 17/12).
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
 

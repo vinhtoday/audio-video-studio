@@ -16,9 +16,12 @@ trình duyệt MỚI (không localStorage), khung nhìn 1366×900:
  C. Nút "▶ Tiếp tục các phần chưa xong" hiện NGAY trên thẻ job vừa huỷ khi đã
     có ≥ 1 phần xong (bấm Huỷ ngay trong thẻ → focus còn trong danh sách);
     ẩn khi chưa có phần nào xong; bấm Tiếp tục → job xong đủ số phần.
+ D. (0.10) Huỷ khi thẻ Hàng đợi đang THU GỌN: tự mở rộng thẻ, cuộn tới đúng
+    job, toast "Đã huỷ — N/M phần xong" kèm nút "Tiếp tục" — tất cả trong
+    1 giây; bấm nút trong TOAST → job chạy nốt đủ số phần.
 
 Chạy: RVM_E2E_MEDIA=<thư mục media> python3 scripts/e2e_ui_front.py
-Tuỳ chọn: RVM_ONLY=A,B,C (mặc định cả ba).
+Tuỳ chọn: RVM_ONLY=A,B,C (mặc định cả ba; kịch bản D nằm trong mục C).
 """
 import json
 import math
@@ -32,6 +35,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from e2e_lib import MEDIA, Report  # noqa: E402  (RVM_E2E_MEDIA hoặc <repo>/e2e_media)
+import e2e_lib  # noqa: E402  (ensure_media/ensure_legacy_media)
 
 from playwright.sync_api import sync_playwright
 
@@ -147,6 +151,11 @@ def duration(path):
 
 
 def make_media():
+    # 0.10: TỰ TẠO e2e_media/ khi thiếu — gọi scripts/make_media.py (bộ legacy
+    # clip1.mp4/radio8s.mp3/gray.mp4…) rồi sinh đủ bộ media UI (v1.mp4, v2.mp4,
+    # a30s.wav…) để clone sạch không bị FileNotFoundError khi upload.
+    e2e_lib.ensure_legacy_media()
+    e2e_lib.ensure_media()
     if os.path.exists(f"{MEDIA}/radio_30phut.m4a"):
         global A30M
         A30M = f"{MEDIA}/radio_30phut.m4a"
@@ -577,7 +586,7 @@ def section_c(page, rep):
     in_list = page.evaluate("() => document.getElementById('queue-list').contains(document.activeElement)")
     page.wait_for_timeout(2500)  # để một vòng polling nữa chạy qua: nút phải vẫn ở đó
     still = page.is_visible(resume_sel)
-    rep.check(dt < 1.5, f"C1: nút 'Tiếp tục' hiện NGAY trên thẻ job vừa huỷ ({dt:.2f}s, không chờ vòng polling 1.5s)",
+    rep.check(dt < 1.0, f"C1: nút 'Tiếp tục' hiện NGAY trên thẻ job vừa huỷ ({dt:.2f}s < 1s, không chờ vòng polling 1.5s)",
               f"{dt:.2f}s")
     rep.check(in_list, "C1: nút hiện dù focus vẫn nằm trong danh sách (focus guard không nuốt lần vẽ)", "")
     rep.check(still, "C1: nút vẫn hiện sau các vòng polling tiếp theo", "")
@@ -671,7 +680,7 @@ def section_c(page, rep):
     t0 = time.time()
     page.wait_for_selector(resume3, state="visible", timeout=8000)
     dt = time.time() - t0
-    rep.check(dt < 1.5, f"C3: huỷ bằng nút Huỷ ở thẻ tiến độ → nút hiện ngay ({dt:.2f}s)", f"{dt:.2f}s")
+    rep.check(dt < 1.0, f"C3: huỷ bằng nút Huỷ ở thẻ tiến độ → nút hiện ngay ({dt:.2f}s < 1s)", f"{dt:.2f}s")
     page.locator(resume3).click()
     deadline = time.time() + 20
     while time.time() < deadline:
@@ -694,10 +703,83 @@ def section_c(page, rep):
     rep.check(ui_ok3 and not page.is_visible(resume3),
               "C3: thẻ ghi 'Xong ✓', nút Tiếp tục biến mất", page.inner_text(row_sel(jid3))[:80])
 
+    # ---- C4: huỷ khi thẻ Hàng đợi đang THU GỌN → tự mở rộng + cuộn tới job
+    # + toast "Đã huỷ — N/M phần xong" kèm nút Tiếp tục; bấm nút TRONG TOAST
+    # → job chạy nốt đủ số phần.
+    jid4 = start_job(page)
+    j4 = wait_parts(jid4, 1)
+    n_done4 = len(done_parts(j4))
+    total4 = len([c for c in (j4.get("children") or []) if c.get("part")])
+    # Thu gọn thẻ Hàng đợi + cuộn lên đầu trang (kịch bản tệ nhất: nút đang
+    # nằm trong phần đã thu gọn và ngoài màn hình). Toast của kịch bản C3
+    # (9 giây tuổi thọ) cũng bị dọn để chỉ đọc/bấm đúng toast C4.
+    if page.get_attribute("#card-queue", "open") is not None:
+        page.click("#card-queue .sec-title")
+        page.wait_for_timeout(300)
+    page.evaluate("() => document.getElementById('toast-root').replaceChildren()")
+    page.evaluate("window.scrollTo(0, 0)")
+    page.wait_for_timeout(200)
+    page.click("#btn-cancel")
+    t0 = time.time()
+    # Toast + nút Tiếp tục phải thấy được trong 1 giây (nút không nằm trong
+    # phần đang thu gọn vì thẻ tự mở rộng).
+    page.wait_for_selector("#toast-root .toast .t-btn:text-is('Tiếp tục')", state="visible", timeout=8000)
+    dt4 = time.time() - t0
+    toast_txt = page.inner_text("#toast-root .toast .t-msg")
+    # N có thể tăng nếu một phần nữa kịp xong giữa lúc chụp và lúc huỷ — chỉ
+    # cần đúng dạng "Đã huỷ — N/M phần xong", N ≥ 1 và M đúng tổng số phần.
+    m4 = re.fullmatch(r"Đã huỷ — (\d+)/(\d+) phần xong", toast_txt.strip())
+    rep.check(dt4 < 1.0, f"C4: toast + nút 'Tiếp tục' hiện trong 1 giây ({dt4:.2f}s)", f"{dt4:.2f}s")
+    rep.check(bool(m4) and int(m4.group(1)) >= n_done4 and int(m4.group(2)) == total4,
+              "C4: toast ghi đúng 'Đã huỷ — N/M phần xong' (N ≥ phần đã xong, M đúng tổng phần)",
+              toast_txt[:60])
+    rep.check(page.get_attribute("#card-queue", "open") is not None,
+              "C4: thẻ Hàng đợi TỰ MỞ RỘNG sau khi huỷ (nút không nằm trong phần thu gọn)", "")
+    # Thẻ job hiển thị trong khung nhìn (trang tự cuộn tới job) — dùng
+    # getBoundingClientRect (toạ độ viewport, không phải toạ độ trang) và
+    # chờ tới khi row thực sự nằm trong khung nhìn: cuộn mượt mất ~0,5s và
+    # các cục layout khác (thu gọn giới thiệu) có thể chạy ngay sau.
+    ui_ok4 = ui_wait(
+        page,
+        "(sel) => { const r = document.querySelector(sel); if (!r) return false;"
+        " const b = r.getBoundingClientRect(); return b.top < innerHeight && b.bottom > 0; }",
+        arg=row_sel(jid4),
+        timeout=4000,
+    )
+    sy = page.evaluate("window.scrollY")
+    rep.check(ui_ok4,
+              "C4: trang tự cuộn tới đúng job trong thẻ Hàng đợi",
+              f"scrollY={sy}")
+    # Toast "Đã huỷ job." chung không xuất hiện thêm (trùng lời).
+    rep.check(not page.locator("#toast-root .toast .t-msg", has_text="Đã huỷ job.").count(),
+              "C4: không còn toast 'Đã huỷ job.' trùng lời", "")
+    # Bấm nút Tiếp tục TRONG TOAST → job chạy nốt đủ số phần.
+    page.click("#toast-root .toast .t-btn:text-is('Tiếp tục')")
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        if (find_job(jid4) or {}).get("status") in ("queued", "running"):
+            break
+        page.wait_for_timeout(150)
+    j4r = find_job(jid4) or {}
+    rep.check(j4r.get("status") in ("queued", "running") and len(done_parts(j4r)) >= n_done4,
+              "C4: bấm Tiếp tục trong toast → job xếp lại hàng, phần đã xong được giữ",
+              f"{j4r.get('status')} · {len(done_parts(j4r))} phần xong")
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        j4r = find_job(jid4) or {}
+        if j4r.get("status") in ("done", "error", "cancelled"):
+            break
+        page.wait_for_timeout(500)
+    kids4 = j4r.get("children") or []
+    rep.check(j4r.get("status") == "done" and len(kids4) == n_parts
+              and all(c["status"] == "done" for c in kids4),
+              "C4: bấm nút trong toast → job hoàn tất đủ số phần",
+              f"{j4r.get('status')} · {len(kids4)} phần")
+
 
 def main():
     dur = make_media()
-    rep = Report("UI 0.9.1 frontend: định dạng thời lượng · chiều cao Cơ bản · nút Tiếp tục")
+    rep = Report("UI 0.9.1/0.10 frontend: định dạng thời lượng · chiều cao Cơ bản · nút Tiếp tục + toast")
     proc = start_server()
     console_errors = []
     try:

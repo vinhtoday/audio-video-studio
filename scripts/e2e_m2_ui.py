@@ -49,6 +49,24 @@ class Rep:
 rep = Rep()
 
 
+def reload_with_files(page):
+    """Tải lại trang rồi NẠP LẠI video/audio/preset/chia phần.
+
+    File input không sống sót qua reload (trình duyệt không khôi phục được
+    File object) — trước 0.10 script chỉ tải lại trang rồi đọc thẻ tóm tắt /
+    bấm Xuất → summary rỗng (mất [B]) và #btn-export disable kẹt 30 giây
+    (mất [C]). Nạp lại đủ bộ sau MỖI lần reload (toggle nền nối tiếp vẫn do
+    localStorage giữ — helper không đụng vào)."""
+    T.goto_home(page)
+    T.to_mode(page, "advanced")
+    page.set_input_files("#file-video", [T.VIDEO])
+    page.set_input_files("#file-audio", [T.A30S])
+    T.wait_audio_probed(page)
+    T.ensure_preset(page, "tiktok_9x16")
+    page.click("#split-mode [data-split='split']")
+    page.wait_for_timeout(1500)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     T.make_media()
@@ -56,12 +74,15 @@ def main():
     caught = {}
 
     def catch(route, key, fields):
-        """Bắt request, nhặt các trường JSON cần từ body multipart rồi cho đi tiếp."""
+        """Bắt request, nhặt các trường JSON cần từ body multipart rồi cho đi tiếp.
+
+        post_data_buffer là PROPERTY (bytes) — bản 0.9.2 gọi như hàm
+        `post_data_buffer()` nên luôn TypeError, `caught` rỗng và các kiểm
+        payload [C] tự đỏ."""
         try:
-            body = route.request.post_data_buffer()
+            body = route.request.post_data_buffer
             text = body.decode("utf-8", "replace")
             i = text.find('name="options"')
-            j = text.find('name="', i + 10)
             if i >= 0:
                 opts = json.loads(text[i:].split("\r\n\r\n", 1)[1].split("\r\n--", 1)[0])
                 caught[key] = opts
@@ -98,15 +119,13 @@ def main():
                       "có ghi chú giải thích dưới công tắc")
             # Lưu localStorage: đợi nhấn lưu cài đặt rồi tải lại trang.
             page.wait_for_timeout(1200)  # đợi debounce lưu cài đặt
-            T.goto_home(page)
-            T.to_mode(page, "advanced")
+            reload_with_files(page)
             rep.check(page.locator("#opt-continuous-bg").is_checked(),
                       "tải lại trang — vẫn BẬT (localStorage)")
             # Tắt rồi tải lại → nhớ trạng thái TẮT.
             page.uncheck("#opt-continuous-bg")
             page.wait_for_timeout(1200)  # đợi debounce lưu cài đặt
-            T.goto_home(page)
-            T.to_mode(page, "advanced")
+            reload_with_files(page)
             rep.check(not page.locator("#opt-continuous-bg").is_checked(),
                       "tắt công tắc → tải lại vẫn TẮT (localStorage)")
             page.check("#opt-continuous-bg")  # bật lại cho phần sau
@@ -140,8 +159,13 @@ def main():
             rep.check(oj.get("visuals", {}).get("progress_scope") in ("part", "overall"),
                       "/api/jobs gửi visuals.progress_scope",
                       str(oj.get("visuals", {}))[:80])
-            # Huỷ job vừa tạo cho sạch hàng đợi.
+            # Huỷ job vừa tạo cho sạch hàng đợi — mở thẻ Hàng đợi trước
+            # (trang vừa reload trong [A] nên thẻ đang thu gọn, nút Huỷ
+            # nằm trong phần đóng sẽ không bấm được).
             T.ui_wait(page, "() => document.querySelectorAll('#queue-list .q-row').length > 0")
+            if page.get_attribute("#card-queue", "open") is None:
+                page.click("#card-queue .sec-title")
+                page.wait_for_timeout(400)
             cancel = page.locator("#queue-list .q-btn", has_text="Huỷ")
             if cancel.count():
                 cancel.first.click()
@@ -188,6 +212,10 @@ def main():
 
             # ---------------- E. Ô phạm vi thanh tiến độ ----------------
             print("\n[E] Ô phạm vi thanh tiến độ")
+            # #opt-progress nằm trong tab "Âm lượng & ghép" (#tab-mix) — kích
+            # hoạt tab trước, không thì ô ẩn (display:none) và page.check kẹt.
+            page.click("#ovl-tabs .tab-btn[data-tab='mix']")
+            page.wait_for_timeout(300)
             scope = page.locator("#opt-progress-scope")
             rep.check(scope.count() == 1, "có ô 'Thanh tiến độ khi chia phần'")
             rep.check(scope.is_hidden(), "ẩn khi thanh tiến độ đang tắt")

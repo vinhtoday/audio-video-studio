@@ -501,13 +501,46 @@ pub(crate) fn part_title_of(options: &JobOptions, uploads: &Uploads, part: &Chil
         .filter(|s| !s.trim().is_empty())
 }
 
+/// 0.10: tiêu đề "đầy đủ" của một phần cho caption `.txt` — LUÔN có giá trị,
+/// theo đúng 3 mức ưu tiên:
+/// 1. tiêu đề riêng của phần (`part_title.per_part`);
+/// 2. tiêu đề tự động — câu phụ đề đầu của phần (`auto_titles = "first_cue"`);
+/// 3. chuỗi `part_title.text_template` của thẻ tiêu đề đã thay biến
+///    (mặc định `"{ten} — Phần {phan}/{tong_phan}"`) — đúng như chữ sẽ hiện
+///    trên thẻ khi không có tiêu đề nào. Mẫu thay xong ra rỗng (mẫu chỉ toàn
+///    `{tieu_de_phan}`) → dùng mẫu mặc định để không bao giờ rỗng.
+///
+/// Dùng cho biến `{tieu_de_phan}` của caption và mọi dòng `{danh_sach_phan}`.
+pub(crate) fn part_title_full(options: &JobOptions, uploads: &Uploads, part: &ChildPart) -> String {
+    if let Some(t) = part_title_of(options, uploads, part) {
+        return t;
+    }
+    let ten = options
+        .output_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| options.watermark.channel_name.trim())
+        .trim();
+    let ten = if ten.is_empty() { "Radio" } else { ten };
+    let filled =
+        crate::textover::fill_title_vars(&options.part_title.text_template, ten, part.index, part.total, "", "");
+    if filled.trim().is_empty() {
+        crate::textover::fill_title_vars("{ten} — Phần {phan}/{tong_phan}", ten, part.index, part.total, "", "")
+    } else {
+        filled
+    }
+}
+
 /// M3: danh sách "Phần n/N — tiêu đề" của các phần (mỗi dòng 1 phần, dán vào
-/// bình luận ghim được). Không chia phần → chuỗi rỗng.
+/// bình luận ghim được). 0.10: mọi dòng đều có tiêu đề (3 mức ưu tiên của
+/// [`part_title_full`]) — không còn dòng trơ "Phần n/N" khi phần đó không có
+/// tiêu đề riêng. Không chia phần → chuỗi rỗng.
 pub(crate) fn danh_sach_phan(options: &JobOptions, uploads: &Uploads, parts: &[ChildPart]) -> String {
     parts
         .iter()
         .map(|p| {
-            let tieu_de = part_title_of(options, uploads, p).unwrap_or_default();
+            let tieu_de = part_title_full(options, uploads, p);
             let n = crate::textover::pad_part(p.index, p.total);
             if tieu_de.is_empty() {
                 format!("Phần {n}/{}", p.total)

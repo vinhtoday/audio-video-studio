@@ -35,6 +35,9 @@ import sys
 import time
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import e2e_lib  # noqa: E402  (ensure_media/ensure_legacy_media cho make_media)
+
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -111,6 +114,11 @@ def start_server():
 
 
 def make_media():
+    # 0.10: TỰ TẠO e2e_media/ khi thiếu — gọi scripts/make_media.py (bộ legacy)
+    # và sinh đủ bộ media UI (v1.mp4, a30s.wav…) để clone sạch không bị
+    # FileNotFoundError khi page.set_input_files đọc file.
+    e2e_lib.ensure_legacy_media()
+    e2e_lib.ensure_media()
     # Audio 30 phút: giọng radio thật của bộ E2E nếu có, không thì tone 30 phút.
     global AUDIO_30M
     real = f"{MEDIA}/radio_30phut.m4a"

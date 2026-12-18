@@ -73,8 +73,14 @@ jobs:
           - name: macos-arm64
             os: macos-15
             target: aarch64-apple-darwin
+          # macos-x64 build + chạy binary bằng Rosetta 2 ngay trên runner ARM
+          # (cross-compile x86_64-apple-darwin). Homebrew NGƯNG build bottle
+          # cho macOS Intel (9/2026) → brew trên macos-15-intel phải compile
+          # ffmpeg + 17 dependency từ mã nguồn (75+ phút/job, kẹt tới timeout,
+          # verify job từng "Cancelled after 20m"). Runner ARM có sẵn Rosetta 2
+          # nên binary x86_64 vẫn chạy được --version/--check nguyên vẹn.
           - name: macos-x64
-            os: macos-15-intel
+            os: macos-15
             target: x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v5
@@ -225,7 +231,7 @@ jobs:
     needs: [prepare, release]
     if: needs.prepare.outputs.is_tag == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -233,15 +239,22 @@ jobs:
           - name: linux-x64
             os: ubuntu-24.04
             fmt: tar.gz
+            pkgs: linux-x64
           - name: windows-x64
             os: windows-2025
             fmt: zip
-          - name: macos-arm64
+            pkgs: windows-x64
+          # Gộp 2 job macOS cũ (arm64 + x64) thành 1 job trên runner ARM
+          # macos-15: gói arm64 chạy native, gói x64 chạy binary x86_64 qua
+          # Rosetta 2 (có sẵn trên runner ARM). Giảm một nửa số job chiếm
+          # runner ARM — GitHub từng thiếu capacity ARM khiến 2 job verify
+          # macOS "not acquired by Runner" cùng lúc (17/12); đồng thời tránh
+          # hẳn runner Intel (brew không còn bottle cho Intel → compile nguồn
+          # 75+ phút, vượt timeout verify).
+          - name: macos (arm64 + x64 Rosetta)
             os: macos-15
             fmt: tar.gz
-          - name: macos-x64
-            os: macos-15-intel
-            fmt: tar.gz
+            pkgs: macos-arm64,macos-x64
     steps:
       - uses: actions/checkout@v5
 
@@ -280,22 +293,25 @@ jobs:
         shell: bash
         run: python3 scripts/verify_release_assets.py dl "${{ needs.prepare.outputs.version }}"
 
-      - name: Giải nén gói của nền tảng này, chạy --check
+      - name: Giải nén từng gói của nền tảng này, chạy --check
         shell: bash
         run: |
           set -euo pipefail
           V="${{ needs.prepare.outputs.version }}"
-          PKG="radio-video-studio-${V}-${{ matrix.name }}"
-          rm -rf run && mkdir run
-          if [ "${{ matrix.fmt }}" = zip ]; then
-            # tar của Git-Bash trên Windows là GNU tar — KHÔNG đọc được zip
-            # (tar -xf zip → "not a tar archive", job verify windows-x64 từng
-            # đỏ vì vậy). Dùng zipfile của Python (python3 có sẵn trên runner).
-            python3 -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "dl/${PKG}.zip" run
-          else
-            tar -xzf "dl/${PKG}.tar.gz" -C run
-          fi
-          BIN="run/${PKG}/radio-video-merger"
-          case "${{ runner.os }}" in Windows) BIN="$BIN.exe" ;; esac
-          (cd "run/${PKG}" && ./"$(basename "$BIN")" --version)
-          (cd "run/${PKG}" && ./"$(basename "$BIN")" --check)
+          for NAME in $(echo "${{ matrix.pkgs }}" | tr ',' ' '); do
+            PKG="radio-video-studio-${V}-${NAME}"
+            rm -rf run && mkdir run
+            if [ "${{ matrix.fmt }}" = zip ]; then
+              # tar của Git-Bash trên Windows là GNU tar — KHÔNG đọc được zip
+              # (tar -xf zip → "not a tar archive", job verify windows-x64 từng
+              # đỏ vì vậy). Dùng zipfile của Python (python3 có sẵn trên runner).
+              python3 -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "dl/${PKG}.zip" run
+            else
+              tar -xzf "dl/${PKG}.tar.gz" -C run
+            fi
+            BIN="run/${PKG}/radio-video-merger"
+            case "${{ runner.os }}" in Windows) BIN="$BIN.exe" ;; esac
+            echo "== Kiểm chứng gói ${NAME} =="
+            (cd "run/${PKG}" && ./"$(basename "$BIN")" --version)
+            (cd "run/${PKG}" && ./"$(basename "$BIN")" --check)
+          done
