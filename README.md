@@ -1372,7 +1372,7 @@ API và tên trường (`/api/jobs`, `project.json`), hành vi render (test gold
 - **SSE** `GET /api/jobs/{id}/events`: đẩy trạng thái job theo sự kiện, keep-alive 15 s, đóng khi job xong.
 - **`callback_url`** (chỉ `http://localhost`/`127.0.0.1`): engine POST kết quả một lần khi job kết thúc,
   thử lại tối đa 3 lần, chờ tối đa 5 s mỗi lần.
-- **Tài liệu API** đầy đủ `docs/API.md` (mỗi ví dụ `curl` chạy được, đối chiếu bằng E2E) +
+- **Tài liệu API** đầy đủ (nguyên `docs/API.md` — từ 0.9.4 gộp thành mục **API** trong README; mỗi ví dụ `curl` chạy được, đối chiếu bằng E2E) +
   `GET /api/openapi.json` (OpenAPI 3.0, có unit test khớp route ↔ tài liệu).
 - Trần body JSON/multipart trả **413** rõ ràng; cảnh báo khi `RVM_HOST` đặt ngoài loopback.
 
