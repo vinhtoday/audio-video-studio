@@ -309,3 +309,35 @@ fn anh_the_rieng_duoc_kiem_tra_va_go_doc_lap() {
     assert_eq!(doc.validate(&dir).errors.len(), 3);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn go_file_dau_roi_them_khong_ghi_de_file_con_lai() {
+    let root = temp_dir("append-gap");
+    let dir = root.join("tap");
+    let media = dir.join(MEDIA_DIR);
+    let staging = root.join("staging");
+    let incoming = staging.join(MEDIA_DIR);
+    std::fs::create_dir_all(&media).unwrap();
+    std::fs::create_dir_all(&incoming).unwrap();
+    let mut doc = Project::new("Tập");
+    for n in [0, 1, 3] {
+        let name = format!("audio_{n:03}.wav");
+        std::fs::write(media.join(&name), [n]).unwrap();
+        doc.inputs.audios.push(InputFile::new(format!("{MEDIA_DIR}/{name}")));
+    }
+    let old = remove_target(&mut doc.inputs, &mut doc.options, "audio_000.wav").unwrap();
+    let mut fresh = Vec::new();
+    for n in [0, 1] {
+        let name = format!("audio_{n:03}.wav");
+        std::fs::write(incoming.join(&name), [10 + n]).unwrap();
+        fresh.push(InputFile::new(format!("{MEDIA_DIR}/{name}")));
+    }
+    let added = append_list(&incoming, &mut doc.inputs.audios, fresh, "audio_").unwrap();
+    commit_update(&root, "tap", &staging, &dir, &doc, &old, &added).unwrap();
+    let files = doc.inputs.audios.iter().map(|f| f.path.as_str()).collect::<Vec<_>>();
+    assert_eq!(files, ["media/audio_001.wav", "media/audio_003.wav", "media/audio_002.wav", "media/audio_004.wav"]);
+    for (file, expected) in files.iter().zip([1, 3, 10, 11]) {
+        assert_eq!(std::fs::read(dir.join(file)).unwrap(), [expected]);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

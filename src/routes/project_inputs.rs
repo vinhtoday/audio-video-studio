@@ -159,10 +159,20 @@ pub(super) fn append_list(
         std::fs::rename(&staged, &tmp).map_err(|e| format!("Đổi tên {}: {e}", staged.display()))?;
         staged_tmp.push((tmp, f.label, ext));
     }
-    // Bước 2 — đặt tên cuối cùng, đánh số tiếp sau file cũ.
+    // Sau khi gỡ một file ở giữa, độ dài danh sách không còn là số thứ
+    // tự trống. Giữ nguyên tên file còn dùng và bỏ qua mọi số đã cấp.
+    let occupied: std::collections::HashSet<usize> = existing.iter().filter_map(|file| {
+        Path::new(&file.path).file_stem()?.to_str()?.to_ascii_lowercase()
+            .strip_prefix(prefix)?.parse().ok()
+    }).collect();
+    let mut next = existing.len();
     let mut added = Vec::with_capacity(staged_tmp.len());
-    for (k, (tmp, label, ext)) in staged_tmp.into_iter().enumerate() {
-        let name = media_name(prefix, existing.len() + k, &ext);
+    for (tmp, label, ext) in staged_tmp {
+        while occupied.contains(&next) {
+            next += 1;
+        }
+        let name = media_name(prefix, next, &ext);
+        next += 1;
         std::fs::rename(&tmp, media.join(&name)).map_err(|e| format!("Đổi tên {}: {e}", tmp.display()))?;
         added.push(InputFile { path: format!("{MEDIA_DIR}/{name}"), label });
     }
