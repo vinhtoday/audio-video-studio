@@ -52,6 +52,7 @@ pub(super) fn extra_text<'a>(extra: &'a [(String, String)], key: &str) -> Option
 enum RemoveMatch {
     /// Cả vai trò (`videos`, `bgm`…).
     Role(&'static str),
+    PartImage(String),
     /// Một file trong vai trò danh sách; `Some(i)` = vị trí trong danh sách
     /// (cần để sửa chỉ số của `audio_trim` khi gỡ audio).
     File { list: &'static str, index: Option<usize> },
@@ -71,18 +72,14 @@ fn find_remove_target(inputs: &ProjectInputs, target: &str) -> Option<RemoveMatc
             return Some(RemoveMatch::File { list, index: Some(index) });
         }
     }
-    for (list, slot) in [("bgm", &inputs.bgm), ("subtitle", &inputs.subtitle), ("logo", &inputs.logo), ("font", &inputs.font)] {
+    for (list, slot) in [("bgm", &inputs.bgm), ("subtitle", &inputs.subtitle), ("logo", &inputs.logo), ("font", &inputs.font), ("part_title_image", &inputs.part_title_image)] {
         if slot.as_ref().is_some_and(is_target) {
             return Some(RemoveMatch::File { list, index: None });
         }
     }
-    // M3: gỡ ảnh thẻ riêng theo đúng khoá "part_image_<n>".
-    if let Some(f) = inputs.part_images.get(target) {
-        if is_target(f) {
-            return Some(RemoveMatch::File { list: "part_image", index: None });
-        }
-    }
-    None
+    inputs.part_images.iter()
+        .find(|(key, file)| key.as_str() == target || is_target(file))
+        .map(|(key, _)| RemoveMatch::PartImage(key.clone()))
 }
 
 /// Gỡ mục `remove` khỏi inputs (chưa xoá file trên đĩa — caller gom lại để
@@ -96,6 +93,7 @@ pub(super) fn remove_target(inputs: &mut ProjectInputs, options: &mut JobOptions
         )
     })?;
     Ok(match matched {
+        RemoveMatch::PartImage(key) => inputs.part_images.remove(&key).into_iter().collect(),
         RemoveMatch::Role(role) => {
             if role == "audios" {
                 options.audio_trim.clear();
@@ -113,11 +111,7 @@ pub(super) fn remove_target(inputs: &mut ProjectInputs, options: &mut JobOptions
                 }
                 vec![inputs.audios.remove(i)]
             }
-            ("part_image", None) => {
-                // Gỡ đúng ảnh của phần được nêu trong tên mục.
-                let key = Path::new(target).file_name().and_then(|n| n.to_str()).unwrap_or(target);
-                inputs.part_images.remove(key).into_iter().collect()
-            }
+            ("part_title_image", None) => inputs.part_title_image.take().into_iter().collect(),
             ("bgm", None) => inputs.bgm.take().into_iter().collect(),
             ("subtitle", None) => inputs.subtitle.take().into_iter().collect(),
             ("logo", None) => inputs.logo.take().into_iter().collect(),
@@ -333,11 +327,7 @@ pub(super) fn new_roles(inputs: &ProjectInputs) -> Vec<(&'static str, Vec<InputF
             roles.push((role, vec![f.clone()]));
         }
     }
-    if !inputs.part_images.is_empty() {
-        // Ảnh thẻ từng phần đi theo "part_image_<index>" — coi như file mới
-        // của vai trò dùng chung để API dự án copy đủ media.
-        roles.push(("part_title_image", inputs.part_images.values().cloned().collect()));
-    }
+    // Ảnh riêng được áp theo từng khoá trong apply_update, độc lập với ảnh chung.
     roles
 }
 
@@ -350,11 +340,7 @@ pub(super) fn take_role(inputs: &mut ProjectInputs, role: &str) -> Vec<InputFile
         "subtitle" => inputs.subtitle.take().into_iter().collect(),
         "logo" => inputs.logo.take().into_iter().collect(),
         "font" => inputs.font.take().into_iter().collect(),
-        "part_title_image" => {
-            let mut out = inputs.part_title_image.take().into_iter().collect::<Vec<_>>();
-            out.extend(std::mem::take(&mut inputs.part_images).into_values());
-            out
-        }
+        "part_title_image" => inputs.part_title_image.take().into_iter().collect(),
         _ => Vec::new(),
     }
 }

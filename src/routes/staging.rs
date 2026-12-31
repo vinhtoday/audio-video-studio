@@ -82,9 +82,7 @@ pub(crate) async fn spawn_export(
                 .map_err(|e| AppError::bad_request(format!("Không nhân bản input cho biến thể thứ {}: {e}", i + 1)))?
         };
         // C4: mỗi biến thể CHỈ dùng audio/video của nó (audio i × video i),
-        // trỏ tới file trong dir của chính biến thể đó (i = 0 → trùng dir
-        // cũ). File đã staging giữ tên bản staging (hai file gốc trùng tên
-        // thì bản thứ hai đã được đổi thành `_2`…), file upload giữ tên gốc.
+        // trỏ tới tên nội bộ trong thư mục của chính biến thể đó.
         let remap = |p: &PathBuf| -> PathBuf {
             dir.join(staged.get(p).unwrap_or(p).file_name().unwrap_or_default())
         };
@@ -274,9 +272,7 @@ fn request_in_dir(req: &JobRequest, dir: &std::path::Path) -> bool {
 }
 
 /// Chép (hard-link, lỗi thì copy) file đầu vào từ vị trí bất kỳ vào thư mục
-/// job. Tên file giữ nguyên; hai file gốc trùng tên (ở hai thư mục khác nhau)
-/// thì bản thứ hai thành `_2`, `_3`… Trả về request đã trỏ vào bản chép và
-/// bảng đường dẫn gốc → đường dẫn trong thư mục job.
+/// job. Tên nội bộ độc lập với tên nguồn, tên hiển thị ở lại trong request.
 async fn stage_request(
     req: &JobRequest,
     dir: &std::path::Path,
@@ -284,26 +280,10 @@ async fn stage_request(
     tokio::fs::create_dir_all(dir)
         .await
         .map_err(|e| format!("tạo thư mục job: {e}"))?;
-    let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut map: std::collections::HashMap<PathBuf, PathBuf> = std::collections::HashMap::new();
+    let mut map = std::collections::HashMap::new();
     let mut out = req.clone();
-    for p in out.video_paths.iter_mut().chain(out.audio_paths.iter_mut()) {
-        let src = p.clone();
-        *p = stage_file(&src, dir, &mut names, &mut map).await?;
-    }
-    for p in out
-        .uploads
-        .subtitle
-        .iter_mut()
-        .chain(out.uploads.logo.iter_mut())
-        .chain(out.uploads.bgm.iter_mut())
-    {
-        let src = p.clone();
-        *p = stage_file(&src, dir, &mut names, &mut map).await?;
-    }
-    for p in out.uploads.fonts.values_mut() {
-        let src = p.clone();
-        *p = stage_file(&src, dir, &mut names, &mut map).await?;
+    for path in out.video_paths.iter_mut().chain(&mut out.audio_paths).chain(out.uploads.paths_mut()) {
+        *path = stage_file(path, dir, &mut map).await?;
     }
     Ok((out, map))
 }
@@ -314,37 +294,26 @@ async fn stage_request(
 async fn stage_file(
     src: &std::path::Path,
     dir: &std::path::Path,
-    names: &mut std::collections::HashSet<String>,
     map: &mut std::collections::HashMap<PathBuf, PathBuf>,
 ) -> Result<PathBuf, String> {
     if let Some(done) = map.get(src) {
         return Ok(done.clone());
     }
-    let original = src
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "input".to_string());
-    let (stem, ext) = match original.rsplit_once('.') {
-        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
-        _ => (original.clone(), String::new()),
-    };
-    let mut name = original;
-    let mut n = 2u32;
-    while names.contains(&name) {
-        name = format!("{stem}_{n}{ext}");
-        n += 1;
-        if n > 10_000 {
-            name = format!("{stem}_{}{ext}", Uuid::new_v4().simple());
-            break;
-        }
+    // Không dùng basename của nguồn cho hard link. Các tên như audio_mix.wav
+    // hay tên output sẽ bị ffmpeg -y ghi đè hoặc bị nhận nhầm là cache.
+    let mut dst = dir.join(format!("input_{}", Uuid::new_v4().simple()));
+    if let Some(ext) = src.extension().and_then(|s| s.to_str())
+        .filter(|s| s.len() <= 16 && s.bytes().all(|c| c.is_ascii_alphanumeric()))
+    {
+        dst.set_extension(ext);
     }
-    let dst = dir.join(&name);
-    if std::fs::hard_link(src, &dst).is_err() {
-        tokio::fs::copy(src, &dst)
-            .await
-            .map_err(|e| format!("copy {}: {e}", src.display()))?;
+    if tokio::fs::hard_link(src, &dst).await.is_err() {
+        let mut input = tokio::fs::File::open(src).await.map_err(|e| format!("{}: {e}", src.display()))?;
+        let mut output = tokio::fs::OpenOptions::new().write(true).create_new(true)
+            .open(&dst).await.map_err(|e| format!("{}: {e}", dst.display()))?;
+        tokio::io::copy(&mut input, &mut output).await.map_err(|e| format!("copy {}: {e}", src.display()))?;
+        output.flush().await.map_err(|e| format!("{}: {e}", dst.display()))?;
     }
-    names.insert(name);
     map.insert(src.to_path_buf(), dst.clone());
     Ok(dst)
 }
@@ -543,4 +512,44 @@ pub(crate) async fn stream_to_file(
         .await
         .map_err(|e| AppError::internal(format!("Flush file tạm bị lỗi: {e}")))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn stage_isolates_source_names_and_remaps_every_attachment() {
+        let root = std::env::temp_dir().join(format!("stage-{}", Uuid::new_v4()));
+        let job = root.join("job");
+        let sibling = root.join("sibling");
+        std::fs::create_dir_all(&root).unwrap();
+        let radio = root.join("audio_mix.wav");
+        let card = root.join("ảnh.png");
+        std::fs::write(&radio, b"source").unwrap();
+        std::fs::write(&card, b"card").unwrap();
+        let req = JobRequest {
+            audio_paths: vec![radio.clone(), radio.clone()],
+            uploads: Uploads {
+                part_title_image: Some(card.clone()),
+                part_images: [(2, card)].into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (staged, map) = stage_request(&req, &job).await.unwrap();
+        assert_eq!(map.len(), 2);
+        assert_eq!(staged.input_paths().len(), 4);
+        assert!(request_in_dir(&staged, &job));
+        assert!(!job.join("audio_mix.wav").exists());
+        std::fs::write(job.join("audio_mix.wav"), b"mix").unwrap();
+        assert_eq!(std::fs::read(radio).unwrap(), b"source");
+        let mut copies = clone_inputs(&job, &sibling, &staged.uploads).await.unwrap();
+        std::fs::remove_dir_all(&job).unwrap();
+        for path in copies.paths_mut() {
+            assert!(path.starts_with(&sibling));
+            assert_eq!(std::fs::read(path).unwrap(), b"card");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

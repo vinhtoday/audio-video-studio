@@ -606,10 +606,9 @@ pub(super) async fn clone_inputs(
         }
     };
     let mut ups = uploads.clone();
-    ups.subtitle = ups.subtitle.as_deref().map(remap);
-    ups.logo = ups.logo.as_deref().map(remap);
-    ups.bgm = ups.bgm.as_deref().map(remap);
-    ups.fonts = ups.fonts.iter().map(|(k, p)| (k.clone(), remap(p))).collect();
+    for path in ups.paths_mut() {
+        *path = remap(path);
+    }
     Ok(ups)
 }
 

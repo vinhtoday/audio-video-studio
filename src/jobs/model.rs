@@ -34,6 +34,19 @@ pub struct Uploads {
     pub part_images: std::collections::BTreeMap<usize, PathBuf>,
 }
 
+impl Uploads {
+    /// Mọi bước đổi đường dẫn (staging, ghép biến thể, cập nhật dự án) phải
+    /// xử lý cùng một bộ tệp, kể cả ảnh thẻ của từng phần.
+    pub(crate) fn paths_mut(&mut self) -> impl Iterator<Item = &mut PathBuf> {
+        self.subtitle.iter_mut()
+            .chain(&mut self.logo)
+            .chain(&mut self.bgm)
+            .chain(&mut self.part_title_image)
+            .chain(self.part_images.values_mut())
+            .chain(self.fonts.values_mut())
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tuỳ chọn
 // ---------------------------------------------------------------------------
@@ -308,11 +321,12 @@ pub struct JobRequest {
 }
 
 impl JobRequest {
-    /// Mọi file đầu vào của request (video, audio, phụ đề, logo, nhạc nền, font).
+    /// Mọi file đầu vào của request (video, audio, phụ đề, logo, nhạc nền, font, ảnh thẻ).
     pub fn input_paths(&self) -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = self.video_paths.iter().chain(&self.audio_paths).cloned().collect();
         v.extend(self.uploads.subtitle.iter().chain(self.uploads.logo.iter()).chain(&self.uploads.bgm).cloned());
         v.extend(self.uploads.fonts.values().cloned());
+        v.extend(self.uploads.part_title_image.iter().chain(self.uploads.part_images.values()).cloned());
         v
     }
 }
