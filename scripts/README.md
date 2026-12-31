@@ -24,6 +24,7 @@ Thư mục đổi được bằng biến môi trường: `RVM_E2E_MEDIA` (bộ g
 
 | Script | Việc kiểm | Runner |
 | --- | --- | --- |
+| `e2e_batch.py` | CLI nhiều dự án, dừng/tiếp tục, trùng tên, LUFS, MP3 và MP4 | ubuntu-24.04 |
 | `e2e_c3.py` | Bản xem thử 10 giây + chọn encoder | ubuntu-24.04 |
 | `e2e_c4.py` | Chế độ ghép nhiều video + hàng đợi nhiều job | ubuntu-24.04 |
 | `e2e_c5_relocate.py` | Chép exe sang thư mục trống, chạy độc lập + gói phát hành | ubuntu-24.04, macos-15 |
