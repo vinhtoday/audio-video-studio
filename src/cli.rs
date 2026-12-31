@@ -1,4 +1,4 @@
-//! CLI headless — `radio-video-merger render|validate <project.json>`.
+//! CLI headless — `radio-video-merger render|batch|validate <project.json>`.
 //!
 //! Chạy ĐÚNG pipeline render của server (cùng hàm kiểm tra, lập kế hoạch và
 //! chạy job trong `routes`) nhưng không mở server, không cần trình duyệt và
@@ -11,6 +11,8 @@
 //!
 //! Mã thoát: 0 thành công · 1 lỗi đầu vào/không hợp lệ · 2 lỗi render/ffmpeg
 //! (hoặc thiếu chỗ trên đĩa) · 130 bị ngắt bằng Ctrl+C.
+
+mod batch;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -40,11 +42,16 @@ pub const EXIT_INTERRUPTED: i32 = 130;
 pub const USAGE: &str = "\
 Cách dùng:
   radio-video-merger render <project.json> [--out THƯ_MỤC] [--preset ID ...] [--json] [--quiet]
+  radio-video-merger batch <project.json> ... --out THƯ_MỤC [--preset ID ...] [--json] [--quiet]
+                          [--dry-run] [--fail-fast]
   radio-video-merger validate <project.json>
 
   render     Chạy pipeline render thật (không cần server, không ghi vào kho video).
              Output ra --out; mặc định là thư mục \"outputs\" của project.json,
              không có thì <thư mục chứa project.json>/out.
+  batch      Xuất lần lượt từng dự án vào cùng thư mục --out. Mặc định tiếp tục sau lỗi.
+  --dry-run  Kiểm tra dự án và luồng media, không xuất file (batch, có thể bỏ --out).
+  --fail-fast  Dừng sau dự án đầu tiên gặp lỗi (batch).
   validate   Chỉ kiểm tra project.json (phiên bản, file còn đủ, preset, tuỳ chọn)
              rồi in danh sách vấn đề — không render.
   --out      Thư mục nhận file output (ghi đè \"outputs\" của project.json).
@@ -70,15 +77,24 @@ pub enum Command {
         json: bool,
         quiet: bool,
     },
+    Batch {
+        projects: Vec<PathBuf>,
+        out: Option<PathBuf>,
+        presets: Vec<String>,
+        json: bool,
+        quiet: bool,
+        dry_run: bool,
+        fail_fast: bool,
+    },
     Validate { project: PathBuf },
     Help,
 }
 
 /// Phân tích tham số (thuần). `args` = mọi đối số sau tên chương trình,
-/// `args[0]` là lệnh (`render` / `validate`).
+/// `args[0]` là lệnh (render, batch, validate).
 pub fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Command, String> {
     let Some(cmd) = args.first() else {
-        return Err(format!("Thiếu lệnh (render hoặc validate).\n\n{USAGE}"));
+        return Err(format!("Thiếu lệnh (render, batch hoặc validate).\n\n{USAGE}"));
     };
     let rest = &args[1..];
     let mut positional: Vec<String> = Vec::new();
@@ -87,6 +103,8 @@ pub fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Command, String> {
     let mut json = false;
     let mut quiet = false;
     let mut help = false;
+    let mut dry_run = false;
+    let mut fail_fast = false;
     let mut i = 0;
     while i < rest.len() {
         let raw = rest[i].as_ref().trim();
@@ -94,31 +112,39 @@ pub fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Command, String> {
             Some((f, v)) => (f, Some(v.to_string())),
             None => (raw, None),
         };
+        if inline.is_some() && flag.starts_with('-') && !matches!(flag, "--out" | "--preset") {
+            return Err(format!("Tham số không hợp lệ: {raw}\n\n{USAGE}"));
+        }
         match flag {
             "--help" | "-h" => help = true,
+            "--dry-run" if cmd.as_ref() == "batch" => dry_run = true,
+            "--fail-fast" if cmd.as_ref() == "batch" => fail_fast = true,
             "--json" => json = true,
             "--quiet" | "-q" => quiet = true,
             "--out" | "--preset" => {
                 let value = match inline {
-                    Some(v) if !v.trim().is_empty() => v,
-                    _ => {
+                    Some(v) => Some(v),
+                    None => {
                         i += 1;
-                        rest.get(i)
-                            .map(|v| v.as_ref().trim().to_string())
-                            .filter(|v| !v.is_empty())
-                            .ok_or_else(|| format!("{flag} cần một giá trị.\n\n{USAGE}"))?
+                        rest.get(i).map(|v| v.as_ref().trim().to_string()).filter(|s| !s.starts_with('-'))
                     }
-                };
+                }
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| format!("{flag} cần một giá trị.\n\n{USAGE}"))?;
                 if flag == "--out" {
                     out = Some(value);
                 } else {
+                    if value.split(',').all(|v| v.trim().is_empty()) {
+                        return Err(format!("--preset cần ít nhất một ID.\n\n{USAGE}"));
+                    }
                     presets.extend(value.split(',').map(str::trim).filter(|p| !p.is_empty()).map(str::to_string));
                 }
             }
             other if other.starts_with('-') && other.len() > 1 => {
                 return Err(format!("Tham số không nhận ra: {other}\n\n{USAGE}"));
             }
-            other => positional.push(other.to_string()),
+            "" => return Err(format!("Đường dẫn rỗng.\n\n{USAGE}")),
+            _ => positional.push(raw.to_string()),
         }
         i += 1;
     }
@@ -144,6 +170,16 @@ pub fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Command, String> {
             json,
             quiet,
         }),
+        "batch" => {
+            if positional.is_empty() || (out.is_none() && !dry_run) {
+                return Err(format!("batch cần ít nhất một {PROJECT_FILE} và --out khi xuất.\n\n{USAGE}"));
+            }
+            Ok(Command::Batch {
+                projects: positional.into_iter().map(PathBuf::from).collect(),
+                out: out.map(PathBuf::from),
+                presets, json, quiet, dry_run, fail_fast,
+            })
+        }
         "validate" => {
             let render_only = [("--out", out.is_some()), ("--preset", !presets.is_empty()), ("--json", json), ("--quiet", quiet)]
                 .iter()
@@ -152,13 +188,13 @@ pub fn parse_args<S: AsRef<str>>(args: &[S]) -> Result<Command, String> {
                 .collect::<Vec<_>>();
             if !render_only.is_empty() {
                 return Err(format!(
-                    "Lệnh validate không nhận {} (chỉ dùng cho render).\n\n{USAGE}",
+                    "Lệnh validate không nhận {} (chỉ dùng cho render hoặc batch).\n\n{USAGE}",
                     render_only.join(", ")
                 ));
             }
             Ok(Command::Validate { project: one_file()? })
         }
-        other => Err(format!("Lệnh không nhận ra: {other} (dùng: render, validate).\n\n{USAGE}")),
+        other => Err(format!("Lệnh không nhận ra: {other} (dùng: render, batch, validate).\n\n{USAGE}")),
     }
 }
 
@@ -200,6 +236,8 @@ struct Out {
     quiet: bool,
     /// Số file đã xuất (dùng cho dòng tổng kết).
     outputs: usize,
+    /// Số thứ tự 1-based trong batch. Lệnh render giữ nguyên JSON cũ.
+    index: Option<usize>,
 }
 
 impl Out {
@@ -208,7 +246,13 @@ impl Out {
             self.outputs += 1;
         }
         if self.json {
-            println!("{}", serde_json::to_string(ev).unwrap_or_default());
+            if let Some(index) = self.index {
+                let mut value = serde_json::json!(ev);
+                value["index"] = index.into();
+                println!("{value}");
+            } else {
+                println!("{}", serde_json::to_string(ev).unwrap_or_default());
+            }
             return;
         }
         match ev {
@@ -292,17 +336,6 @@ async fn progress_percent(store: &JobStore, ids: &[Uuid]) -> Option<u32> {
     (count > 0).then(|| (total / count as f64).round().clamp(0.0, 100.0) as u32)
 }
 
-/// Mọi job đã kết thúc (xong / lỗi / đã huỷ)?
-async fn all_settled(store: &JobStore, ids: &[Uuid]) -> bool {
-    for id in ids {
-        match store.get_status(id).await {
-            Some(s) if matches!(s.status, JobStatus::Done | JobStatus::Error | JobStatus::Cancelled) => {}
-            _ => return false,
-        }
-    }
-    true
-}
-
 /// Hưởng hết sự kiện còn sót trong kênh (file cuối hoàn tất ngay trước khi job
 /// chuyển trạng thái kết thúc — không được bỏ sót dòng `output`).
 fn drain_events(rx: &mut tokio::sync::mpsc::UnboundedReceiver<JobEvent>, sink: &mut Out) {
@@ -311,214 +344,212 @@ fn drain_events(rx: &mut tokio::sync::mpsc::UnboundedReceiver<JobEvent>, sink: &
     }
 }
 
-/// Nhận Ctrl+C: huỷ mọi job (ffmpeg của job bị kill ngay qua token), chờ
-/// pipeline dọn dừng (tối đa 10 s — Ctrl+C lần nữa để bỏ chờ) rồi kill hết
-/// nếu còn process nào dính lại.
-async fn stop_all(store: &JobStore, ids: &[Uuid]) {
-    for id in ids {
-        store.cancel(id).await;
-    }
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    let mut poll = tokio::time::interval(Duration::from_millis(100));
-    loop {
-        if all_settled(store, ids).await {
-            break;
-        }
-        tokio::select! {
-            _ = tokio::time::sleep_until(deadline) => break,
-            _ = tokio::signal::ctrl_c() => break,
-            _ = poll.tick() => {}
-        }
-    }
-    store.kill_all().await;
-    // Cho các task pipeline kịp thả file sau khi ffmpeg chết rồi mới xoá thư mục tạm.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+/// Dùng chung kết quả dò encoder và preset cho cả lô. Mỗi dự án có
+/// JobStore riêng nên không giữ lại hàng đợi và payload của dự án trước.
+struct Session {
+    registry: Registry,
+    encoders: tokio::sync::OnceCell<Result<Vec<VideoEncoder>, String>>,
+    stop: CancellationToken,
+    tmp: Option<PathBuf>,
 }
 
-// ---------------------------------------------------------------------------
-// render
-// ---------------------------------------------------------------------------
+impl Session {
+    fn new(quiet: bool) -> Self {
+        init_tracing(quiet);
+        let stop = CancellationToken::new();
+        tokio::spawn({
+            let stop = stop.clone();
+            async move {
+                if tokio::signal::ctrl_c().await.is_ok() {
+                    stop.cancel();
+                }
+            }
+        });
+        Self { registry: load_registry(), encoders: Default::default(), stop, tmp: None }
+    }
 
-/// Chạy đúng các bước của `POST /api/jobs` trên đầu vào dựng từ project.json:
-/// kiểm tra → chỗ trên đĩa → lập kế hoạch → tạo job → theo dõi tới khi xong.
-/// `tmp` = thư mục dữ liệu tạm (đã tạo); `out_dir` = nơi nhận output.
-/// Trả về (mã thoát, có bị ngắt bằng Ctrl+C không).
+    /// datadir dùng OnceLock. Chốt một lần cho cả lô, luôn cùng ổ với --out.
+    async fn workspace(&mut self, out: &Path) -> Result<(), String> {
+        let tmp = match self.tmp.as_ref() {
+            Some(path) => path,
+            None => {
+                let tmp = out.join(format!(".rvm-cli-{}", Uuid::new_v4().simple()));
+                if !crate::datadir::override_data_dir(&tmp) {
+                    return Err("Không chuyển được thư mục dữ liệu sang thư mục tạm.".into());
+                }
+                self.tmp.insert(tmp)
+            }
+        };
+        tokio::fs::create_dir_all(tmp).await
+            .map_err(|e| format!("Không tạo được thư mục tạm trong {}: {e}", out.display()))
+    }
+
+    async fn cleanup(&self) {
+        if let Some(tmp) = &self.tmp {
+            routes::cleanup_dir(tmp).await;
+        }
+    }
+}
+
+/// Kiểm tra và chạy đúng đường xuất của API, hoặc chỉ lập kế hoạch khi dry-run.
 async fn run_jobs(
     sink: &mut Out,
     req: &JobRequest,
     out_dir: &Path,
-    tmp: &Path,
-    encoders: Vec<VideoEncoder>,
-    registry: Registry,
-) -> (i32, bool) {
-    // Từ đây workspace/ và settings.json của lần chạy này nằm trong thư mục tạm.
-    if !crate::datadir::override_data_dir(tmp) {
-        return (render_fail(sink, "Không chuyển được thư mục dữ liệu sang thư mục tạm — dừng để không đụng kho video."), false);
+    session: &mut Session,
+    dry_run: bool,
+) -> i32 {
+    // FFprobe và dò encoder có thể tạo fonts.conf. Phải chốt datadir TRƯỚC
+    // lần probe đầu tiên, kể cả chạy thử và các dự án có trim hoặc nhạc nền.
+    let base = if dry_run { std::env::temp_dir() } else { out_dir.to_owned() };
+    if let Err(msg) = session.workspace(&base).await {
+        return render_fail(sink, &msg);
     }
+    let encoders = session.encoders.get_or_init(|| async {
+        ffmpeg::ensure_bins()?;
+        Ok(encoder::detect_available(ffmpeg::ffmpeg_bin()).await)
+    }).await;
+    let encoders = match encoders {
+        Ok(v) => v.clone(),
+        Err(msg) => return render_fail(sink, msg),
+    };
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<JobEvent>();
-    // KHÔNG gắn settings → run_job không dọn/ghi kho video của app.
-    let store = JobStore::new().with_encoders(encoders).with_output_dir(out_dir.to_path_buf(), tx);
-    let state = AppState { store: store.clone(), registry, settings: SettingsStore::load() };
-
-    // Ctrl+C: cài trình lắng nghe NGAY — từ đây SIGINT không giết tiến trình
-    // nữa mà đi vào luồng dọn dẹp bên dưới (kill ffmpeg, xoá thư mục tạm).
-    let stop = CancellationToken::new();
-    tokio::spawn({
-        let stop = stop.clone();
-        async move {
-            if tokio::signal::ctrl_c().await.is_ok() {
-                stop.cancel();
-            }
-        }
-    });
-
+    let store = JobStore::new().with_encoders(encoders).with_output_dir(out_dir.to_owned(), tx);
     let job_id = Uuid::new_v4();
     let checked = match routes::check_request(&store, req).await {
         Ok(c) => c,
-        Err(e) => return (input_fail(sink, &e.to_string()), false),
+        Err(e) => return input_fail(sink, &e.to_string()),
     };
-    if let Err(e) = routes::check_disk_space(req, &checked.options, out_dir).await {
-        return (render_fail(sink, &e.to_string()), false);
-    }
-    let plan = match routes::plan_export(&state.registry, checked, req) {
+    let plan = match routes::plan_export(&session.registry, checked, req) {
         Ok(p) => p,
-        Err(e) => return (input_fail(sink, &e.to_string()), false),
+        Err(e) => return input_fail(sink, &e.to_string()),
     };
-    let ids = match routes::spawn_export(&state, job_id, req, plan).await {
-        Ok(ids) => ids,
-        Err(e) => return (render_fail(sink, &e.to_string()), false),
+    if dry_run {
+        return batch::preflight(sink, req, &plan).await;
+    }
+    if let Err(e) = routes::check_disk_space(req, &plan.options, out_dir).await {
+        return render_fail(sink, &e.to_string());
+    }
+    if session.stop.is_cancelled() {
+        sink.event(&JobEvent::Error { message: "Đã dừng vì nhận Ctrl+C.".into() });
+        return EXIT_INTERRUPTED;
+    }
+    let state = AppState {
+        store: store.clone(), registry: session.registry.clone(), settings: SettingsStore::load(),
+    };
+    let (ids, mut tasks) = match routes::spawn_export(&state, job_id, req, plan).await {
+        Ok(result) => result,
+        Err(e) => return render_fail(sink, &e.to_string()),
     };
 
     // Vòng theo dõi: sự kiện `output` đến từ store; `progress` tự dựng từ
     // trạng thái job mỗi 200 ms, chỉ phát khi số % đổi. Khi còn job chưa xong
     // tiến trình tối đa 99 — dòng 100 luôn là dòng kế cuối, ngay trước `done`.
-    let mut last: Option<u32> = None;
-    let mut interrupted = false;
-    let mut rx_open = true;
+    let mut last = 0;
+    sink.event(&JobEvent::Progress { percent: 0 });
+    let mut code = EXIT_OK;
     let mut tick = tokio::time::interval(Duration::from_millis(200));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
+    while !tasks.is_empty() {
         tokio::select! {
-            _ = stop.cancelled() => {
-                interrupted = true;
-                break;
-            }
-            ev = rx.recv(), if rx_open => match ev {
-                Some(ev) => sink.event(&ev),
-                None => rx_open = false,
-            },
-            _ = tick.tick() => {
-                if all_settled(&store, &ids).await {
-                    break;
+            _ = session.stop.cancelled() => break,
+            Some(ev) = rx.recv() => sink.event(&ev),
+            result = tasks.join_next() => {
+                if let Some(Err(e)) = result {
+                    code = render_fail(sink, &format!("Task render lỗi: {e}"));
                 }
+            }
+            _ = tick.tick() => {
                 let percent = progress_percent(&store, &ids).await.unwrap_or(0).min(99);
-                if last != Some(percent) {
-                    last = Some(percent);
+                if percent > last {
+                    last = percent;
                     sink.event(&JobEvent::Progress { percent });
                 }
             }
         }
     }
 
-    if interrupted {
-        stop_all(&store, &ids).await;
+    if session.stop.is_cancelled() {
+        for id in &ids {
+            store.cancel(id).await;
+        }
+        tokio::select! {
+            _ = async { while tasks.join_next().await.is_some() {} } => {}
+            _ = tokio::time::sleep(Duration::from_secs(10)) => tasks.shutdown().await,
+            _ = tokio::signal::ctrl_c() => tasks.shutdown().await,
+        }
+        drain_events(&mut rx, sink);
         let kept = if sink.outputs == 0 {
             String::new()
         } else {
             format!(" {} file đã xuất xong được giữ lại.", sink.outputs)
         };
         sink.event(&JobEvent::Error {
-            message: format!("Đã dừng vì nhận Ctrl+C — ffmpeg đã bị dừng, thư mục tạm đã được dọn.{kept}"),
+            message: format!("Đã dừng vì nhận Ctrl+C.{kept}"),
         });
-        return (EXIT_INTERRUPTED, true);
+        return EXIT_INTERRUPTED;
     }
 
     drain_events(&mut rx, sink);
-    let mut code = EXIT_OK;
     for id in &ids {
-        let Some(status) = store.get_status(id).await else { continue };
+        let Some(status) = store.get_status(id).await else {
+            return render_fail(sink, "Không tìm thấy kết quả job.");
+        };
         match status.status {
-            JobStatus::Done => {}
-            JobStatus::Error => {
-                let message = status.error.clone().unwrap_or_else(|| "Job lỗi không rõ nguyên nhân.".to_string());
-                code = if store.error_kind(id).await == Some(JobErrorKind::Input) {
-                    input_fail(sink, &message)
+            JobStatus::Done if status.done_count == status.total_count => {}
+            JobStatus::Done | JobStatus::Error => {
+                // UI cho phép tải những phần đã xong. Script vẫn cần biết
+                // còn preset lỗi, kể cả khi trạng thái chung là Done.
+                let message = status.error.as_deref()
+                    .or_else(|| status.children.iter().find_map(|c| c.error.as_deref()))
+                    .unwrap_or("Job chưa xuất đủ file.");
+                let failure = if store.error_kind(id).await == Some(JobErrorKind::Input) {
+                    input_fail(sink, message)
                 } else {
-                    render_fail(sink, &message)
+                    render_fail(sink, message)
                 };
+                code = code.max(failure);
             }
-            other => {
-                code = render_fail(sink, &format!("Job \"{}\" kết thúc ở trạng thái {other:?}.", status.label));
-            }
+            other => code = render_fail(sink, &format!("Job \"{}\" kết thúc ở trạng thái {other:?}.", status.label)),
         }
     }
-    if code != EXIT_OK {
-        return (code, false);
-    }
-    if last != Some(100) {
+    if code == EXIT_OK {
         sink.event(&JobEvent::Progress { percent: 100 });
+        sink.event(&JobEvent::Done);
     }
-    sink.event(&JobEvent::Done);
-    (EXIT_OK, false)
+    code
 }
 
-/// `radio-video-merger render <project.json>` — render không server, không
-/// trình duyệt, không ghi kho video; output ra `--out` (mặc định theo dự án).
-async fn render(project: &Path, out_override: Option<PathBuf>, presets: &[String], json: bool, quiet: bool) -> i32 {
-    let mut sink = Out { json, quiet, outputs: 0 };
-    init_tracing(quiet);
-
-    let (root, mut doc, mut warnings) = match load_project(project) {
+/// Nạp một dự án, áp tuỳ chọn chung và dọn workspace trước dự án tiếp theo.
+async fn render_project(
+    session: &mut Session,
+    sink: &mut Out,
+    project: &Path,
+    out_override: Option<&Path>,
+    presets: &[String],
+    dry_run: bool,
+) -> i32 {
+    let (root, mut doc, warnings) = match load_project(project) {
         Ok(v) => v,
-        Err(msg) => return input_fail(&mut sink, &msg),
+        Err(msg) => return input_fail(sink, &msg),
     };
     apply_presets(&mut doc, presets);
-
-    // Kiểm tra cấu trúc + file còn đủ trước (rẻ, không cần ffmpeg).
     let issues = doc.validate(&root);
-    warnings.extend(issues.warnings);
-    for w in &warnings {
-        eprintln!("CẢNH BÁO: {w}");
+    for w in warnings.iter().chain(&issues.warnings) {
+        eprintln!("CẢNH BÁO: {} — {w}", project.display());
     }
     if !issues.errors.is_empty() {
-        let mut code = EXIT_INPUT;
         for e in &issues.errors {
-            code = input_fail(&mut sink, e);
+            input_fail(sink, e);
         }
-        return code;
+        return EXIT_INPUT;
     }
 
-    // Thư mục output: `--out` ghi đè "outputs" của dự án; mặc định <dự án>/out.
-    let out_dir = match out_override {
-        Some(dir) => absolute(&dir),
-        None => absolute(&doc.output_dir(&root)),
-    };
-    // Thư mục dữ liệu tạm nằm CÙNG Ổ với thư mục output (output chỉ cần đổi
-    // tên khỏi workspace) và luôn bị xoá khi thoát, kể cả khi lỗi hay bị ngắt.
-    let tmp = out_dir.join(format!(".rvm-cli-{}", Uuid::new_v4().simple()));
-    if let Err(e) = tokio::fs::create_dir_all(&tmp).await {
-        return render_fail(&mut sink, &format!("Không tạo được thư mục output {}: {e}", out_dir.display()));
-    }
-
-    let code = match ffmpeg::ensure_bins() {
-        Ok(()) => {
-            let encoders = encoder::detect_available(ffmpeg::ffmpeg_bin()).await;
-            let registry = load_registry();
-            let req = doc.to_job_request(&root);
-            run_jobs(&mut sink, &req, &out_dir, &tmp, encoders, registry).await
-        }
-        // Máy không có ffmpeg (và không tải được): lỗi môi trường render, không
-        // phải lỗi của project.json → mã 2.
-        Err(msg) => (render_fail(&mut sink, &msg), false),
-    };
-    let (code, interrupted) = code;
-
-    if let Err(e) = tokio::fs::remove_dir_all(&tmp).await {
-        if e.kind() != std::io::ErrorKind::NotFound {
-            tracing::warn!("Không dọn được thư mục tạm {}: {e}", tmp.display());
-        }
-    }
-    if !json && !quiet && !interrupted && code == EXIT_OK {
+    let out_dir = out_override.map(absolute).unwrap_or_else(|| doc.output_dir(&root));
+    let req = doc.to_job_request(&root);
+    let code = run_jobs(sink, &req, &out_dir, session, dry_run).await;
+    session.cleanup().await;
+    if !sink.json && !sink.quiet && code == EXIT_OK && !dry_run {
         println!("Hoàn tất: {} file trong {}", sink.outputs, out_dir.display());
     }
     code
@@ -605,7 +636,7 @@ async fn validate(project: &Path) -> i32 {
 }
 
 /// Điểm vào của CLI headless: `args` = đối số dòng lệnh sau tên chương trình
-/// (`args[0]` là `render` hoặc `validate`). Trả về mã thoát của tiến trình.
+/// (`args[0]` là render, batch hoặc validate). Trả về mã thoát của tiến trình.
 pub async fn run<S: AsRef<str>>(args: &[S]) -> i32 {
     let command = match parse_args(args) {
         Ok(command) => command,
@@ -620,7 +651,12 @@ pub async fn run<S: AsRef<str>>(args: &[S]) -> i32 {
             EXIT_OK
         }
         Command::Render { project, out, presets, json, quiet } => {
-            render(&project, out, &presets, json, quiet).await
+            let mut session = Session::new(quiet);
+            let mut sink = Out { json, quiet, outputs: 0, index: None };
+            render_project(&mut session, &mut sink, &project, out.as_deref(), &presets, false).await
+        }
+        Command::Batch { projects, out, presets, json, quiet, dry_run, fail_fast } => {
+            batch::run(projects, out, presets, json, quiet, dry_run, fail_fast).await
         }
         Command::Validate { project } => validate(&project).await,
     }

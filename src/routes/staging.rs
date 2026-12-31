@@ -42,7 +42,7 @@ pub(crate) async fn spawn_export(
     job_id: Uuid,
     req: &JobRequest,
     plan: ExportPlan,
-) -> AppResult<Vec<Uuid>> {
+) -> AppResult<(Vec<Uuid>, tokio::task::JoinSet<()>)> {
     let ExportPlan { options, mode, chosen, children, variants, merge_notes, fast_mode_note: _ } =
         plan;
     let dir0 = job_dir_abs(&job_id);
@@ -91,6 +91,9 @@ pub(crate) async fn spawn_export(
         plans.push((id, ups, vids, auds, opts));
     }
 
+    // HTTP tách các task sau khi xếp hàng. CLI chờ chúng thoát hẳn trước
+    // khi dọn workspace, kể cả khi trạng thái job đã là Error/Cancelled.
+    let mut tasks = tokio::task::JoinSet::new();
     let mut ids: Vec<Uuid> = Vec::with_capacity(plans.len());
     for (i, (id, ups, vids, auds, opts)) in plans.into_iter().enumerate() {
         let v = &variants[i];
@@ -142,13 +145,13 @@ pub(crate) async fn spawn_export(
         // Chạy nền qua HÀNG ĐỌI (tối đa RVM_MAX_JOBS job cùng lúc, mặc định 1).
         let store = state.store.clone();
         let registry = state.registry.clone();
-        tokio::spawn(async move {
+        tasks.spawn(async move {
             if let Some(_permit) = store.acquire_job_slot(&id).await {
                 run_job(store.clone(), registry, id, opts, ups, vids, auds).await;
             }
         });
     }
-    Ok(ids)
+    Ok((ids, tasks))
 }
 
 /// K3: ước tính số phần + dung lượng/thời gian của lần xuất (theo tốc độ
@@ -245,7 +248,8 @@ pub(crate) async fn enqueue_export(
 
     let variant_count = plan.variants.len();
     let fast_mode_note = plan.fast_mode_note.clone();
-    let ids = spawn_export(state, job_id, req, plan).await?;
+    let (ids, mut tasks) = spawn_export(state, job_id, req, plan).await?;
+    tasks.detach_all();
 
     // K3: cảnh báo "nhiều phần / ước tính lâu" cho UI toast + hộp ước tính.
     let estimate_warning = est_k3.as_ref().map(crate::renderstats::warn_message).unwrap_or_default();
