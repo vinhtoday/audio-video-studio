@@ -372,9 +372,16 @@ pub fn audio_mix_filter_complex(spec: &AudioMixSpec, measure: bool) -> String {
         stages.push(format!("{mix_inputs}amix=inputs=2:duration=first:normalize=0[{mix_out}]"));
     }
     if let Some(l) = spec.loudnorm {
-        // loudnorm xuất 192 kHz → đưa về 44,1k ngay sau nó.
+        // Với đoạn im lặng ngắn hơn cửa sổ 3s, loudnorm có thể trả NaN
+        // (PCM s16 chuyển thành -32768). Lọc ở 44,1 kHz trước khi lượng tử
+        // hoá, chỉ ở lượt ghi đoạn ngắn. Chừa 250 ms cho padding codec.
+        let guard = if !measure && mix_duration(spec) < 3.25 {
+            ",aeval='if(isnan(val(ch))+isinf(val(ch)),0,val(ch))':c=same"
+        } else {
+            ""
+        };
         stages.push(format!(
-            "[mix]{},aresample={MIX_SAMPLE_RATE}[aout]",
+            "[mix]{},aresample={MIX_SAMPLE_RATE}{guard}[aout]",
             loudnorm_filter(&l, measure)
         ));
     }

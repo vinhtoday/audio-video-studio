@@ -497,3 +497,19 @@ fn invalid_trim_index_and_non_finite_duration_are_rejected() {
     assert!(validate_audio_trim(&[trim(usize::MAX, 0.0, 2.0)], &[2.0]).is_err());
     assert!(validate_audio_trim(&[trim(0, 0.0, 2.0)], &[f64::NAN]).is_err());
 }
+
+#[test]
+fn loudnorm_guards_short_silence_including_preview_windows() {
+    let full = AudioMixSpec {
+        radio_volume_pct: 100.0, bgm_volume_pct: None, ducking: None,
+        loudnorm: Some(Loudnorm { target_i: -14.0, measured: None }),
+        duration: 3600.0, window: None,
+    };
+    let preview = AudioMixSpec {
+        window: Some(MixWindow { start: 3599.0, len: 1.0, bgm_offset: None }),
+        ..full
+    };
+    assert!(!audio_mix_filter_complex(&full, false).contains("aeval"));
+    assert!(!audio_mix_filter_complex(&preview, true).contains("aeval"));
+    assert!(audio_mix_filter_complex(&preview, false).contains("aresample=44100,aeval="));
+}
