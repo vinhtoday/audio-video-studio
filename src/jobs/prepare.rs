@@ -113,9 +113,15 @@ pub(super) async fn prepare_job(
     // 1. Validate TỪNG file audio bằng ffprobe (trước khi ghép) + ghi độ dài
     //    GỐC từng file (B4: cần để biết trim có sát mép file không).
     let mut audio_durations: Vec<f64> = Vec::with_capacity(audio_paths.len());
+    let mut cached_info = None;
     for (i, p) in audio_paths.iter().enumerate() {
         match probe(p).await {
-            Ok(info) if info.has_audio && info.duration > 0.0 => audio_durations.push(info.duration),
+            Ok(info) if info.has_audio && info.duration > 0.0 => {
+                audio_durations.push(info.duration);
+                if audio_paths.len() == 1 && options.audio_trim.is_empty() {
+                    cached_info = Some(info);
+                }
+            }
             Ok(_) => {
                 fail_input(
                     &store,
@@ -126,7 +132,7 @@ pub(super) async fn prepare_job(
                 return None;
             }
             Err(e) => {
-                fail_input(&store, &job_id, &format!("Không đọc được file audio thứ {i}: {e:#}")).await;
+                fail_input(&store, &job_id, &format!("Không đọc được file audio thứ {}: {e:#}", i + 1)).await;
                 return None;
             }
         }
@@ -177,9 +183,10 @@ pub(super) async fn prepare_job(
             .sum();
         let reused = if merged_out.is_file() {
             match probe(&merged_out).await {
-                Ok(info) if info.duration > 0.0 && (info.duration - expected).abs() <= 0.5 => {
+                Ok(info) if info.has_audio && info.duration > 0.0 && (info.duration - expected).abs() <= 0.5 => {
                     tracing::info!(target: "radio_video_merger::jobs", job = %job_id,
                         "Ghép audio: dùng lại {} của lần chạy trước", merged_out.display());
+                    cached_info = Some(info);
                     Some(merged_out.clone())
                 }
                 _ => None, // file dở / lệch độ dài → ghép lại
@@ -194,7 +201,7 @@ pub(super) async fn prepare_job(
             }
             None => {
                 tracing::info!(target: "radio_video_merger::jobs", job = %job_id, count = audio_paths.len(), trimmed = has_trim, "Ghép {} file audio", audio_paths.len());
-                match merge_audios(&store, &job_id, &audio_paths, &options.audio_trim, &audio_durations, &job_dir, &parent_token).await {
+                match merge_audios(&audio_paths, &options.audio_trim, &audio_durations, &job_dir, &parent_token).await {
                     Ok(p) => {
                         intermediates.push(p.clone());
                         p
@@ -217,7 +224,11 @@ pub(super) async fn prepare_job(
 
     // Duration chuẩn của audio cuối (file ghép/trim hoặc file đơn) — MỌI phép
     // tính độ dài phía sau (lặp video, chia phần, giới hạn, -t) dùng số này.
-    let audio_info = match probe(&audio_path).await {
+    let info = match cached_info {
+        Some(info) => Ok(info),
+        None => probe(&audio_path).await,
+    };
+    let audio_info = match info {
         Ok(info) => info,
         Err(e) => {
             fail(&store, &job_id, &format!("Không đọc được file audio: {e:#}")).await;
@@ -411,15 +422,15 @@ pub(super) async fn prepare_job(
                 {
                     tracing::info!(target: "radio_video_merger::jobs", job = %job_id,
                         "Trộn nhạc nền: dùng lại {} của lần chạy trước", mix_out.display());
-                    Some(mix_out)
+                    Some((mix_out, info))
                 }
                 _ => None,
             }
         } else {
             None
         };
-        let mixed: Result<PathBuf, PresetError> = match reused_mix {
-            Some(p) => Ok(p),
+        let mixed: Result<(PathBuf, Option<MediaInfo>), PresetError> = match reused_mix {
+            Some((p, info)) => Ok((p, Some(info))),
             None => {
                 mix_audio(
                     &store,
@@ -434,13 +445,18 @@ pub(super) async fn prepare_job(
                     None,
                 )
                 .await
+                .map(|path| (path, None))
             }
         };
         match mixed {
-            Ok(p) => {
+            Ok((p, cached)) => {
                 // Bản trộn phải đúng độ dài radio (±0.5s) — lệch là lỗi của
                 // ffmpeg/bản ghi, không âm thầm cắt mất nội dung.
-                match probe(&p).await {
+                let probe_result = match cached {
+                    Some(info) => Ok(info),
+                    None => probe(&p).await,
+                };
+                match probe_result {
                     Ok(info) if info.has_audio && (info.duration - audio_info.duration).abs() <= 0.5 => {}
                     Ok(info) => {
                         fail(
@@ -496,7 +512,7 @@ pub(super) async fn prepare_job(
                 return None;
             }
             Err(e) => {
-                fail_input(&store, &job_id, &format!("Không đọc được file video thứ {i}: {e:#}")).await;
+                fail_input(&store, &job_id, &format!("Không đọc được file video thứ {}: {e:#}", i + 1)).await;
                 return None;
             }
         }
@@ -720,10 +736,7 @@ impl PreparedOriginal {
 // `ffmpeg::build_audio_merge_args` dựng (concat filter + atrim/afade, xem unit
 // test ở đó). File ra: audio_merged.m4a (AAC).
 // ---------------------------------------------------------------------------
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn merge_audios(
-    store: &JobStore,
-    job_id: &Uuid,
     audio_paths: &[PathBuf],
     trims: &[AudioTrim],
     durations: &[f64],
@@ -735,11 +748,8 @@ pub(crate) async fn merge_audios(
     let out = job_dir.join("audio_merged.m4a");
     let args = build_audio_merge_args(audio_paths, trims, durations, &out);
 
-    let cancel = CancellationToken::new();
-    store.update(job_id, |j| j.cancel = Some(cancel.clone())).await;
-    let outcome = run_ffmpeg(&args, cancel, |_| {}).await;
-    // Khôi phục token cha cho các bước sau.
-    store.update(job_id, |j| j.cancel = Some(parent_token.clone())).await;
+    // Dùng cùng token với mọi bước sau, tránh mất lệnh huỷ giữa hai lần đổi token.
+    let outcome = run_ffmpeg(&args, parent_token.clone(), |_| {}).await;
     match outcome {
         Ok(o) if o.success => Ok(out),
         Ok(o) if o.cancelled => Err(PresetError::Cancelled),

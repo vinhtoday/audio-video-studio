@@ -341,15 +341,21 @@ pub async fn run_preview(
 
     // 1. Probe từng file audio (như run_job) → độ dài GỐC cho trim.
     let mut audio_durations: Vec<f64> = Vec::with_capacity(audio_paths.len());
+    let mut cached_info = None;
     for (i, p) in audio_paths.iter().enumerate() {
         match ffmpeg::probe(p).await {
-            Ok(info) if info.has_audio && info.duration > 0.0 => audio_durations.push(info.duration),
+            Ok(info) if info.has_audio && info.duration > 0.0 => {
+                audio_durations.push(info.duration);
+                if audio_paths.len() == 1 && options.audio_trim.is_empty() {
+                    cached_info = Some(info);
+                }
+            }
             Ok(_) => {
                 jobs::fail(&store, &job_id, &format!("File audio thứ {} không chứa stream audio hợp lệ.", i + 1)).await;
                 return;
             }
             Err(e) => {
-                jobs::fail(&store, &job_id, &format!("Không đọc được file audio thứ {i}: {e:#}")).await;
+                jobs::fail(&store, &job_id, &format!("Không đọc được file audio thứ {}: {e:#}", i + 1)).await;
                 return;
             }
         }
@@ -358,14 +364,21 @@ pub async fn run_preview(
         return;
     }
     let parent_token = CancellationToken::new();
-    store.update(&job_id, |j| j.cancel = Some(parent_token.clone())).await;
-    store.update(&job_id, |j| j.status = JobStatus::Running).await;
+    store.update(&job_id, |j| {
+        if j.status != JobStatus::Cancelled {
+            j.cancel = Some(parent_token.clone());
+            j.status = JobStatus::Running;
+        }
+    }).await;
+    if store.was_cancelled(&job_id).await {
+        return;
+    }
     store.mark_child_running(&job_id, &tid).await;
 
     // 1b. Nhiều file / có trim → ghép thành MỘT file (đúng timeline của bản xuất).
     let has_trim = options.audio_trim.iter().any(|t| t.index < audio_paths.len());
     let mut audio_path: PathBuf = if audio_paths.len() > 1 || has_trim {
-        match jobs::merge_audios(&store, &job_id, &audio_paths, &options.audio_trim, &audio_durations, &job_dir, &parent_token).await {
+        match jobs::merge_audios(&audio_paths, &options.audio_trim, &audio_durations, &job_dir, &parent_token).await {
             Ok(p) => p,
             Err(PresetError::Cancelled) => return,
             Err(e) => {
@@ -376,7 +389,11 @@ pub async fn run_preview(
     } else {
         audio_paths[0].clone()
     };
-    let audio_info = match ffmpeg::probe(&audio_path).await {
+    let info = match cached_info {
+        Some(info) => Ok(info),
+        None => ffmpeg::probe(&audio_path).await,
+    };
+    let audio_info = match info {
         Ok(info) => info,
         Err(e) => {
             jobs::fail(&store, &job_id, &format!("Không đọc được file audio: {e:#}")).await;
@@ -405,7 +422,7 @@ pub async fn run_preview(
                 return;
             }
             Err(e) => {
-                jobs::fail(&store, &job_id, &format!("Không đọc được file video thứ {i}: {e:#}")).await;
+                jobs::fail(&store, &job_id, &format!("Không đọc được file video thứ {}: {e:#}", i + 1)).await;
                 return;
             }
         }
@@ -531,7 +548,7 @@ pub async fn run_preview(
     // 5. Nhạc nền / ducking / loudnorm: chỉ trộn cửa sổ (nhạc nền dời đúng pha).
     let mut mixed = false;
     if options.mix.needed(uploads.bgm.is_some()) {
-        let bgm_len = match uploads.bgm.as_deref() {
+        let bgm_len = match uploads.bgm.as_deref().filter(|_| options.mix.bgm_volume > 0.0) {
             Some(b) => ffmpeg::probe(b).await.map(|i| i.duration).unwrap_or(0.0),
             None => 0.0,
         };
