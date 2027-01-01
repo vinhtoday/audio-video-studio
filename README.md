@@ -111,6 +111,24 @@ cargo build --release --locked
 # Mở http://127.0.0.1:3000 (app tự mở trình duyệt)
 ```
 
+### Xuất nhiều dự án bằng CLI
+
+Dùng `batch` để xuất nhiều tập đã lưu thành `project.json`. Mỗi dự án tự tìm media theo thư mục chứa JSON. Chạy thử trước để phát hiện file thiếu, stream sai loại, trim hoặc preset không hợp lệ.
+
+```bash
+./radio-video-merger batch tap-01/project.json tap-02/project.json --dry-run
+./radio-video-merger batch tap-01/project.json tap-02/project.json --out ban-xuat --json
+```
+
+Trên Windows dùng `./radio-video-merger.exe`. Đặt đường dẫn có khoảng trắng trong dấu nháy kép.
+
+- Lệnh xuất thật cần `--out` chung cho cả lô. Thư mục này thay thế `outputs` của từng dự án. Ảnh bìa, caption và ghi công giữ cùng tên với media. Khi trùng, cả bộ nhận hậu tố ` (2)`, ` (3)`… File có sẵn được giữ nguyên.
+- `--dry-run` kiểm tra đầu vào, đếm biến thể và preset **trước khi chia phần**. Lệnh không ghi output, không thử render toàn bộ và không dự báo đủ chỗ đĩa. Khi xuất thật, mỗi dự án kiểm tra đĩa trước khi vào hàng đợi.
+- Các dự án chạy lần lượt, dùng chung kết quả dò encoder. Trong từng dự án, số job và phần chạy song song vẫn theo `RVM_MAX_JOBS` và `RVM_PART_PARALLEL`. Không mở server, không ghi kho video.
+- Mặc định gặp lỗi vẫn sang dự án tiếp theo. Thêm `--fail-fast` để dừng sau dự án lỗi đầu tiên. `Ctrl+C` dừng cả lô, giữ các file đã xuất. `--preset audio_only` ghi đè danh sách preset cho **mọi** dự án. Bỏ cờ này để giữ thiết lập từng tập.
+- `--json` ghi từng sự kiện trên một dòng stdout. Mỗi dự án bắt đầu bằng `project_start` có `project` và `index` từ 1. Sự kiện `progress`, `output`, `done`, `error` hoặc `plan` (chạy thử) mang cùng `index`. `project_end` ghi `exit_code` và số file media. Dòng cuối `batch_end` có `total`, `succeeded`, `failed`, `skipped`, `outputs`, `dry_run` và `exit_code`. `outputs` đếm MP3/MP4, kể cả file thành công trong dự án lỗi một phần.
+- Mã thoát chung ưu tiên `130` khi ngắt, `2` khi lỗi render hoặc lưu file, `1` khi đầu vào sai, `0` khi tất cả thành công. Lệnh `render` một dự án vẫn dùng định dạng sự kiện cũ.
+
 ### Cài FFmpeg theo hệ điều hành
 
 | Hệ điều hành | Lệnh | Ghi chú |
@@ -201,7 +219,7 @@ clips   →  [1] chuẩn hoá từng clip (áp rotation, W×H, fps, yuv420p, -an
 | File / thư mục | Trách nhiệm |
 | --- | --- |
 | `src/main.rs` | Khởi động, bind cổng, graceful shutdown (kill ffmpeg, dọn workspace). |
-| `src/cli.rs` | CLI headless: `--check`, `--version`, render từ `project.json`, mã thoát 1/2/130. |
+| `src/cli.rs`, `src/cli/batch.rs` | `render`, `validate` và `batch` dùng chung đường kiểm tra và lập kế hoạch xuất với API. |
 | `src/jobs/` | Job cha → job con: `model.rs` (schema + validate), `prepare.rs` (ghép/trim/ASR/chia), `run.rs` (chạy + resume), `queue.rs` (hàng đợi, tiến độ, huỷ), `filters.rs` (lệnh render từng preset), `post.rs` (zip + lưu kho), `cleanup.rs`, `srt.rs`, `manifest.rs` (`parts.json`). |
 | `src/routes/` | HTTP API: `jobs.rs`, `staging.rs` (nhận multipart + tạo job), `validate.rs`, `library.rs`, `settings.rs`, `misc.rs`, `projects.rs`, `templates.rs`, `asr.rs`, `project_inputs.rs`. |
 | `src/ffmpeg/` | `args.rs` (lệnh ffmpeg thuần), `audio.rs`, `probe.rs`, `progress.rs`, `sidecar.rs` (tự tải ffmpeg + chạy), `video.rs`. |
@@ -1133,6 +1151,7 @@ CI chạy bộ C3+C4+C5 trên ubuntu và C5 trên macOS sau mỗi push/PR — me
 | --- | --- | --- |
 | `e2e_a1_audio_only.py` · `e2e_a2_output_name.py` · `e2e_a3_storage.py` | tách MP3, tên sản phẩm, giới hạn kho | server đang chạy ở `RVM_E2E_BASE` (mặc định :3201) |
 | `e2e_b2_split.py` · `e2e_b4_loop_trim.py` · `e2e_c2.py` · `e2e_c3.py` · `e2e_c4.py` | chia phần, loop mượt + trim, template/BGM, xem thử + encoder, chế độ ghép + hàng đợi | tự khởi server riêng (cổng 3204/3205/3213/3214), cần binary `target/release/radio-video-merger` |
+| `e2e_batch.py` | Kiểm tra trước, tiếp tục sau lỗi, dừng sớm, trùng tên, MP3/LUFS, MP4 và Ctrl+C trên POSIX | Tự sinh media, không cần server |
 | `e2e_p1_projects.py` · `e2e_p2_cli.py` | kho dự án (API so với CLI render cùng `project.json`, đủ 50 dự án → 409, vượt `RVM_PROJECTS_MAX_GB` → 507) và CLI headless (`--json`, mã thoát 1/2/130) | tự khởi server riêng (cổng trống), cần binary `target/release/radio-video-merger` |
 | `e2e_f2_control.py` · `e2e_f2_api_doc.py` · `e2e_f2_body_limits.py` | điều khiển engine từ ứng dụng khác (token, CORS + preflight, SSE, `callback_url` tới server nghe tạm, cảnh báo `RVM_HOST`, UI hỏi token), đối chiếu từng ví dụ của mục API trong README với server thật, trần body trả 413 | tự khởi server riêng (cổng trống), cần binary release; phần UI cần Playwright (thiếu thì bỏ qua), phần cú pháp ví dụ cần `node` (thiếu thì bỏ qua) |
 | `e2e_f3_asr.py` · `e2e_f3_ui_asr.py` | ASR local whisper.cpp: job `/api/asr`, cấu trúc `.srt`, huỷ, nhãn engine + bảng cue sửa được | cần `whisper-cli` + model `tiny` (thiếu thì TỰ BỎ QUA kèm lý do rõ); bản UI cần Playwright |

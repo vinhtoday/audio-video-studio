@@ -274,3 +274,70 @@ fn mime_an_toan_theo_duoi_file() {
     assert_eq!(media_mime("x.html"), ("application/octet-stream", true));
     assert_eq!(media_mime("audio_000"), ("application/octet-stream", true));
 }
+
+#[test]
+fn anh_the_rieng_duoc_kiem_tra_va_go_doc_lap() {
+    let dir = temp_dir("card");
+    let media = dir.join(MEDIA_DIR);
+    std::fs::create_dir_all(&media).unwrap();
+    for name in ["a.wav", "shared.png", "part_image_2.png"] {
+        std::fs::write(media.join(name), b"x").unwrap();
+    }
+    let (mut doc, warnings) = Project::parse(r#"{"inputs":{
+        "audios":[{"path":"media/a.wav"}],
+        "part_title_image":{"path":"media/shared.png"},
+        "part_images":{"part_image_2":{"path":"media/part_image_2.png"}}
+    }}"#).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(doc.validate(&dir).is_ok());
+    let staging = dir.join("staged");
+    std::fs::create_dir_all(&staging).unwrap();
+    let image = doc.inputs.part_images["part_image_2"].clone();
+    std::fs::write(staging.join("part_image_2.png"), b"new").unwrap();
+    let req = merged_request(&doc, &dir, &staging, std::slice::from_ref(&image));
+    assert_eq!(req.uploads.part_images[&2], staging.join("part_image_2.png"));
+    for target in ["part_image_2", "part_image_2.png", "media/part_image_2.png"] {
+        let mut inputs = doc.inputs.clone();
+        assert_eq!(remove_target(&mut inputs, &mut doc.options, target).unwrap(), std::slice::from_ref(&image));
+        assert!(inputs.part_title_image.is_some());
+    }
+    assert_eq!(take_role(&mut doc.inputs, "part_title_image").len(), 1);
+    assert_eq!(doc.inputs.part_images.len(), 1);
+    doc.inputs.part_images.insert("part_image_2".into(), InputFile::new("../outside.png"));
+    doc.inputs.part_images.insert("part_image_0".into(), image);
+    doc.inputs.part_title_image = Some(InputFile::new("missing.png"));
+    assert_eq!(doc.validate(&dir).errors.len(), 3);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn go_file_dau_roi_them_khong_ghi_de_file_con_lai() {
+    let root = temp_dir("append-gap");
+    let dir = root.join("tap");
+    let media = dir.join(MEDIA_DIR);
+    let staging = root.join("staging");
+    let incoming = staging.join(MEDIA_DIR);
+    std::fs::create_dir_all(&media).unwrap();
+    std::fs::create_dir_all(&incoming).unwrap();
+    let mut doc = Project::new("Tập");
+    for n in [0, 1, 3] {
+        let name = format!("audio_{n:03}.wav");
+        std::fs::write(media.join(&name), [n]).unwrap();
+        doc.inputs.audios.push(InputFile::new(format!("{MEDIA_DIR}/{name}")));
+    }
+    let old = remove_target(&mut doc.inputs, &mut doc.options, "audio_000.wav").unwrap();
+    let mut fresh = Vec::new();
+    for n in [0, 1] {
+        let name = format!("audio_{n:03}.wav");
+        std::fs::write(incoming.join(&name), [10 + n]).unwrap();
+        fresh.push(InputFile::new(format!("{MEDIA_DIR}/{name}")));
+    }
+    let added = append_list(&incoming, &mut doc.inputs.audios, fresh, "audio_").unwrap();
+    commit_update(&root, "tap", &staging, &dir, &doc, &old, &added).unwrap();
+    let files = doc.inputs.audios.iter().map(|f| f.path.as_str()).collect::<Vec<_>>();
+    assert_eq!(files, ["media/audio_001.wav", "media/audio_003.wav", "media/audio_002.wav", "media/audio_004.wav"]);
+    for (file, expected) in files.iter().zip([1, 3, 10, 11]) {
+        assert_eq!(std::fs::read(dir.join(file)).unwrap(), [expected]);
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}

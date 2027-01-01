@@ -91,6 +91,7 @@ fn help_text() -> String {
          \x20 radio-video-merger --version       In phiên bản rồi thoát (tương đương -V)\n\
          \x20 radio-video-merger --help          Trợ giúp này (tương đương -h)\n\
          \x20 radio-video-merger render <project.json> [--out <thư mục>] [--json]\n\
+         \x20 radio-video-merger batch <project.json> ... --out <thư mục> [--dry-run] [--fail-fast] [--json]\n\
          \x20 radio-video-merger validate <project.json>\n\n\
          Tham số lạ → thoát mã 1 kèm gợi ý chạy --help.",
         env!("CARGO_PKG_VERSION")
@@ -127,11 +128,11 @@ fn env_no_open() -> bool {
 
 #[tokio::main]
 async fn main() {
-    // CLI headless: `render` / `validate <project.json>` chạy pipeline rồi
+    // CLI headless: render / batch / `validate <project.json>` chạy pipeline rồi
     // thoát — không mở server, không mở trình duyệt, không đụng kho video.
     // Nhận biết bằng đối số ĐẦU TIÊN nên mọi tham số khác giữ nguyên hành vi cũ.
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if matches!(args.first().map(String::as_str), Some("render") | Some("validate")) {
+    if matches!(args.first().map(String::as_str), Some("render" | "batch" | "validate")) {
         std::process::exit(cli::run(&args).await);
     }
 

@@ -462,3 +462,54 @@ fn parse_loudnorm_measure_reads_json_block_from_realistic_stderr() {
     let noisy = format!("Input #0, mp3, from 'a{{b.mp3'\n{stderr}");
     assert_eq!(parse_loudnorm_measure(&noisy).unwrap().input_i, -16.06);
 }
+
+#[test]
+fn mix_muted_bgm_is_not_opened_and_long_wav_can_use_rf64() {
+    let spec = AudioMixSpec {
+        radio_volume_pct: 100.0,
+        bgm_volume_pct: None,
+        ducking: None,
+        loudnorm: Some(Loudnorm { target_i: -14.0, measured: None }),
+        duration: 25_000.0,
+        window: None,
+    };
+    let radio = Path::new("radio.wav");
+    let muted = Some(Path::new("muted.wav"));
+    let args = build_audio_mix_args(radio, muted, Path::new("mix.wav"), &spec);
+    assert!(args.windows(2).any(|pair| pair == ["-rf64", "auto"]));
+    let measure = build_audio_mix_measure_args(radio, muted, &spec);
+    for pass in [&args, &measure] {
+        assert!(!pass.iter().any(|a| a == "muted.wav" || a == "-stream_loop"));
+    }
+}
+
+#[test]
+fn loudnorm_rejects_out_of_range_and_ignores_earlier_metadata() {
+    let report = r#"{"input_i":"-15","input_tp":"-1","input_lra":"5","input_thresh":"-27","target_offset":"0"}"#;
+    assert_eq!(parse_loudnorm_measure(&format!("\n{{bad}}\n{report}\nend")).unwrap().input_i, -15.0);
+    for bad in ["1", "-100", "NaN", "inf"] {
+        assert!(parse_loudnorm_measure(&report.replace("-15", bad)).is_none());
+    }
+}
+
+#[test]
+fn invalid_trim_index_and_non_finite_duration_are_rejected() {
+    assert!(validate_audio_trim(&[trim(usize::MAX, 0.0, 2.0)], &[2.0]).is_err());
+    assert!(validate_audio_trim(&[trim(0, 0.0, 2.0)], &[f64::NAN]).is_err());
+}
+
+#[test]
+fn loudnorm_guards_short_silence_including_preview_windows() {
+    let full = AudioMixSpec {
+        radio_volume_pct: 100.0, bgm_volume_pct: None, ducking: None,
+        loudnorm: Some(Loudnorm { target_i: -14.0, measured: None }),
+        duration: 3600.0, window: None,
+    };
+    let preview = AudioMixSpec {
+        window: Some(MixWindow { start: 3599.0, len: 1.0, bgm_offset: None }),
+        ..full
+    };
+    assert!(!audio_mix_filter_complex(&full, false).contains("aeval"));
+    assert!(!audio_mix_filter_complex(&preview, true).contains("aeval"));
+    assert!(audio_mix_filter_complex(&preview, false).contains("aresample=44100,aeval="));
+}

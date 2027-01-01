@@ -136,7 +136,11 @@ RVM_FFPROBE_PATH=/opt/ffmpeg/bin/ffprobe \
 ./radio-video-merger --help          # trợ giúp
 ./radio-video-merger render project.json --out out/ --json
 ./radio-video-merger validate project.json
+./radio-video-merger batch tap-01/project.json tap-02/project.json --dry-run
+./radio-video-merger batch tap-01/project.json tap-02/project.json --out out/ --json
 ```
+
+Khi xuất nhiều dự án, `batch` dùng một thư mục đích chung và mặc định tiếp tục sau lỗi. Xem [các cờ, sự kiện JSON và mã thoát](README.md#xuất-nhiều-dự-án-bằng-cli) để tích hợp vào script.
 
 ### 4.2 Biến môi trường
 

@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use anyhow::{Context, Result};
 
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 
 use super::parse_progress_line;
@@ -451,8 +451,7 @@ pub async fn run_ffmpeg(
     run_ffmpeg_inner(args, cancel, on_progress, false).await.map(|(o, _)| o)
 }
 
-/// C2: như [`run_ffmpeg`] nhưng trả lại TOÀN BỘ stderr (không chỉ 20 dòng
-/// cuối) — dùng cho lượt đo loudnorm, kết quả đo in ở stderr ở mức INFO.
+/// C2: trả thêm phần cuối stderr chứa JSON của lượt đo loudnorm.
 pub async fn run_ffmpeg_capture_stderr(
     args: &[String],
     cancel: tokio_util::sync::CancellationToken,
@@ -464,7 +463,7 @@ async fn run_ffmpeg_inner(
     args: &[String],
     cancel: tokio_util::sync::CancellationToken,
     on_progress: impl Fn(f64) + Send + Sync + 'static,
-    keep_all_stderr: bool,
+    capture_measurement: bool,
 ) -> anyhow::Result<(FfmpegOutcome, String)> {
     let mut cmd = Command::new(ffmpeg_bin().clone());
     crate::fontconfig::apply_env_tokio(&mut cmd);
@@ -493,32 +492,17 @@ async fn run_ffmpeg_inner(
     // out_time=HH:MM:SS.ffffff.
     let progress_task = tokio::spawn(async move {
         let mut reader = BufReader::new(stdout).lines();
+        let mut last = None;
         while let Ok(Some(line)) = reader.next_line().await {
-            if let Some(secs) = parse_progress_line(&line) {
+            // Một báo cáo có thể chứa cả 3 dạng out_time của cùng một mốc.
+            if let Some(secs) = parse_progress_line(&line).filter(|t| t.is_finite() && last != Some(*t)) {
+                last = Some(secs);
                 on_progress(secs);
             }
         }
     });
 
-    // Task giữ tối đa 20 dòng stderr cuối (bỏ dòng rỗng); `keep_all_stderr`
-    // (C2: lượt đo loudnorm) giữ lại mọi dòng để đọc JSON đo.
-    let stderr_task = tokio::spawn(async move {
-        let mut lines: Vec<String> = Vec::new();
-        let mut all = String::new();
-        let mut reader = BufReader::new(stderr).lines();
-        while let Ok(Some(line)) = reader.next_line().await {
-            all.push_str(&line);
-            all.push('\n');
-            if line.trim().is_empty() {
-                continue;
-            }
-            if !keep_all_stderr && lines.len() >= 20 {
-                lines.remove(0);
-            }
-            lines.push(line);
-        }
-        (lines, all)
-    });
+    let stderr_task = tokio::spawn(read_stderr_tail(stderr, capture_measurement));
 
     // Chờ ffmpeg xong hoặc bị cancel.
     let wait = tokio::select! {
@@ -548,4 +532,44 @@ async fn run_ffmpeg_inner(
         },
         stderr_all,
     ))
+}
+
+/// Luôn rút hết pipe, kể cả khi metadata có byte không phải UTF-8 hoặc
+/// một dòng rất dài. Giữ tối đa 64 KiB cuối, đủ cho JSON đo ở cuối lượt 1.
+async fn read_stderr_tail(
+    mut stderr: impl tokio::io::AsyncRead + Unpin,
+    capture_measurement: bool,
+) -> (Vec<String>, String) {
+    const LIMIT: usize = 64 * 1024;
+    let mut tail = std::collections::VecDeque::with_capacity(LIMIT);
+    let mut chunk = [0u8; 8192];
+    while let Ok(n) = stderr.read(&mut chunk).await {
+        if n == 0 {
+            break;
+        }
+        tail.drain(..(tail.len() + n).saturating_sub(LIMIT));
+        tail.extend(&chunk[..n]);
+    }
+    let text = String::from_utf8_lossy(tail.make_contiguous());
+    let mut lines: Vec<_> = text.lines().rev().filter(|s| !s.trim().is_empty())
+        .take(20).map(String::from).collect();
+    lines.reverse();
+    (lines, if capture_measurement { text.into_owned() } else { String::new() })
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn stderr_gioi_han_bo_nho_van_giu_ket_qua_cuoi() {
+    let mut log = vec![b'x'; 100_000];
+    for i in 0..35 {
+        log.extend(format!("\nline {i}").as_bytes());
+    }
+    log.extend(b"\n\xff\n{\n\"input_i\": \"-16.0\"\n}\n");
+    for capture in [false, true] {
+        let (lines, measurement) = read_stderr_tail(log.as_slice(), capture).await;
+        assert_eq!(lines.len(), 20);
+        assert_eq!(lines[19], "}");
+        assert_eq!(measurement.ends_with("}\n"), capture);
+        assert!(measurement.len() < 70_000);
+    }
 }

@@ -483,3 +483,21 @@ async fn job_status_khong_gui_notes_khi_trong() {
     let json = serde_json::to_value(store.get_status(&id).await.unwrap()).unwrap();
     assert!(json.get("notes").is_none(), "không có ghi chú thì không gửi field: {json}");
 }
+
+#[tokio::test]
+async fn loi_luu_output_khong_duoc_bao_thanh_cong() {
+    let root = std::env::temp_dir().join(format!("missing-{}", Uuid::new_v4()));
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let store = JobStore::new().with_output_dir(root.join("out"), tx);
+    let job = job_with_children();
+    let id = job.id;
+    store.insert(job).await;
+    let token = CancellationToken::new();
+    let mut set = tokio::task::JoinSet::new();
+    set.spawn(async move { vec![("fb".to_owned(), Ok(root.join("missing.mp4")))] });
+    let err = drain_preset_results(&store, &id, &token, set).await.unwrap_err();
+    assert!(err.contains("Không lưu được output"));
+    assert!(token.is_cancelled());
+    assert!(rx.try_recv().is_err());
+    assert_eq!(store.get_status(&id).await.unwrap().done_count, 0);
+}

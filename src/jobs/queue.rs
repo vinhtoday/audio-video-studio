@@ -664,6 +664,65 @@ pub(super) type PartResult = (String, Result<PathBuf, PresetError>);
 /// thị. Khoá được giữ quanh MỖI lần lưu output (ngắn), không chặn render.
 static LIBRARY_NAME_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+async fn save_to_library(
+    job_id: &Uuid,
+    preset_id: &str,
+    mut out_path: PathBuf,
+    taken_names: &mut Vec<String>,
+) -> Result<PathBuf, String> {
+    // F4: stem cũ — để đổi tên cả bộ file đi kèm khi video bị đổi tên.
+    let old_stem = out_path
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let mut filename =
+        out_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    // Trùng tên trong kho → đổi thành "tên (2).mp4"… (đổi cả file
+    // trong workspace để child.filename / zip entry khớp tên tải về).
+    // K3: khoá + nạp lại tên kho TRONG khoá — job khác chạy song song
+    // (RVM_MAX_JOBS > 1) có thể vừa lưu tên trùng sau lần nạp đầu.
+    let _save_lock = LIBRARY_NAME_LOCK.lock().await;
+    let mut occupied = library_taken_display_names();
+    occupied.extend(taken_names.iter().cloned());
+    filename = crate::naming::unique_display_name(&filename, &occupied);
+    taken_names.push(filename.clone());
+    if out_path.file_name().map(|n| n.to_string_lossy() != filename).unwrap_or(false) {
+        let renamed = out_path
+            .parent()
+            .unwrap_or(std::path::Path::new("."))
+            .join(&filename);
+        tokio::fs::rename(&out_path, &renamed).await
+            .map_err(|e| format!("Không đổi tên trùng: {e}"))?;
+        out_path = renamed;
+    }
+    // F4: file đi kèm (ảnh bìa/caption/ghi công) đổi tên cùng stem
+    // video rồi lưu kho cùng bộ.
+    let new_stem = std::path::Path::new(&filename)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| old_stem.clone());
+    if old_stem != new_stem {
+        for ext in ["jpg", "txt", "credits.txt"] {
+            let from = out_path.with_file_name(format!("{old_stem}.{ext}"));
+            if tokio::fs::try_exists(&from).await.unwrap_or(false) {
+                let to = out_path.with_file_name(format!("{new_stem}.{ext}"));
+                let _ = tokio::fs::rename(&from, &to).await;
+            }
+        }
+    }
+    for ext in ["jpg", "txt", "credits.txt"] {
+        let side = out_path.with_file_name(format!("{new_stem}.{ext}"));
+        if tokio::fs::try_exists(&side).await.unwrap_or(false) {
+            if let Err(e) = library_save(job_id, preset_id, &side) {
+                tracing::warn!(target: "radio_video_merger::jobs", job = %job_id, "Không lưu file đi kèm: {e}");
+            }
+        }
+    }
+    library_save(job_id, preset_id, &out_path)?;
+    Ok(out_path)
+}
+
 /// Thu kết quả các task preset đã spawn (4b/4c): cập nhật status từng job con
 /// ngay khi nó xong. Mỗi task trả về 1 hoặc nhiều job con (B2: task của preset
 /// "giữ nguyên gốc" chạy tuần tự các phần). Trả về:
@@ -678,20 +737,7 @@ pub(super) async fn drain_preset_results(
 ) -> Result<Option<Vec<(String, PathBuf)>>, String> {
     let mut ok_outputs: Vec<(String, PathBuf)> = Vec::new();
     let mut batch_cancelled = false;
-    // A2: danh sách tên hiển thị đã chiếm chỗ trong kho (toàn bộ library/) —
-    // nạp MỘT lần rồi thêm dần mỗi output, để " (2)", " (3)" không bao giờ
-    // ghi đè file cũ.
-    // CLI headless: chỉ cần né tên với file đã có sẵn trong thư mục output.
-    let mut taken_names: Vec<String> = match store.output_dir() {
-        Some(dir) => std::fs::read_dir(dir)
-            .map(|rd| {
-                rd.flatten()
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default(),
-        None => library_taken_display_names(),
-    };
+    let mut taken_names = Vec::new();
     while let Some(joined) = set.join_next().await {
         let results = match joined {
             Ok(v) => v,
@@ -710,80 +756,24 @@ pub(super) async fn drain_preset_results(
             .map(|c| c.preset_id)
             .unwrap_or_else(|| key.split_once(".phan").map(|(b, _)| b.to_string()).unwrap_or_else(|| key.clone()));
         match res {
-            Ok(mut out_path) => {
-                // F4: stem cũ — để đổi tên cả bộ file đi kèm khi video bị đổi tên.
-                let old_stem = out_path
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned();
-                let mut filename =
-                    out_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                // Trùng tên trong kho → đổi thành "tên (2).mp4"… (đổi cả file
-                // trong workspace để child.filename / zip entry khớp tên tải về).
-                // K3: khoá + nạp lại tên kho TRONG khoá — job khác chạy song song
-                // (RVM_MAX_JOBS > 1) có thể vừa lưu tên trùng sau lần nạp đầu.
-                let _save_lock = LIBRARY_NAME_LOCK.lock().await;
-                let mut occupied: Vec<String> = match store.output_dir() {
-                    Some(_) => Vec::new(), // headless: thư mục --out theo lần chạy
-                    None => library_taken_display_names(),
+            Ok(out_path) => {
+                let saved = if let Some(dir) = store.output_dir() {
+                    let dir = dir.to_owned();
+                    tokio::task::spawn_blocking(move || headless_save(&dir, &out_path))
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r.map_err(|e| e.to_string()))
+                } else {
+                    save_to_library(job_id, &preset_id, out_path, &mut taken_names).await
                 };
-                occupied.extend(taken_names.iter().cloned());
-                filename = crate::naming::unique_display_name(&filename, &occupied);
-                taken_names.push(filename.clone());
-                if out_path.file_name().map(|n| n.to_string_lossy() != filename).unwrap_or(false) {
-                    let renamed = out_path
-                        .parent()
-                        .unwrap_or(std::path::Path::new("."))
-                        .join(&filename);
-                    if let Err(e) = tokio::fs::rename(&out_path, &renamed).await {
-                        tracing::warn!(target: "radio_video_merger::jobs", job = %job_id, "Không đổi tên trùng: {e}");
-                    } else {
-                        out_path = renamed;
+                let out_path = match saved {
+                    Ok(path) => path,
+                    Err(e) => {
+                        parent_token.cancel();
+                        return Err(format!("Không lưu được output của {key}: {e}"));
                     }
-                }
-                // F4: file đi kèm (ảnh bìa/caption/ghi công) đổi tên cùng stem
-                // video rồi lưu kho/headless cùng bộ.
-                let new_stem = std::path::Path::new(&filename)
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| old_stem.clone());
-                if old_stem != new_stem {
-                    for ext in ["jpg", "txt", "credits.txt"] {
-                        let from = out_path.with_file_name(format!("{old_stem}.{ext}"));
-                        if tokio::fs::try_exists(&from).await.unwrap_or(false) {
-                            let to = out_path.with_file_name(format!("{new_stem}.{ext}"));
-                            let _ = tokio::fs::rename(&from, &to).await;
-                        }
-                    }
-                }
-                for ext in ["jpg", "txt", "credits.txt"] {
-                    let side = out_path.with_file_name(format!("{new_stem}.{ext}"));
-                    if tokio::fs::try_exists(&side).await.unwrap_or(false) {
-                        let side_name =
-                            side.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                        let r = match store.output_dir() {
-                            Some(dir) => headless_save(dir, &side, &side_name).map(|_| ()),
-                            None => library_save(job_id, &preset_id, &side),
-                        };
-                        if let Err(e) = r {
-                            tracing::warn!(target: "radio_video_merger::jobs", job = %job_id, "Không lưu file đi kèm: {e}");
-                        }
-                    }
-                }
-                // Lưu vào kho: library/<job_id>/<preset_id>__<filename>. CLI
-                // headless: chuyển thẳng ra thư mục --out.
-                let saved = match store.output_dir() {
-                    Some(dir) => headless_save(dir, &out_path, &filename),
-                    None => library_save(job_id, &preset_id, &out_path).map(|_| None),
                 };
-                if let Err(e) = &saved {
-                    tracing::warn!(target: "radio_video_merger::jobs", job = %job_id, "Không lưu output: {e}");
-                }
-                if let Ok(Some(dest)) = saved {
-                    out_path = dest;
-                }
-                drop(_save_lock); // hết phần chạm kho — thả khoá cho job khác
+                let filename = out_path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 // CLI headless: báo file đã xong (`{"event":"output",...}`)
                 // với đường dẫn file đã chuyển ra thư mục đích.
                 let output_path = out_path.clone();

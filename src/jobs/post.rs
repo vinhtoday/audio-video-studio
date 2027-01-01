@@ -410,18 +410,62 @@ pub(super) fn library_taken_display_names() -> Vec<String> {
     names
 }
 
-/// CLI headless: chuyển output khỏi workspace tạm ra thư mục đích (cùng ổ
-/// đĩa nên chỉ cần đổi tên; khác ổ đĩa thì copy rồi xoá bản tạm). Trả về
-/// đường dẫn mới.
-pub(super) fn headless_save(dir: &std::path::Path, out_path: &std::path::Path, filename: &str) -> Result<Option<PathBuf>, String> {
-    let dest = dir.join(filename);
-    match std::fs::rename(out_path, &dest) {
-        Ok(()) => Ok(Some(dest)),
-        Err(e) => std::fs::copy(out_path, &dest)
-            .and_then(|_| std::fs::remove_file(out_path))
-            .map(|_| Some(dest))
-            .map_err(|c| format!("đổi tên: {e}; copy: {c}")),
+/// Tạo đích độc quyền, kể cả khi một CLI khác cùng xuất vào thư mục này.
+/// Workspace ở cùng ổ với --out. Hard link công bố tệp hoàn chỉnh ngay,
+/// bản trong workspace sẽ được dọn ở bước cuối. FAT/exFAT dùng create_new.
+fn publish_new(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    use std::io::Write;
+    match std::fs::hard_link(src, dst) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => {}
     }
+    let mut input = std::fs::File::open(src)?;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
+    let result = std::io::copy(&mut input, &mut file).and_then(|_| file.flush());
+    if result.is_err() {
+        drop(file);
+        let _ = std::fs::remove_file(dst);
+    }
+    result
+}
+
+/// Giữ cùng hậu tố cho media, ảnh, caption và ghi công. Chỉ công bố media
+/// sau các tệp đi kèm, thu hồi đúng những tệp vừa tạo nếu phải thử tên khác.
+pub(super) fn headless_save(dir: &std::path::Path, output: &std::path::Path) -> std::io::Result<PathBuf> {
+    let stem = output.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = output.extension().unwrap_or_default().to_string_lossy();
+    let mut files = Vec::new();
+    for suffix in ["jpg", "txt", "credits.txt"] {
+        let side = output.with_file_name(format!("{stem}.{suffix}"));
+        if side.try_exists()? {
+            files.push((side, suffix));
+        }
+    }
+    files.push((output.to_owned(), &ext));
+    for n in 1u64.. {
+        let name = if n == 1 { stem.to_string() } else { format!("{stem} ({n})") };
+        let mut created = Vec::new();
+        let mut collision = false;
+        for (src, suffix) in &files {
+            let dest = dir.join(format!("{name}.{suffix}"));
+            if let Err(e) = publish_new(src, &dest) {
+                for path in created.drain(..) {
+                    std::fs::remove_file(path)?;
+                }
+                if e.kind() != std::io::ErrorKind::AlreadyExists {
+                    return Err(e);
+                }
+                collision = true;
+                break;
+            }
+            created.push(dest);
+        }
+        if !collision {
+            return Ok(dir.join(format!("{name}.{ext}")));
+        }
+    }
+    unreachable!()
 }
 
 /// Copy output vào kho lưu trữ: ./library/<job_id>/<preset_id>__<filename>.

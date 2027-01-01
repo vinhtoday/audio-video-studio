@@ -112,7 +112,7 @@ pub fn validate_audio_trim(trims: &[AudioTrim], durations: &[f64]) -> Result<Vec
     let mut seen: Vec<usize> = Vec::new();
     let mut out = Vec::with_capacity(trims.len());
     for t in trims {
-        let ord = t.index + 1;
+        let ord = t.index.saturating_add(1);
         if t.index >= n {
             return Err(format!(
                 "audio_trim: không có file audio thứ {ord} (job chỉ có {n} file)."
@@ -129,6 +129,9 @@ pub fn validate_audio_trim(trims: &[AudioTrim], durations: &[f64]) -> Result<Vec
             ));
         }
         let dur = durations[t.index];
+        if !dur.is_finite() || dur <= 0.0 {
+            return Err(format!("audio_trim file thứ {ord}: thời lượng nguồn không hợp lệ."));
+        }
         if t.start < -TRIM_TOLERANCE || t.end > dur + TRIM_TOLERANCE {
             return Err(format!(
                 "audio_trim file thứ {ord}: khoảng [{:.2}s – {:.2}s] nằm ngoài file (file dài {:.2}s).",
@@ -369,9 +372,16 @@ pub fn audio_mix_filter_complex(spec: &AudioMixSpec, measure: bool) -> String {
         stages.push(format!("{mix_inputs}amix=inputs=2:duration=first:normalize=0[{mix_out}]"));
     }
     if let Some(l) = spec.loudnorm {
-        // loudnorm xuất 192 kHz → đưa về 44,1k ngay sau nó.
+        // Với đoạn im lặng ngắn hơn cửa sổ 3s, loudnorm có thể trả NaN
+        // (PCM s16 chuyển thành -32768). Lọc ở 44,1 kHz trước khi lượng tử
+        // hoá, chỉ ở lượt ghi đoạn ngắn. Chừa 250 ms cho padding codec.
+        let guard = if !measure && mix_duration(spec) < 3.25 {
+            ",aeval='if(isnan(val(ch))+isinf(val(ch)),0,val(ch))':c=same"
+        } else {
+            ""
+        };
         stages.push(format!(
-            "[mix]{},aresample={MIX_SAMPLE_RATE}[aout]",
+            "[mix]{},aresample={MIX_SAMPLE_RATE}{guard}[aout]",
             loudnorm_filter(&l, measure)
         ));
     }
@@ -380,10 +390,10 @@ pub fn audio_mix_filter_complex(spec: &AudioMixSpec, measure: bool) -> String {
 
 /// Phần đầu lệnh chung cho mọi lượt trộn: radio là input 0; nhạc nền (nếu có)
 /// là input 1 với `-stream_loop -1` (lặp vô hạn, mọi container đều hỗ trợ).
-fn audio_mix_input_args(radio: &Path, bgm: Option<&Path>, window: Option<MixWindow>) -> Vec<String> {
+fn audio_mix_input_args(radio: &Path, bgm: Option<&Path>, spec: &AudioMixSpec) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     // C3 cửa sổ: đọc đúng đoạn của radio (tua nhanh, không giải mã cả bài).
-    if let Some(w) = window {
+    if let Some(w) = spec.window {
         args.push("-ss".into());
         args.push(format!("{:.3}", w.start.max(0.0)));
         args.push("-t".into());
@@ -391,7 +401,7 @@ fn audio_mix_input_args(radio: &Path, bgm: Option<&Path>, window: Option<MixWind
     }
     args.push("-i".into());
     args.push(radio.to_string_lossy().into_owned());
-    if let Some(b) = bgm {
+    if let Some(b) = bgm.filter(|_| spec.bgm_volume_pct.is_some()) {
         args.push("-stream_loop".into());
         args.push("-1".into());
         args.push("-i".into());
@@ -419,10 +429,15 @@ pub fn build_audio_mix_args(
     spec: &AudioMixSpec,
 ) -> Vec<String> {
     let mut args: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
-    args.extend(audio_mix_input_args(radio, bgm, spec.window));
+    args.extend(audio_mix_input_args(radio, bgm, spec));
     args.push("-filter_complex".into());
     args.push(audio_mix_filter_complex(spec, false));
     args.extend(mix_tail(mix_duration(spec)));
+    // WAV cổ điển chỉ có 32 bit cho kích thước. Đặt trước chỗ cho RF64
+    // khi bản PCM có thể vượt 4 GiB, kể cả header và làm tròn số mẫu.
+    if mix_duration(spec) * f64::from(MIX_SAMPLE_RATE) * 4.0 >= f64::from(u32::MAX) - 65_536.0 {
+        args.extend(["-rf64".into(), "auto".into()]);
+    }
     for a in ["-c:a", "pcm_s16le", "-ac", "2", "-y"] {
         args.push(a.into());
     }
@@ -435,12 +450,12 @@ pub fn build_audio_mix_args(
 /// file (`-f null -`). `-loglevel info` vì ffmpeg in JSON đo ở mức INFO.
 pub fn build_audio_mix_measure_args(radio: &Path, bgm: Option<&Path>, spec: &AudioMixSpec) -> Vec<String> {
     // Lượt đo chưa có số đo: bỏ `measured` nếu spec đã mang (đúng bằng cấu tạo).
-    let spec = AudioMixSpec { loudnorm: spec.loudnorm.map(|l| Loudnorm { measured: None, ..l }), ..*spec };
+    let spec = &AudioMixSpec { loudnorm: spec.loudnorm.map(|l| Loudnorm { measured: None, ..l }), ..*spec };
     let mut args: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "info".into()];
-    args.extend(audio_mix_input_args(radio, bgm, spec.window));
+    args.extend(audio_mix_input_args(radio, bgm, spec));
     args.push("-filter_complex".into());
-    args.push(audio_mix_filter_complex(&spec, true));
-    args.extend(mix_tail(mix_duration(&spec)));
+    args.push(audio_mix_filter_complex(spec, true));
+    args.extend(mix_tail(mix_duration(spec)));
     for a in ["-f", "null", "-"] {
         args.push(a.into());
     }
@@ -451,46 +466,20 @@ pub fn build_audio_mix_measure_args(radio: &Path, bgm: Option<&Path>, spec: &Aud
 /// là chuỗi; `"-inf"`/`"inf"` (file im lặng hoàn toàn) hoặc thiếu field →
 /// `None` để caller rơi về chế độ 1 lượt thay vì chết job.
 pub fn parse_loudnorm_measure(stderr: &str) -> Option<LoudnormMeasured> {
-    // loudnorm in JSON ở một khối bắt đầu bằng dòng chỉ có "{" (sau dòng tag
-    // [Parsed_loudnorm_N]); tìm theo dòng để không khớp "{" lạ trong metadata.
-    let start = stderr.find("\n{").map(|i| i + 1).or_else(|| stderr.find('{'))?;
-    let mut depth = 0i32;
-    let mut in_str = false;
-    let mut esc = false;
-    let bytes = stderr.as_bytes();
-    let mut end = None;
-    for (i, &c) in bytes.iter().enumerate().skip(start) {
-        if in_str {
-            if esc {
-                esc = false;
-            } else if c == b'\\' {
-                esc = true;
-            } else if c == b'"' {
-                in_str = false;
-            }
-            continue;
-        }
-        match c {
-            b'"' => in_str = true,
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    end = Some(i);
-                    break;
-                }
-            }
-            _ => {}
-        }
-    }
-    let json_text = &stderr[start..=end?];
-    let v: serde_json::Value = serde_json::from_str(json_text).ok()?;
-    let num = |k: &str| v.get(k)?.as_str()?.parse::<f64>().ok().filter(|x| x.is_finite());
+    // Khối đo nằm cuối stderr, phía trước có thể có metadata chứa JSON.
+    let start = stderr.rfind("\n{").map(|i| i + 1).or_else(|| stderr.find('{'))?;
+    let json_text = &stderr[start..];
+    let v = serde_json::Deserializer::from_str(json_text).into_iter::<serde_json::Value>().next()?.ok()?;
+    // File rất lớn tiếng có thể cho input_i > 0, ngoài miền measured_I.
+    // Bỏ số đo để caller dùng 1 lượt thay vì làm hỏng cả lần xuất.
+    let num = |k: &str, lo: f64, hi: f64| {
+        v.get(k)?.as_str()?.parse::<f64>().ok().filter(|v| (lo..=hi).contains(v))
+    };
     Some(LoudnormMeasured {
-        input_i: num("input_i")?,
-        input_tp: num("input_tp")?,
-        input_lra: num("input_lra")?,
-        input_thresh: num("input_thresh")?,
-        target_offset: num("target_offset")?,
+        input_i: num("input_i", -99.0, 0.0)?,
+        input_tp: num("input_tp", -99.0, 99.0)?,
+        input_lra: num("input_lra", 0.0, 99.0)?,
+        input_thresh: num("input_thresh", -99.0, 0.0)?,
+        target_offset: num("target_offset", -99.0, 99.0)?,
     })
 }

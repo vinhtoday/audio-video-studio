@@ -282,10 +282,7 @@ pub(super) fn merged_request(doc: &Project, dir: &Path, media: &Path, fresh: &[I
     for p in req.video_paths.iter_mut().chain(&mut req.audio_paths) {
         *p = resolve(p);
     }
-    for slot in [&mut req.uploads.subtitle, &mut req.uploads.logo, &mut req.uploads.bgm].into_iter().flatten() {
-        *slot = resolve(slot);
-    }
-    for p in req.uploads.fonts.values_mut() {
+    for p in req.uploads.paths_mut() {
         *p = resolve(p);
     }
     req
@@ -322,6 +319,11 @@ async fn apply_update(
                 fresh.extend(files);
             }
         }
+        changed = true;
+    }
+    for (key, file) in &inc.inputs.part_images {
+        old_files.extend(doc.inputs.part_images.insert(key.clone(), file.clone()));
+        fresh.push(file.clone());
         changed = true;
     }
     if changed || inc.options.is_some() {

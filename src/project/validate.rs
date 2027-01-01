@@ -35,6 +35,18 @@ impl Project {
         if let Some(f) = &self.inputs.font {
             check_input("font", None, f, root, &mut issues);
         }
+        if let Some(f) = &self.inputs.part_title_image {
+            check_input("ảnh thẻ dùng chung", None, f, root, &mut issues);
+        }
+        for (key, f) in &self.inputs.part_images {
+            let index = key.strip_prefix("part_image_").and_then(|s| s.parse::<usize>().ok());
+            match index {
+                Some(i) if i > 0 && *key == format!("part_image_{i}") => {
+                    check_input("ảnh thẻ phần", Some(i), f, root, &mut issues);
+                }
+                _ => issues.errors.push(format!("Khoá ảnh thẻ không hợp lệ: {key} (cần part_image_1, part_image_2…).")),
+            }
+        }
         if self.inputs.audios.is_empty() {
             issues
                 .errors
@@ -123,6 +135,19 @@ pub fn parse_project(text: &str) -> Result<(Project, Vec<String>), String> {
     }
     if let Some(fields) = obj.get("inputs").and_then(Value::as_object) {
         for (key, val) in fields {
+            // part_images là bảng theo số phần, không phải một InputFile đơn.
+            if key == "part_images" {
+                if let Some(images) = val.as_object() {
+                    for (part, image) in images {
+                        if let Some(map) = image.as_object() {
+                            for field in map.keys().filter(|k| *k != "path" && *k != "label") {
+                                warnings.push(format!("Trường lạ \"inputs.part_images.{part}.{field}\" bị bỏ qua."));
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             if !INPUT_ROLES.contains(&key.as_str()) {
                 warnings.push(format!("Trường lạ \"inputs.{key}\" bị bỏ qua."));
             }
