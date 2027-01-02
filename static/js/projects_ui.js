@@ -10,6 +10,9 @@ import { addAudioFile, addClip, clearAllSources, onAudioChanged } from "./clips.
 import { setLogoFile } from "./post.js";
 import { setSubFile } from "./overlay.js";
 import { updateDurationWarnings } from "./split.js";
+// K5: ảnh thẻ (dùng chung + riêng từng phần) nạp lại khi mở dự án.
+import { clearImages as clearPartImages, setPartImageFile, setSharedImageFile } from "./part_title.js";
+import { trackBatch } from "./batch.js";
 
   // ======================================================= tiện ích
   function fmtDate(iso) {
@@ -69,10 +72,25 @@ import { updateDurationWarnings } from "./split.js";
         list.appendChild(empty);
         return;
       }
+      const all = $("project-select-all");
+      if (all) {
+        all.checked = false;
+        all.disabled = false;
+      }
       for (const p of items) {
         const row = document.createElement("div");
         row.className = "project-row";
         row.dataset.slug = p.slug;
+
+        // K5: ô chọn để xuất hàng loạt (Batch Dashboard).
+        const pick = document.createElement("input");
+        pick.type = "checkbox";
+        pick.className = "p-sel";
+        pick.dataset.slug = p.slug;
+        pick.title = `Chọn "${p.name || p.slug}" để xuất hàng loạt`;
+        pick.setAttribute("aria-label", `Chọn dự án ${p.name || p.slug}`);
+        pick.addEventListener("change", syncBatchButton);
+        row.appendChild(pick);
 
         const name = document.createElement("div");
         name.className = "p-name";
@@ -106,6 +124,7 @@ import { updateDurationWarnings } from "./split.js";
         row.appendChild(actions);
         list.appendChild(row);
       }
+      syncBatchButton();
     } catch (e) {
       list.innerHTML = "";
       const err = document.createElement("div");
@@ -139,6 +158,7 @@ import { updateDurationWarnings } from "./split.js";
       setBgmFile(null);
       setSubFile(null);
       setLogoFile(null);
+      clearPartImages();
       state.fontUploads.clear();
       state.fontPick = null;
       const fontBadge = $("txt-font-badge");
@@ -174,6 +194,14 @@ import { updateDurationWarnings } from "./split.js";
           badge.hidden = false;
           badge.textContent = `✓ ${file.name} (${formatBytes(file.size)}) — từ dự án`;
         }
+      }
+
+      // K5: ảnh thẻ tiêu đề — dùng chung + riêng từng phần (trước đây chỉ có
+      // trong `inputs`, không nằm trong `files` nên mở lại dự án mất ảnh).
+      const sharedCard = byRole("part_title_image")[0];
+      if (sharedCard) setSharedImageFile(await fetchProjectFile(sharedCard.url, sharedCard.label || sharedCard.media || "part_title_image.png"));
+      for (const f of byRole("part_images")) {
+        setPartImageFile(f.index, await fetchProjectFile(f.url, f.label || f.media || `part_image_${f.index}.png`));
       }
 
       // 3) Trim theo file (audio_trim) — đặt trước khi vẽ lại danh sách.
@@ -229,6 +257,71 @@ import { updateDurationWarnings } from "./split.js";
       showError(`Không xoá được dự án: ${e.message}`);
     }
   }
+
+  // ======================================================= K5: xuất hàng loạt
+  /** Các dự án đang được chọn (theo thứ tự trong danh sách). */
+  function pickedSlugs() {
+    return [...document.querySelectorAll("#project-list .p-sel:checked")].map((el) => el.dataset.slug);
+  }
+
+  function syncBatchButton() {
+    const n = pickedSlugs().length;
+    const btn = $("btn-project-batch");
+    if (btn) {
+      btn.disabled = n === 0;
+      btn.textContent = n ? `▶ Xuất hàng loạt (${n})` : "▶ Xuất hàng loạt";
+      btn.title = n ? `Xếp ${n} dự án vào hàng đợi và theo dõi tiến độ ở thẻ “Lô dự án”` : "Chọn ít nhất một dự án trong danh sách";
+    }
+    const all = $("project-select-all");
+    const boxes = document.querySelectorAll("#project-list .p-sel");
+    if (all && boxes.length) {
+      all.checked = n === boxes.length;
+      all.indeterminate = n > 0 && n < boxes.length;
+    }
+  }
+
+  async function exportBatch() {
+    const slugs = pickedSlugs();
+    if (!slugs.length) return;
+    const btn = $("btn-project-batch");
+    btn.disabled = true;
+    try {
+      const res = await fetch("/api/batches", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slugs }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        const e = d && d.error;
+        throw new Error(e ? (typeof e === "object" ? e.message : String(e)) : `HTTP ${res.status}`);
+      }
+      const failed = (d.projects || []).filter((p) => p.status === "error");
+      toast(`Đã xếp ${slugs.length} dự án vào hàng đợi${failed.length ? ` (${failed.length} dự án lỗi)` : ""}.`, failed.length ? "info" : "ok", 5000);
+      for (const el of document.querySelectorAll("#project-list .p-sel:checked")) el.checked = false;
+      syncBatchButton();
+      trackBatch(d.id);
+      loadProjectList();
+    } catch (e) {
+      showError(`Không xếp được lô: ${e.message}`);
+    } finally {
+      syncBatchButton();
+      btn.disabled = pickedSlugs().length === 0;
+    }
+  }
+
+  $("btn-project-batch").addEventListener("click", exportBatch);
+  $("project-select-all").addEventListener("change", (e) => {
+    const on = !!e.target.checked;
+    for (const el of document.querySelectorAll("#project-list .p-sel")) el.checked = on;
+    syncBatchButton();
+  });
+  // Lô: bấm tên dự án trong thẻ Lô → mở dự án đó (đi qua sự kiện để batch.js
+  // không phải import module này).
+  document.addEventListener("rvm:open-project", (e) => {
+    const slug = e.detail?.slug;
+    if (slug && !e.detail?.live) openProject(slug);
+  });
 
   // ======================================================= gắn nút
   $("btn-project-save").addEventListener("click", saveProject);

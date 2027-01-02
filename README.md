@@ -25,13 +25,14 @@ Web app chạy local (Rust + Axum + FFmpeg): **tải bản chạy sẵn** về (
 | 💬 **Phụ đề burn-in** | **Tự động nhận diện giọng nói (ASR — mặc định chạy local bằng whisper.cpp, không gửi audio ra ngoài)** sinh phụ đề — hoặc dùng tệp `.srt` sẵn. Karaoke theo từ (ASS `\kf`) khi có mốc từ. Màu hex tự đổi sang ASS `&H00BBGGRR&`. |
 | 💧 **Watermark** | Tên kênh (text) hoặc logo PNG/JPG/WEBP; 5 vị trí, độ đục, lề; chế độ **di chuyển 4 góc chống crop**; tự né **safe-zone** từng nền tảng. |
 | 🎚️ **Audio** | Âm lượng 0–200%, fade-out cuối bài, chế độ nhanh (giữ codec). Bật lớp overlay thì fast-mode tự tắt (filter buộc re-encode) — UI cảnh báo ngay. |
+| 📦 **Lô dự án, tiếp tục & an toàn dữ liệu** | Chọn nhiều dự án → xuất lần lượt, theo dõi tiến độ trực tiếp trên thẻ **Lô dự án** (huỷ cả lô, **Tiếp tục** phần chưa xong kể cả sau khi app tắt); CLI `batch --resume` chỉ render lại phần thiếu/hỏng; lưu dự án **không bao giờ mất bộ cũ** khi hết đĩa / lỗi ghi giữa chừng; audio ghép qua **FLAC trung gian** để chỉ nén AAC một lần; xuất hàng trăm phần không phình RAM / số file mở, kho là hard-link nên không chiếm đĩa hai lần. |
 | 👀 **Xem trước trực tiếp** | Khung đúng tỉ lệ preset + safe-zone + chữ + watermark render bằng CSS ngay trong app, chưa cần ffmpeg. |
 | 📼 **Kho video** | Section cuối trang, tự nạp sau mỗi lần xuất: xem trực tiếp (stream hỗ trợ Range/seek), tải xuống, xoá. |
 | 🗄️ **Giới hạn lưu trữ** (A3) | Kho video mặc định **5 GB / 200 file** (sửa trong UI hoặc `settings.json`; env `RVM_LIBRARY_MAX_GB`, `RVM_LIBRARY_MAX_FILES` ghi đè). Vượt ngưỡng → tự xoá file **cũ nhất** (sau mỗi job + lúc khởi động), không bao giờ đụng file job đang chạy; file đơn lớn hơn giới hạn được giữ lại + cảnh báo. Thanh dung lượng cảnh báo màu khi ≥ 80%; nút **Dọn ngay** xoá về 70% có xác nhận. Trước khi render, kiểm tra đĩa còn `tổng input × 3` — thiếu chỗ thì từ chối job với số GB còn/cần (statvfs / Windows API). |
 | 🏷️ **Tên sản phẩm** (A2) | Nhập tên ở bước Xuất → file tải về mang đúng tên đó: 1 preset `<tên>.mp4`, nhiều preset `<tên>_<preset>.mp4` + zip `<tên>.zip`. Làm sạch an toàn (NFC, ≤100 ký tự, xoá ký tự cấm, né tên Windows như `CON`); tuỳ chọn **bỏ dấu tiếng Việt** (`Kem chống nắng` → `Kem-chong-nang`). Trùng tên trong kho tự thành ` (2)`, ` (3)` — không bao giờ ghi đè. Header tải về dùng `filename` + `filename*` RFC 6266 nên trình duyệt hiện đúng dấu tiếng Việt. |
 | 🧠 **Cơ bản / Nâng cao** | Mặc định mở ở chế độ **Cơ bản**: chỉ còn ~11 ô (nguồn, 4 nền tảng hay dùng, hiệu ứng âm thanh, tên sản phẩm, xuất) — mọi quyết định kỹ thuật app tự chọn theo quy tắc (khung theo tỷ lệ nguồn, chia phần khi vượt giới hạn nền tảng, chuẩn hoá âm lượng −14 LUFS, ducking khi có nhạc nền, fade/crossfade, chất lượng Cân bằng) và liệt kê trong thẻ **Tóm tắt tự động** cạnh nút Xuất: mỗi dòng có nút **Đổi** nhảy thẳng tới ô tương ứng ở Nâng cao, **Tự động** trả về chế độ tự. Bật **Nâng cao** mở lại đủ 106 ô như bản cũ (gom nhóm thu gọn được); ô bị ẩn vẫn gửi giá trị mặc định lên server — **không đổi API**. Cài đặt phiên bản 2 tự nâng cấp từ bản cũ. |
 | 🌗 **Giao diện** | Dark/Light theo hệ điều hành, responsive từ 375px, tiếng Việt, **1 luồng tuyến tính 5 bước** (Nguồn → Nền tảng → Xem trước → Tuỳ chọn → Xuất) + kho video ở cuối — chỉ đúng 1 nút Xuất trên toàn trang. |
-| ✨ **Giao diện v2** | Làm mới theo phong cách uiverse.io / lucianlabs UX/UI: nền aurora trôi, card thuỷ tinh viền gradient, nút Xuất có viền sáng quay + ripple, nhóm pill có **con trỏ trượt**, **checkbox → công tắc**, thanh kéo phát sáng, vùng thả file viền gradient, chip preset viền gradient, toast thuỷ tinh có thanh thời gian (dừng khi rê chuột), modal nảy vào. JS thêm: theo dõi **3 bước ở hero** (tick khi xong), nghe thử audio ngay trong thẻ (mini player), nút **về đầu trang**, tooltip, phím tắt **Ctrl/⌘ + Enter** để xuất, nút Xuất chuyển **đang chạy → xong** kèm pháo giấy, đếm ký tự tên sản phẩm, card hiện dần khi cuộn. Mọi hiệu ứng tắt khi hệ chọn giảm chuyển động; theme sáng/tối đều được chỉnh riêng. |
+| ✨ **Giao diện v3 “On Air”** | Thiết kế lại theo **UI/UX Pro Max** (Dark Mode OLED + "cinema dark & play red"): nền gần đen, **một accent đỏ-rose cho hành động chính**, teal cho tín hiệu/trạng thái, hổ phách cho cảnh báo; chữ **Be Vietnam Pro** (đủ tiếng Việt, nhúng trong binary) + **JetBrains Mono** cho số/thời lượng; **icon SVG** thay mọi emoji; favicon + `theme-color`; viền tóc + highlight trên thẻ, tương phản chữ ≥ 4.5:1 ở cả hai theme. Giữ: nền aurora trôi, card thuỷ tinh viền gradient, nút Xuất có viền sáng quay + ripple, nhóm pill có **con trỏ trượt**, **checkbox → công tắc**, thanh kéo phát sáng, vùng thả file viền gradient, chip preset viền gradient, toast thuỷ tinh có thanh thời gian (dừng khi rê chuột), modal nảy vào. JS thêm: theo dõi **3 bước ở hero** (tick khi xong), nghe thử audio ngay trong thẻ (mini player), nút **về đầu trang**, tooltip, phím tắt **Ctrl/⌘ + Enter** để xuất, nút Xuất chuyển **đang chạy → xong** kèm pháo giấy, đếm ký tự tên sản phẩm, card hiện dần khi cuộn. Mọi hiệu ứng tắt khi hệ chọn giảm chuyển động; theme sáng/tối đều được chỉnh riêng. |
 | ✂️ **Tự chia phần** (B2) | Audio dài hơn `max_duration_sec` của preset: chọn **Cắt cụt** (hành vi cũ, mặc định) hoặc **Chia phần**. Chia thành **số phần tối thiểu**, dài gần đều nhau, **ưu tiên cắt tại đoạn im lặng** (`silencedetect`, trong ±15% độ dài phần), không phần vượt giới hạn, không phần ngắn hơn 5s. Mỗi phần là **một job con riêng** (tiến độ / huỷ / tải riêng), audio lấy đúng đoạn, video lặp từ đầu, fade-in 0.15s / fade-out 0.3s ở điểm cắt. Tên `<tên>_phan1.mp4`… (nhiều preset: `<tên>_<preset>_phan1.mp4`), zip gom vào thư mục từng preset. Tuỳ chọn gắn nhãn **"Phần i/n"** (vị trí, cỡ, màu; mặc định tắt). UI cảnh báo "Audio 8:20 > 3:00 → sẽ chia thành 3 phần", xem trước các điểm cắt trên thanh thời gian, **kéo tay từng điểm** hoặc dùng phím mũi tên (Shift = 5s); chế độ chia và tuỳ chọn nhãn được ghi nhớ. |
 | ⏱️ **Audio vài giây tới vài giờ** (K3) | **4 chiến lược chia**: theo giới hạn từng nền tảng (mặc định) · theo mức khuyến nghị · mục tiêu N phút (1–600) · **không chia** (xác nhận nền tảng bị vượt). **Hộp ước tính trước khi xuất**: số phần + dung lượng + thời gian theo tốc độ đã đo + đĩa trống; chưa có số đo (job đầu) thì nút **Đo nhanh 3s** render mẫu đúng thông số phổ biến để có ước tính ngay (`POST /api/render-stats/probe`). Cảnh báo > 20 phần / > 2 giờ; **từ chối** khi đĩa trống < 3× ước tính (file render + bản kho + zip cùng lúc). Job chia phần ghi `parts.json` — sau huỷ/lỗi bấm **"Tiếp tục các phần chưa xong"** chỉ render phần dở (phần xong kiểm bằng ffprobe rồi bỏ qua; input đổi → 400). Zip tải nhiều file **nén stream từ đĩa** + ZIP64, không dựng trong RAM; ≥ 10 phần tên đệm số 0 (`_phan01`…). Phần render **song song** (`RVM_PART_PARALLEL`); dò im lặng **cache theo hash nội dung** nên audio dài chỉ dò một lần. |
 | 🔁 **Loop mượt** (B4) | Khi chuỗi video ngắn hơn audio phải lặp: **crossfade tại điểm nối** `loop_crossfade_sec` (0 = tắt, mặc định **0.5s**, thanh kéo 0–2s). Gọi chuỗi đã ghép là C dài D: dựng **đơn vị lặp** `U = xfade(C[f:D], C[0:f], fade, f, offset = D − 2f)` dài `D − f` rồi lặp U (`-stream_loop -1`) cho hết audio — khung cuối của U nối liền khung đầu của U, không còn "nhảy" cảnh. Điều kiện `D ≥ 2f + 0.5`: không đủ thì **tự giảm f**, chuỗi dưới 1s thì **tắt crossfade** và báo trên UI. Đơn vị lặp dựng thành một pass riêng nên mọi chế độ khung (crop/pad/blur) và xfade giữa các clip đều được áp trước, còn chữ / watermark / visualizer **vẽ sau khi lặp** nên không bị crossfade; mỗi phần khi chia phần (B2) tự lặp lại từ đầu. `f` được **làm tròn theo số khung nguyên** (fade kết thúc sớm đúng 1 khung) để điểm nối không còn phần dư blend và không bị trùng/mất khung. |
@@ -44,6 +45,7 @@ Web app chạy local (Rust + Axum + FFmpeg): **tải bản chạy sẵn** về (
 - File hỏng / giả mạo đuôi `.mp4`/`.mp3` → từ chối với thông báo rõ ràng, không treo.
 - Font tiếng Việt: tự sinh `fonts.conf` cho ffmpeg, không lỗi ô vuông.
 - Job lỗi/song công đều tự dọn workspace — không phình đĩa.
+- Lưu dự án gặp hết đĩa / app bị tắt giữa chừng → luôn mở được bộ cũ **hoặc** bộ mới đầy đủ, không bao giờ mất file; file thừa tự dọn.
 - Preset thêm/sửa bằng `presets_config.json` — **không cần build lại**.
 
 ![Giao diện sáng](docs/screenshot-light.png)
@@ -126,8 +128,10 @@ Trên Windows dùng `./radio-video-merger.exe`. Đặt đường dẫn có kho�
 - `--dry-run` kiểm tra đầu vào, đếm biến thể và preset **trước khi chia phần**. Lệnh không ghi output, không thử render toàn bộ và không dự báo đủ chỗ đĩa. Khi xuất thật, mỗi dự án kiểm tra đĩa trước khi vào hàng đợi.
 - Các dự án chạy lần lượt, dùng chung kết quả dò encoder. Trong từng dự án, số job và phần chạy song song vẫn theo `RVM_MAX_JOBS` và `RVM_PART_PARALLEL`. Không mở server, không ghi kho video.
 - Mặc định gặp lỗi vẫn sang dự án tiếp theo. Thêm `--fail-fast` để dừng sau dự án lỗi đầu tiên. `Ctrl+C` dừng cả lô, giữ các file đã xuất. `--preset audio_only` ghi đè danh sách preset cho **mọi** dự án. Bỏ cờ này để giữ thiết lập từng tập.
-- `--json` ghi từng sự kiện trên một dòng stdout. Mỗi dự án bắt đầu bằng `project_start` có `project` và `index` từ 1. Sự kiện `progress`, `output`, `done`, `error` hoặc `plan` (chạy thử) mang cùng `index`. `project_end` ghi `exit_code` và số file media. Dòng cuối `batch_end` có `total`, `succeeded`, `failed`, `skipped`, `outputs`, `dry_run` và `exit_code`. `outputs` đếm MP3/MP4, kể cả file thành công trong dự án lỗi một phần.
+- `--json` ghi từng sự kiện trên một dòng stdout. Mỗi dự án bắt đầu bằng `project_start` có `project`, `resume` và `index` từ 1. Sự kiện `progress`, `output`, `done`, `error` hoặc `plan` (chạy thử) mang cùng `index`. `project_end` ghi `exit_code`, số file media `outputs` và `reused` (số phần của lần trước được giữ lại). Sự kiện của cả lô mang `index` 0: `disk_plan` (ước lượng chỗ cần: `output_bytes` là file đích của mọi dự án còn phải xuất, `temp_bytes` là file tạm lớn nhất của một dự án, `short` khi đĩa trống không đủ) và `disk_warning` khi có thể không đủ chỗ. Dòng cuối `batch_end` có `total`, `succeeded`, `failed`, `skipped`, `outputs`, `reused`, `dry_run`, `resume` và `exit_code`. `outputs` đếm MP3/MP4 mới xuất, kể cả file thành công trong dự án lỗi một phần.
 - Mã thoát chung ưu tiên `130` khi ngắt, `2` khi lỗi render hoặc lưu file, `1` khi đầu vào sai, `0` khi tất cả thành công. Lệnh `render` một dự án vẫn dùng định dạng sự kiện cũ.
+- `--resume` tiếp tục một lô trong cùng `--out` sau khi tắt máy, mất điện hoặc Ctrl+C. Mỗi lần xuất thật ghi trạng thái lô vào `<out>/.rvm-batch.json` ngay sau mỗi file hoàn tất (ghi nguyên vẹn: file tạm rồi đổi tên). Lần `--resume` kiểm từng phần đã xuất (còn trên đĩa, đúng số byte, ffprobe đọc được, đủ stream, thời lượng khớp) rồi **chỉ render lại phần thiếu, hỏng hoặc lỗi**; dự án đã xong toàn bộ được bỏ qua mà không cần render. Đầu vào (audio, video, nhạc nền, phụ đề, logo, font, ảnh thẻ), `--preset` hoặc `project.json` đổi là dự án đó render lại từ đầu. Phần render lại nhận lại đúng tên cũ (file ghi dở và ảnh bìa/caption cũ của phần đó được dọn); bản của lần chạy trước với input khác vẫn nằm trong `--out`.
+- Chạy lại **không** có `--resume` là lô mới: mọi dự án render lại, file trùng tên nhận hậu tố ` (2)` như trên.
 
 ### Cài FFmpeg theo hệ điều hành
 
@@ -216,15 +220,18 @@ clips   →  [1] chuẩn hoá từng clip (áp rotation, W×H, fps, yuv420p, -an
        →  [4] -stream_loop -1 (U hoặc C) + audio radio + volume/fade + -t <audio_dur> + burn overlay (SAU khi lặp)
 ```
 
+**Chuỗi audio** (giảm số lần nén AAC): ghép/trim audio → file **trung gian không nén mất mát** (`audio_intermediate`: `flac` mặc định | `wav` | `aac`) → mix (nếu có nhạc nền) → **một lần** nén AAC/MP3 cuối. Mở `audio_intermediate: "flac"` trong UI (Nâng cao → Hiệu ứng, chất lượng…) hoặc trong `options`; `aac` giữ hành vi cũ (nén lại mỗi khâu). Thí nghiệm `scripts/e2e_audio_intermediate.py` (chương trình tổng hợp 2 phút, so với bản ghép WAV lý tưởng): xem bảng ở mục *Kiểm thử*.
+
 | File / thư mục | Trách nhiệm |
 | --- | --- |
 | `src/main.rs` | Khởi động, bind cổng, graceful shutdown (kill ffmpeg, dọn workspace). |
-| `src/cli.rs`, `src/cli/batch.rs` | `render`, `validate` và `batch` dùng chung đường kiểm tra và lập kế hoạch xuất với API. |
+| `src/cli.rs`, `src/cli/batch.rs`, `src/cli/state.rs` | `render`, `validate` và `batch` dùng chung đường kiểm tra và lập kế hoạch xuất với API; `state.rs` = trạng thái bền vững của lô CLI (`.rvm-batch.json`) cho `--resume`. |
 | `src/jobs/` | Job cha → job con: `model.rs` (schema + validate), `prepare.rs` (ghép/trim/ASR/chia), `run.rs` (chạy + resume), `queue.rs` (hàng đợi, tiến độ, huỷ), `filters.rs` (lệnh render từng preset), `post.rs` (zip + lưu kho), `cleanup.rs`, `srt.rs`, `manifest.rs` (`parts.json`). |
-| `src/routes/` | HTTP API: `jobs.rs`, `staging.rs` (nhận multipart + tạo job), `validate.rs`, `library.rs`, `settings.rs`, `misc.rs`, `projects.rs`, `templates.rs`, `asr.rs`, `project_inputs.rs`. |
+| `src/routes/` | HTTP API: `jobs.rs`, `staging.rs` (nhận multipart + tạo job), `validate.rs`, `library.rs`, `settings.rs`, `misc.rs`, `projects.rs`, `templates.rs`, `asr.rs`, `project_inputs.rs` (lưu dự án an toàn), `batches.rs` (lô dự án). |
+| `src/batch.rs` | Kho lô dự án: `batches.json`, trạng thái trực tiếp tính từ job, đánh dấu `interrupted` sau khi mở lại app. |
 | `src/ffmpeg/` | `args.rs` (lệnh ffmpeg thuần), `audio.rs`, `probe.rs`, `progress.rs`, `sidecar.rs` (tự tải ffmpeg + chạy), `video.rs`. |
 | `src/split.rs` | Chia phần (B2/K3): kế hoạch phần, dò điểm im lặng (`silencedetect`), cache theo hash nội dung. |
-| `src/renderstats.rs` | Đo tốc độ render, ước tính số phần/dung lượng/thời gian, kiểm đĩa trống, phép đo nhanh 3 s. |
+| `src/renderstats.rs` | Đo tốc độ render, ước tính số phần/dung lượng/thời gian (tách đĩa tạm / output), kiểm đĩa trống (hệ số an toàn 3, chỉ 2 khi kho lưu được bằng hard-link), phép đo nhanh 3 s. |
 | `src/zipwriter.rs` | Zip "stored" tự viết: stream từ đĩa 64 KiB, CRC32, ZIP64. |
 | `src/presets.rs` | 12 preset builtin (kèm tier giới hạn + mức khuyến nghị) + override/thêm từ `presets_config.json`. |
 | `src/storage.rs` | Kho video, giới hạn dung lượng/số file, dọn cũ nhất, `settings.json`. |
@@ -232,7 +239,8 @@ clips   →  [1] chuẩn hoá từng clip (áp rotation, W×H, fps, yuv420p, -an
 | `src/project/` | `project.json`, kho dự án, validate, CLI render. |
 | `static/index.html` | Khung HTML của UI (chỉ markup — không còn CSS/JS nội tuyến). |
 | `static/css/` | 4 file CSS nối tiếp đúng thứ tự gốc (base → layout → components → theme) + `auto.css`. |
-| `static/js/` | 25 module ES (api, ui, state, presets, split, clips, trim, preview, mix, templates, export, projects, queue, overlay, post, fonts, library, main, ux…), mỗi module ≤ 400 dòng; nhúng qua bảng tài nguyên trong binary, phục vụ ở `/static/…`. |
+| `static/fonts/` · `static/favicon.svg` | Be Vietnam Pro 400/600/700/800 (latin + vietnamese) + JetBrains Mono 400–700 — OFL-1.1 (kèm file giấy phép), nhúng binary ~196 KB, không gọi mạng ngoài khi chạy; favicon SVG. |
+| `static/js/` | 27 module ES (api, ui, state, presets, split, clips, trim, preview, mix, templates, export, projects, queue, batch (Lô dự án), overlay, post, fonts, library, main, ux…); nhúng qua bảng tài nguyên trong binary, phục vụ ở `/static/…`. |
 
 <details>
 <summary><strong>Ghi chú tách module <code>src/</code> (0.9.0) — trước → sau</strong></summary>
@@ -459,7 +467,7 @@ Body `multipart/form-data`:
 }
 ```
 
-Các khoá âm thanh nhận cả hai dạng: phẳng ở gốc (`volume`, `fade_out`, `fast_mode`, `quality` — dạng giao diện gửi lên, như ví dụ trên) hoặc lồng trong `audio: {volume, fade_out, fast_mode, quality, encoder}`; nếu gửi cả hai thì dạng lồng thắng. Khi engine trả `options` trở lại (chi tiết dự án, template) thì luôn ở dạng lồng `audio`. Các khoá còn lại (`fit_mode`, `text`, `subtitle`, `watermark`, `split`, `mix`, `audio_trim`, `output_name`, `output_pattern`…) đúng như giao diện gửi lên; schema nằm trong `GET /api/openapi.json` (`components.schemas.JobUpload`), danh sách preset và encoder nhận được lấy từ `GET /api/capabilities`.
+Các khoá âm thanh nhận cả hai dạng: phẳng ở gốc (`volume`, `fade_out`, `fast_mode`, `quality` — dạng giao diện gửi lên, như ví dụ trên) hoặc lồng trong `audio: {volume, fade_out, fast_mode, quality, encoder, audio_intermediate}`; nếu gửi cả hai thì dạng lồng thắng. Khi engine trả `options` trở lại (chi tiết dự án, template) thì luôn ở dạng lồng `audio`. Các khoá còn lại (`fit_mode`, `text`, `subtitle`, `watermark`, `split`, `mix`, `audio_trim`, `output_name`, `output_pattern`…) đúng như giao diện gửi lên; schema nằm trong `GET /api/openapi.json` (`components.schemas.JobUpload`), danh sách preset và encoder nhận được lấy từ `GET /api/capabilities`.
 
 ```bash
 curl -s -X POST $BASE/api/jobs \
@@ -850,6 +858,34 @@ curl -s -o audio_000.wav -H "Authorization: Bearer $RVM_TOKEN" "$BASE/api/projec
 
 Lỗi giới hạn: đủ 50 dự án trả `409 conflict`; vượt `RVM_PROJECTS_MAX_GB` trả `507 disk_full`. Engine không bao giờ tự xoá dự án để nhường chỗ. Một dự án luôn phải có ít nhất 1 file audio và 1 file video (trừ khi `options` chỉ xuất `audio_only`); `remove` làm mất file cuối cùng của vai trò bắt buộc trả `400 bad_request` (vd `"Thiếu file audio (cần ít nhất 1)."`).
 
+Lưu dự án an toàn trước lỗi đĩa: bước lưu chuyển file mới vào `media/` với tên **không đè file cũ** (`bgm.mp3` đang có → `bgm-2.mp3`, `part_image_2-2.png`…), ghi `project.json` (file tạm + fsync + đổi tên) rồi mới xoá file cũ. Hết đĩa hay file bị khoá ở giữa → lăn ngược, dự án giữ nguyên bộ cũ (`507 disk_full` khi hết chỗ). Bị tắt đột ngột: luôn mở được bộ cũ hoặc bộ mới đầy đủ; file thừa được dọn ở lần lưu sau hoặc lúc khởi động. `files[]` của chi tiết dự án có thêm vai trò `part_title_image` (ảnh thẻ dùng chung) và `part_images` (`index` = số phần) để mở lại dự án nạp đủ ảnh thẻ.
+
+#### Lô dự án (Batch Dashboard)
+
+Chọn nhiều dự án rồi render lần lượt qua hàng đợi có sẵn (`RVM_MAX_JOBS`); theo dõi tiến độ trực tiếp, huỷ cả lô, tiếp tục các dự án chưa xong kể cả sau khi app bị tắt. Trạng thái lô nằm trong `<thư mục dữ liệu>/batches.json` (tối đa 50 lô).
+
+```bash
+# Tạo lô từ các slug đã chọn (theo thứ tự); `presets` tuỳ chọn ghi đè preset của mọi dự án.
+curl -s -X POST $BASE/api/batches -H "Authorization: Bearer $RVM_TOKEN" -H "Content-Type: application/json" \
+  -d '{"slugs":["tap-01","tap-02"]}'
+# → 201: {"id":"3f9c…","created_at":"…","presets":null,"projects":[{"slug":"tap-01","name":"Tập 1","job_ids":["…"],
+#          "status":"queued","progress":0,"done_count":0,"total_count":2,"error":null},…],
+#         "total":2,"done":0,"failed":0,"cancelled":0,"interrupted":0,"queued":2,"running":0,"progress":0}
+
+# Trạng thái trực tiếp (poll mỗi ~1,5 s khi còn job chạy/chờ) — dashboard dùng cái này.
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/batches/$BATCH_ID
+# Danh sách lô, mới nhất trước, kèm số theo trạng thái.
+curl -s -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/batches
+# Huỷ mọi job đang chạy / đang chờ của lô.
+curl -s -X POST -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/batches/$BATCH_ID/cancel
+# Xếp hàng lại mọi dự án chưa xong (bị gián đoạn vì app tắt, lỗi, đã huỷ); dự án done không bị đụng.
+curl -s -X POST -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/batches/$BATCH_ID/resume
+# Xoá lô khỏi danh sách (409 khi lô còn job đang chạy/chờ).
+curl -s -X DELETE -H "Authorization: Bearer $RVM_TOKEN" $BASE/api/batches/$BATCH_ID
+```
+
+`status` của một dự án trong lô: `queued` · `running` · `done` · `error` (kèm `error`) · `cancelled` · `interrupted` (job của lần chạy trước không còn vì app khởi động lại — bấm resume để xếp lại). Slug không có hoặc dự án thiếu file → `400` và không tạo lô; lỗi khi xếp hàng (đĩa, giới hạn kho, preset lạ) được ghi vào dự án tương ứng, dự án khác vẫn chạy. Tiếp tục **từng phần** của một job chia phần trong cùng một phiên chạy vẫn dùng `POST /api/jobs/{id}/resume`; resume của lô xếp lại cả dự án.
+
 ### 10. Template kênh
 
 ```bash
@@ -1118,13 +1154,19 @@ async function download(url) {
 | `DELETE` | `/api/projects/{slug}` | Xoá dự án. |
 | `POST` | `/api/projects/{slug}/render` | Render lại dự án. |
 | `GET` | `/api/projects/{slug}/media/{file}` | Tải một file media của dự án. |
+| `GET` | `/api/batches` | Danh sách lô dự án (mới nhất trước) kèm tóm tắt. |
+| `POST` | `/api/batches` | Tạo lô: render nhiều dự án lần lượt qua hàng đợi. |
+| `GET` | `/api/batches/{id}` | Trạng thái trực tiếp của lô (tiến độ từng dự án). |
+| `DELETE` | `/api/batches/{id}` | Xoá lô khỏi danh sách (409 khi còn job chạy/chờ). |
+| `POST` | `/api/batches/{id}/cancel` | Huỷ mọi job đang chạy / đang chờ của lô. |
+| `POST` | `/api/batches/{id}/resume` | Xếp hàng lại mọi dự án chưa xong của lô. |
 
 `fit_mode`: `cover|pad|blur` · `position` chữ: `top|middle|bottom` · watermark: `top_left|top_right|bottom_left|bottom_right|center` · `font.kind`: `default|system|upload`. Mọi lỗi API trả JSON `{error: {code, message}}` với `code` ổn định (`bad_request`, `unauthorized`, `not_found`, `conflict`, `disk_full`, …).
 
 ## 🧪 Kiểm thử
 
 ```bash
-cargo test --release   # 526 test (525 pass, 1 ignored; 0 warning)
+cargo test --release   # 559 test (558 pass, 1 ignored; 0 warning)
 cargo clippy --all-targets -- -D warnings   # CI: mọi cảnh báo = lỗi
 ```
 
@@ -1135,6 +1177,19 @@ Bộ E2E encode thật (`scripts/`): input xoay metadata, VFR, 4K, MKV/WebM/MOV,
 C5: `scripts/e2e_c5_relocate.py` (45 — đóng gói bằng `scripts/package_release.sh`, giải nén sang thư mục khác, chạy từ CWD khác: `GET /` khớp md5 `static/index.html`, thư mục dữ liệu + `presets_config.json` cạnh exe, `--check`/`--version`, thiếu ffmpeg → thoát 1 + hướng dẫn Linux + `error.log`, zip giữ bit +x).
 
 B4: `scripts/e2e_b4_loop_trim.py` (64 — E2E backend: clip 4s lặp cho audio 15s, đo sai khác điểm ảnh giữa 2 khung tại điểm nối, crossfade phải thấp rõ so với cắt cứng; trim 5→17s của audio 25s ra 12.04s; 2 file trim khác nhau; chia phần sau trim; 6 case 400) và `scripts/e2e_b4_ui.py` (63 — Playwright: kéo tay chuột/cảm ứng → tổng cập nhật, bàn phím, ô `mm:ss.s`, xuất thật audio 25s trim còn 12s → file ra 12.0s, cắt im lặng, file 220MB, 375px).
+
+**Thí nghiệm codec trung gian** (`scripts/e2e_audio_intermediate.py` — chương trình tổng hợp 2 phút, nguồn MP3 128 kbps, 3 đoạn ghép; "SNR / lý tưởng" so với bản ghép WAV không nén nên chỉ đo tác động của bước trung gian):
+
+| Đường | I (LUFS) | True peak (dBTP) | SNR / lý tưởng | SNR / số gốc | Thời gian CLI | File tạm |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 file, không ghép (mốc) | −14.6 | −1.8 | — | 23.33 dB | 3.03 s | 0 |
+| ghép + `aac` (cách cũ) | −14.6 | −1.8 | 33.71 dB | 22.77 dB (−0.56 dB) | 5.09 s | 2.9 MB |
+| ghép + `flac` (mặc định) | −14.6 | −1.8 | 54.70 dB | 23.33 dB (= mốc) | 3.59 s | 21.4 MB |
+| ghép + `wav` | −14.6 | −1.8 | 54.78 dB | 23.33 dB (= mốc) | 3.53 s | 21.2 MB |
+
+Bản cuối với `flac`/`wav` **khớp mốc 1 file** (độ ồn, true peak, SNR không đổi): nguồn chỉ còn đúng một lần nén AAC cuối thay vì hai. `flac` nhanh hơn `aac` ~1.4× (bỏ một lần nén) nhưng file tạm lớn ~7× (được dọn ngay khi job xong, đã tính trong ước tính đĩa trước khi xuất).
+
+**Tài nguyên khi xuất nhiều phần** (`scripts/e2e_resources.py`, server 2 lõi, lấy mẫu `/proc` 100 ms): 40 phần → VmHWM server **12.7 MB** (+2.9 MB so với job 1 phần), tối đa **15 fd** đang mở, RSS cả cây (server + ffmpeg) đỉnh 408 MB; 100 phần × 2 s → VmHWM **12.5 MB** (+2.8 MB), **16 fd**, cây 410 MB, 162 s; kho là hard-link của output nên workspace + kho của job 100 phần chiếm **23.5 MB** trên đĩa (tổng kích thước file 46.9 MB). RAM/fd của server không tăng theo số phần.
 
 ### Bộ script kiểm thử E2E (`scripts/`)
 
@@ -1151,13 +1206,17 @@ CI chạy bộ C3+C4+C5 trên ubuntu và C5 trên macOS sau mỗi push/PR — me
 | --- | --- | --- |
 | `e2e_a1_audio_only.py` · `e2e_a2_output_name.py` · `e2e_a3_storage.py` | tách MP3, tên sản phẩm, giới hạn kho | server đang chạy ở `RVM_E2E_BASE` (mặc định :3201) |
 | `e2e_b2_split.py` · `e2e_b4_loop_trim.py` · `e2e_c2.py` · `e2e_c3.py` · `e2e_c4.py` | chia phần, loop mượt + trim, template/BGM, xem thử + encoder, chế độ ghép + hàng đợi | tự khởi server riêng (cổng 3204/3205/3213/3214), cần binary `target/release/radio-video-merger` |
-| `e2e_batch.py` | Kiểm tra trước, tiếp tục sau lỗi, dừng sớm, trùng tên, MP3/LUFS, MP4 và Ctrl+C trên POSIX | Tự sinh media, không cần server |
+| `e2e_batch.py` | Kiểm tra trước (`disk_plan` theo tạm/output), tiếp tục sau lỗi, dừng sớm, trùng tên, MP3/LUFS, MP4, Ctrl+C trên POSIX; **`--resume`**: giữ phần đã xong, chỉ render lại phần thiếu/hỏng (tên file gốc, không " (2)"), SIGINT giữa chừng rồi `--resume` không trùng file, đổi input/preset → render lại | Tự sinh media, không cần server |
+| `e2e_k5_batch_dashboard.py` | Lô dự án: tạo lô nhiều dự án → poll tới xong (file có trong Kho, `batches.json`), request sai → 400/404 không tạo lô, huỷ → tiếp tục, SIGKILL server giữa chừng → mở lại thấy `interrupted`, không tự chạy lại → tiếp tục tới xong không trùng file, xoá lô, `batch.js` + thẻ Lô dự án | tự khởi server riêng, cần binary release + ffmpeg |
+| `e2e_resources.py` | Tài nguyên khi xuất nhiều phần (mặc định 40 phần × 5 s; `RVM_E2E_PARTS=100` để đo hàng trăm phần): lấy mẫu `/proc` của server cứ 100 ms — VmHWM không phình theo số phần (≤ +48 MB so với mốc 1 phần), số file mở có trần (nén zip từng file một lần), dung lượng workspace lúc cao nhất / sau khi dọn, zip đủ phần + CRC, Kho là hard-link của output | tự khởi server riêng, cần binary release + ffmpeg (Linux `/proc`) |
+| `e2e_audio_intermediate.py` | Thí nghiệm `audio_intermediate`: cùng một chương trình 2 phút render với `aac` / `flac` / `wav`, so với bản ghép WAV lý tưởng — độ dài, độ ồn (ebur128), true peak, SNR; thời gian, dung lượng tạm | CLI headless (không cần server), cần `numpy` + ffmpeg |
 | `e2e_p1_projects.py` · `e2e_p2_cli.py` | kho dự án (API so với CLI render cùng `project.json`, đủ 50 dự án → 409, vượt `RVM_PROJECTS_MAX_GB` → 507) và CLI headless (`--json`, mã thoát 1/2/130) | tự khởi server riêng (cổng trống), cần binary `target/release/radio-video-merger` |
 | `e2e_f2_control.py` · `e2e_f2_api_doc.py` · `e2e_f2_body_limits.py` | điều khiển engine từ ứng dụng khác (token, CORS + preflight, SSE, `callback_url` tới server nghe tạm, cảnh báo `RVM_HOST`, UI hỏi token), đối chiếu từng ví dụ của mục API trong README với server thật, trần body trả 413 | tự khởi server riêng (cổng trống), cần binary release; phần UI cần Playwright (thiếu thì bỏ qua), phần cú pháp ví dụ cần `node` (thiếu thì bỏ qua) |
 | `e2e_f3_asr.py` · `e2e_f3_ui_asr.py` | ASR local whisper.cpp: job `/api/asr`, cấu trúc `.srt`, huỷ, nhãn engine + bảng cue sửa được | cần `whisper-cli` + model `tiny` (thiếu thì TỰ BỎ QUA kèm lý do rõ); bản UI cần Playwright |
 | `e2e_f4_assets.py` | tệp đi kèm: 1 video 2 preset chia 2 phần → `.jpg` đúng kích thước, `.txt` đủ biến + PHẦN x/y + ghi công, `.credits.txt`, có trong zip + kho | cần binary release + ffmpeg |
 | `e2e_c5_relocate.py` | đóng gói + chép exe sang thư mục khác, `--check`, thiếu ffmpeg, zip. Phần "thiếu ffmpeg": 6a luôn chạy (RVM_FFMPEG_PATH trỏ file hỏng); 6b chỉ áp dụng trên máy không tự tải được ffmpeg (máy có mạng → app tự tải, 6b bỏ qua) | `zip`/`unzip`, `ffmpeg` trong PATH |
 | `e2e_m2_tiep_noi.py` · `e2e_m3_the_tieu_de.py` | nền nối tiếp giữa các phần (khung đầu phần 2/3 khớp bản không chia tại s_k — SSIM ≥ 0.9; 3 khung đầu khác nhau từng đôi; tần số trội nhạc nền khớp ±5%; Tiếp tục sau huỷ khớp framemd5) và thẻ tiêu đề từng phần (màu trội đúng từng phần; khung giây seconds+1 giống hệt bản không bật thẻ; thẻ kết có ở P1–2, không có ở P3; 3 ảnh bìa khác nhau; caption `danh_sach_phan`; validate 400; split-preview trả titles) | tự khởi server riêng, cần binary release + ffmpeg |
+| `e2e_k5_ui.py` | giao diện thật của Lô dự án (Playwright): ô chọn dự án ↔ nút Xuất hàng loạt (n), thẻ Lô dự án tự mở → Xong ✓ 100%, nút Huỷ/Tiếp tục/Xoá hiện đúng lúc, mở dự án từ lô, tải lại trang, Huỷ → Tiếp tục, 375px không tràn | `pip install playwright && playwright install chromium` |
 | `e2e_ui_front.py` · `e2e_m2_ui.py` · `e2e_m3_ui.py` | giao diện thật 0.9.1–0.9.3 (Playwright): định dạng thời lượng không bao giờ "x:60", trang Cơ bản ≤ 2500px, nút "Tiếp tục các phần chưa xong" hiện ngay; ô "Xem thử từ phần N"; nhóm thẻ tiêu đề đúng điều kiện hiện/ẩn theo số phần, bảng từng phần, ảnh riêng, lớp xem trước, payload preview mang đúng `part_title` | `pip install playwright && playwright install chromium` |
 | `e2e_templates.py` · `e2e_autosub.py` · `e2e_sweep.py` · `e2e_verify_fixes.py` · `e2e_multiaudio.py` | template, phụ đề tự động (cần mạng + khoá z.ai), quét preset, sửa lỗi cụ thể, nhiều audio | server đang chạy (`RVM_BASE`, mặc định :3000) |
 | `e2e_b4_ui.py` · `e2e_c2_ui.py` | giao diện thật (Playwright Chromium). `e2e_c2_ui.py` kiểm cả pill "N job đang chạy" trên header (bấm Xuất → hiện ≥ 1 trong 1 giây, bấm Huỷ → về 0 trong 1 giây, khớp thẻ hàng đợi) và slug template có Đ/đ | `pip install playwright && playwright install chromium` |
@@ -1173,6 +1232,7 @@ Biến môi trường cho E2E:
 - `RVM_E2E_MEDIA` — thư mục media test (mặc định `<repo>/e2e_media`, tự sinh khi thiếu bằng ffmpeg; không commit). Máy thiếu Pillow hoặc font hệ thống thì `logo.png`/`cover.jpg`/`font.ttf` được bỏ qua với cảnh báo — chỉ bộ C2/C4-UI cần các file này.
 - `RVM_E2E_MEDIA_LEGACY` — thư mục media cho bộ cũ (mặc định `<repo>/e2e_media/legacy`, sinh bằng `make_media.py`).
 - `RVM_E2E_*_PORT` — cổng của server riêng từng bộ (3204, 3205, 3213, 3214…).
+- `RVM_E2E_PARTS` — số phần của job đo tài nguyên trong `e2e_resources.py` (mặc định 40).
 
 Bộ cũ giai đoạn 0.4 (giữ làm lịch sử): `e2e_test.sh`, `e2e_phase2.sh`, `e2e_phase3.sh`, `e2e_ui_v2.sh`, `e2e_b2_ui.sh` dùng
 `agent-browser`/`ensure_server.sh` và một số đường dẫn còn tính theo máy phát triển — có thể cần chỉnh trước khi
@@ -1184,7 +1244,7 @@ chạy. Từ 0.9.0, `e2e_ui.py`, `e2e_v04.py`, `e2e_viz_wave.py`, `e2e_deep_*.py
 
 **Phát hành** (`.github/workflows/release.yml`) — quy trình:
 
-1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), cập nhật badge + ghi chú bản mới vào mục **Lịch sử phiên bản** trong README và file `RELEASE-<version>.md` (tài liệu dự án gồm README.md — tổng quan, kiến trúc, API, lịch sử phiên bản; SETUP.md — cài đặt & vận hành; RELEASE-<version>.md — ghi chú phát hành; scripts/README.md — hướng dẫn script kiểm thử).
+1. Tăng `version` trong `Cargo.toml` (Cargo.lock cập nhật khi build), cập nhật badge + ghi chú bản mới vào mục **Lịch sử phiên bản** trong README.md (một gạch đầu dòng tóm tắt + một khối `<details>` "Bản x.y.z — chi tiết" như các bản trước), đồng bộ số kiểm trong SETUP.md. Tài liệu của dự án gồm **đúng 2 file**: `README.md` — tổng quan, tính năng, API, lịch sử phiên bản; `SETUP.md` — cài đặt, cấu hình, vận hành, chạy kiểm thử/CI (không còn `RELEASE-<version>.md` hay `scripts/README.md` riêng).
 2. Commit rồi đẩy tag trùng version: `git tag v0.10.0 && git push origin v0.10.0`. Tag không khớp `Cargo.toml` → workflow FAIL ngay bước đầu (không phát hành nhầm).
 3. Workflow build `--release --locked` cho `linux-x64` (ubuntu-24.04), `windows-x64` (windows-2025), `macos-arm64` (macos-15), `macos-x64` (macos-15 — cross-compile `x86_64-apple-darwin`, chạy kiểm binary bằng Rosetta 2; Homebrew ngừng build bottle cho macOS Intel từ 9/2026 nên không dùng runner Intel nữa); mỗi binary qua `--version` + `--check`. `scripts/package_release.sh` đóng gói zip/tar.gz (file chạy + `presets_config.json` + `README.md` + `LICENSE`); gói Linux được giải nén sang thư mục khác và chạy thử (`--check`, `GET /` so khớp `static/index.html`).
 4. GitHub Release `v<version>` tạo với 4 gói + `SHA256SUMS.txt`; nội dung = lời dẫn tới mục *Lịch sử phiên bản* trong README + danh sách commit tự sinh.
@@ -1244,6 +1304,10 @@ App chạy local và xử lý media trên chính máy người dùng. Ngoại l�
 - Watermark moving xoay 4 góc theo chu kỳ cố định.
 - Chia phần (B2): bản xem trước trong UI vẽ chia **đều**; server có thể dời điểm cắt sang đoạn im lặng gần nhất (±15%) trừ các điểm đã **kéo tay** (dùng nguyên). Đoạn audio dưới 5s không tách thành phần riêng mà gộp vào phần trước.
 - Crossfade điểm nối (B4): chỉ áp dụng tại **điểm lặp** (cuối → đầu chuỗi) khi video ngắn hơn audio; với chuỗi nhiều clip đã có xfade giữa các clip, mỗi điểm nối lặp mất `f` giây nội dung (đơn vị lặp dài `D − f`). Chuỗi dưới 1s: tắt crossfade, lặp cắt cứng (báo trên UI). Trim audio dùng ffmpeg `atrim` chính xác tới sample; file > 200MB không vẽ dạng sóng (nhập số).
+- Lô dự án (Batch Dashboard): **Tiếp tục** của lô xếp lại **cả dự án** (input đã lưu hoặc preset ghi đè của lô) — tiếp tục **từng phần** chỉ có ở `POST /api/jobs/{id}/resume` và phải trong cùng một phiên chạy; sau khi app tắt, dự án dở dang được render lại từ đầu. Lô chỉ chặn job còn chạy/chờ khi xoá; job của lô đã kết thúc vẫn nằm trong Hàng đợi/Kho như job thường. `batches.json` giữ tối đa 50 lô (cũ nhất tự rơi khỏi danh sách, job và file không bị đụng).
+- File trung gian `flac` (mặc định từ bản này) **lớn hơn** bản `aac` cũ (~140 KB/s so với ~24 KB/s: 2 phút ≈ 21 MB so với 2,9 MB) và được dọn ngay sau khi job xong; đĩa trống cần thêm được tính trong ước tính trước khi xuất. Thí nghiệm đo trên tín hiệu tổng hợp — với lời nói + nhạc radio kết quả SNR/độ ồn như bảng ở mục *Kiểm thử*; nếu máy chậm/đĩa chật, `wav` nhanh hơn một chút nhưng tốn ~26% đĩa hơn `flac`, `aac` giữ hành vi cũ.
+- CLI `--resume` trên ổ không có hard-link (FAT/exFAT, một số ổ mạng): nếu app bị tắt đúng lúc đang copy file ra thư mục `--out`, bản dở dang (chưa ghi vào trạng thái) không bị nhận diện là partial — lần resume có thể sinh tên ` (2)`; xoá tay file dở rồi chạy lại. Ổ có hard-link (ext4, APFS, NTFS) không gặp trường hợp này (publish là đổi tên nguyên vẹn).
+- Kho video chỉ **không chiếm đĩa hai lần** (hệ số an toàn đĩa 2 thay vì 3) trên hệ file có hard-link (ext4, APFS, NTFS…); NFS/FAT/exFAT hoặc thư mục mạng → copy như cũ, hệ số 3.
 
 ## 📄 License
 
@@ -1259,11 +1323,22 @@ MIT — xem [LICENSE](LICENSE).
 
 ## Lịch sử phiên bản
 
-- **Bản 0.10.0 (18/12) — Khoá hành vi chuẩn + nút Tiếp tục chủ động + CI macOS xanh** (chi tiết: `RELEASE-0.10.0.md`):
+- **Chưa phát hành (02/01) — An toàn dữ liệu · Batch Resume · Batch Dashboard · FLAC trung gian · tối ưu RAM/đĩa** (theo 5 ưu tiên của `AUDIT-audio-video-studio.md`):
+  - **Bảo toàn dữ liệu khi hết đĩa / lỗi ghi giữa chừng**: lưu dự án (`PUT/POST /api/projects`) trở thành một giao thức commit — plan tên file mới không đè file cũ (`bgm.mp3` đang có → `bgm-2.mp3`) → chuyển file vào `media/` → ghi `project.json` (file tạm + fsync + đổi tên + fsync thư mục) là **điểm commit** → mới xoá file cũ không còn tham chiếu → quét file mồ côi. Lỗi ở bước nào (hết đĩa `507 disk_full` kèm gợi ý, file bị khoá, app bị tắt đột ngột) đều lăn ngược về đúng bộ cũ; tắt máy giữa chừng luôn mở được bộ cũ hoặc bộ mới đầy đủ, không có trạng thái nửa vời; 16 test bơm lỗi tại từng bước (kể cả "crash" không lăn ngược rồi khởi động lại).
+  - **Batch Resume (CLI)**: `radio-video-merger batch --resume` — trạng thái lô bền vững (`.rvm-batch.json` trong thư mục output: vân tay SHA-256 của mọi input + preset + từng phần đã xong), sau khi tắt máy chỉ render lại phần thiếu/hỏng (ffprobe xác thực file: đủ byte, còn audio/video, độ dài ±0.5 s), giữ nguyên tên file gốc (không sinh " (2)"), input hoặc `--preset` đổi → render lại dự án đó. Sự kiện JSON: `project_start.resume`, `project_end.reused`, `batch_end.reused/resume`, `disk_plan`/`disk_warning` (ước tính đĩa **tách phần tạm / phần output** cho cả lô trước khi chạy).
+  - **Batch Dashboard (web)**: API `/api/batches` (tạo từ các slug, danh sách, trạng thái trực tiếp, huỷ cả lô, **Tiếp tục**, xoá) + thẻ **Lô dự án** trong UI: tick nhiều dự án → "Xuất hàng loạt (n)" → thẻ tự mở, poll 1,5 s khi còn job chạy/chờ, tiến độ + số file từng dự án, nút Huỷ / Tiếp tục dự án chưa xong / Xoá, bấm tên dự án để mở, toast khi lô kết thúc. Trạng thái lưu ở `batches.json` (tối đa 50 lô): app tắt giữa chừng → dự án dở dang hiện `interrupted` và **không tự chạy lại**, bấm Tiếp tục để xếp lại. Dự án có thể chọn ngay vì `GET /api/projects/{slug}` trả ảnh thẻ tiêu đề (`part_title_image`, `part_images`).
+  - **Audio chất lượng cao — FLAC trung gian**: `options.audio_intermediate` = `flac` (mặc định) | `wav` | `aac` (cách cũ). Bước ghép/trim ghi file trung gian không nén mất mát → chỉ còn **một lần** nén AAC/MP3 cuối. Thử nghiệm (bảng ở mục *Kiểm thử*): bản cuối `flac` khớp mốc 1 file (SNR 23.33 dB so với số gốc, I −14.6 LUFS, TP −1.8 dBTP) trong khi `aac` mất 0.56 dB SNR; CLI nhanh hơn 5.09 s → 3.59 s; đổi lại file tạm 2.9 MB → 21.4 MB cho 2 phút (dọn ngay, đã tính trong ước tính đĩa). UI có ô chọn ở Nâng cao → Hiệu ứng, chất lượng.
+  - **Tối ưu RAM/đĩa khi xuất hàng trăm phần**: zip nén **từng file một lúc** từ đĩa (64 KiB, tối đa ~16 fd đang mở thay vì mở đồng thời mọi output, dự phòng từ kho khi file workspace biến mất); lưu kho bằng **hard-link** (cùng thư mục dữ liệu → bản kho tốn 0 byte; hệ số an toàn đĩa 2 thay vì 3 khi ổ có hard-link, copy như cũ khi không); ước tính đĩa tách `temp`/`output`; dọn file mồ côi của mọi dự án lúc khởi động. Đo thật: 100 phần × 2 s → VmHWM server **12.5 MB** (+2.8 MB so với job 1 phần), **16 fd**, workspace + kho chiếm 23.5 MB trên đĩa (tổng kích thước 46.9 MB).
+  - **Giao diện v3 “On Air”** (skill UI/UX Pro Max + hướng dẫn bộ skill web): token màu mới (OLED + đỏ-rose + teal), chữ Be Vietnam Pro/JetBrains Mono nhúng binary (woff2, `unicode-range` tiếng Việt, preload), icon SVG sprite thay emoji (HTML + JS), favicon/`theme-color`/mô tả trang, mọi màu hard-code trong CSS quy về biến, ảnh README chụp lại bằng `scripts/ui_shots.py --docs`; bố cục, id, class, hành vi và 375px giữ nguyên (bộ E2E giao diện vẫn xanh).
+  - **Tài liệu còn đúng 2 file**: nội dung `RELEASE-0.10.0.md` gộp vào *Lịch sử phiên bản* (khối `<details>`), `scripts/README.md` gộp vào SETUP.md mục 5.3; hai file cũ xoá.
+  - **Rà soát mã nguồn trước khi đẩy** (tìm lỗi cụ thể, có test hồi quy): (1) test hard-link chỉ chạy trên Unix (`cfg(unix)`) — bản trước làm CI Windows không compile được; (2) lô có nhiều biến thể ghép: một job lỗi nhưng job anh em còn chạy → dự án vẫn `running` (không hiện nút Tiếp tục / không cho xoá lô đang chạy); (3) `POST /api/batches/{id}/resume` đọc-ghi một lượt nguyên vẹn trong khoá — bấm đúp chỉ xếp hàng một lần, request sau 400; (4) watcher ghi lại trạng thái khi job dừng dù không có dashboard poll — đóng tab ngay sau khi job xong không làm dự án bị coi là gián đoạn; (5) lỗi khi ghi `project.json`/đổi tên lúc tạo dự án → dọn thư mục tạm, và quét `.incoming-*` còn sót lúc khởi động (trước đây rò rỉ đĩa vô hình với giới hạn kho); (6) kiểm đĩa đo đúng **ổ của thư mục dữ liệu** (trước đo ổ của thư mục chạy) và tính thêm bản copy của kho trên ổ không có hard-link; (7) quét mồ côi không xoá file được tham chiếu bằng đường dẫn tuyệt đối trỏ vào `media/` của chính dự án; (8) `batch.js`: bỏ kết quả poll của lô cũ khi đã đổi lô, khoá nút trong lúc gửi; (9) `e2e_b4_ui.py` tự tạo thư mục output (trước phụ thuộc script khác chạy trước).
+  - Sửa kèm: `project_detail` đẩy ảnh thẻ vào `files[]`; `resume` của job chia phần báo rõ mọi input trong vân tay; `e2e_f2_api_doc.py` đếm đúng 47 path / 57 thao tác; README/SETUP cập nhật 556 test.
+  - **Kiểm chứng**: `cargo test --release --locked` 558 pass, 1 ignored; `cargo clippy --all-targets --locked -- -D warnings` sạch (rustc 1.101); 27 module ES cú pháp OK; E2E: `e2e_k5_batch_dashboard.py` 56/56 · `e2e_k5_ui.py` 31/31 (Playwright) · `e2e_resources.py` 15/15 với 40 phần và 15/15 với 100 phần · `e2e_audio_intermediate.py` PASS · `e2e_batch.py` PASS (kể cả `--resume` và SIGINT) · `e2e_f2_api_doc.py` 119/119 · `e2e_p1_projects.py` 50/50 · bộ giao diện Playwright sau thiết kế lại: `e2e_ui_front.py` 71/71 · `e2e_c2_ui.py` 36/36 · `e2e_m2_ui.py` 20/20 · `e2e_m3_ui.py` 24/24 · `e2e_v08_ui.py` 17/17 · `e2e_ui_k3.py` 29/29 · `e2e_b4_ui.py` 63/63 · `e2e_k5_ui.py` 31/31 · `e2e_f4_assets.py` PASS.
+- **Bản 0.10.0 (18/12) — Khoá hành vi chuẩn + nút Tiếp tục chủ động + CI macOS xanh** (chi tiết bên dưới):
   - **Nút "Tiếp tục các phần chưa xong" chủ động**: job bị huỷ/lỗi khi đã có ≥ 1 phần xong → app **tự mở rộng thẻ Hàng đợi**, **cuộn tới đúng job** và hiện toast **"Đã huỷ — N/M phần xong"** kèm nút **"Tiếp tục"** — nhìn thấy được ngay trong 1 giây, không nằm trong phần thu gọn; bấm nút trong toast hoặc trên thẻ job đều chạy nốt đúng phần còn thiếu (Playwright: kịch bản C4 mới trong `scripts/e2e_ui_front.py`, ngưỡng "hiện trong 1 giây" siết từ 1,5s cũ).
   - **Caption `.txt`**: `{tieu_de_phan}` **luôn có giá trị** — 3 mức ưu tiên: tiêu đề riêng của phần (`part_title.per_part`) → tiêu đề tự động (first_cue) → chuỗi `text_template` của thẻ tiêu đề đã thay biến (mặc định `"{ten} — Phần {phan}/{tong_phan}"`); `{danh_sach_phan}` giờ MỌI dòng đều có dạng "Phần n/N — <tiêu đề>" (không còn dòng trơ "Phần n/N"); unit test cho đủ 3 mức + danh sách phần.
   - **CI/Release macOS xanh**: Homebrew ngừng build bottle cho macOS Intel (9/2026) — job trên `macos-15-intel` từng compile ffmpeg + 17 dependency từ mã nguồn 75+ phút rồi bị huỷ vì timeout ("Cancelled after 20m"), job ARM bị "not acquired by Runner" do GitHub thiếu capacity. Sửa: build `macos-x64` cross-compile trên runner ARM + chạy kiểm bằng Rosetta 2; gộp 2 job `Kiểm chứng gói` macOS thành 1 (arm64 native + x64 Rosetta); job E2E macOS nâng trần 15 → 30 phút.
-  - Khôi phục **`scripts/README.md`** (script nào chạy trong CI, script nào chạy tay, thứ tự `make_media.py`); `e2e_ui_k3.py` / `e2e_m2_ui.py` / `e2e_m3_ui.py` tự tạo `e2e_media/` khi thiếu (gọi `make_media.py` + `ensure_media()`) — clone sạch chạy ngay không FileNotFoundError.
+  - Khôi phục **`scripts/README.md`** (script nào chạy trong CI, script nào chạy tay, thứ tự `make_media.py`; từ bản sau 0.10.0 nội dung này gộp vào SETUP.md mục 5.3); `e2e_ui_k3.py` / `e2e_m2_ui.py` / `e2e_m3_ui.py` tự tạo `e2e_media/` khi thiếu (gọi `make_media.py` + `ensure_media()`) — clone sạch chạy ngay không FileNotFoundError.
 - **Bản 0.9.4 (17/12) — Gộp tài liệu về đúng 2 file · rà soát 0.9.3**:
   - Tài liệu dự án gộp về **README.md** (tổng quan, kiến trúc, API đầy đủ, lịch sử) + **SETUP.md** (cài đặt & vận hành): gộp `docs/API.md` thành mục **API** trong README; gộp ghi chú kỹ thuật M2/M3 (`docs/REFACTOR_NOTES.md`) và nội dung RELEASE-0.9.2/0.9.3 vào Lịch sử phiên bản; rồi xoá 4 file đó. README bỏ trùng lặp với SETUP (bảng biến đầy đủ, bảng khắc phục sự cố, cài Windows từng bước) — mỗi nội dung chỉ nằm ở một nơi.
   - Test ràng buộc tài liệu API theo kịp: unit test `control.rs` và E2E `scripts/e2e_f2_api_doc.py` giờ đối chiếu **README.md** với server thật — mọi route của `openapi.json` phải có mặt trong README, mọi route README nhắc phải tồn tại, mọi khối `bash`/`python`/`js` trong README phải đúng cú pháp.
@@ -1301,6 +1376,102 @@ MIT — xem [LICENSE](LICENSE).
 - **Bản 0.2 (24/11)** — Cắt đúng `max_duration_sec` của preset (fade-out tính lại để kết thúc tại điểm cắt), UI cảnh báo trước khi render, API nhận cả dạng flat + lồng, validate âm lượng/fade sớm, whitelist 18 transition xfade.
 
 Ghi chú đầy đủ từng bản:
+
+<details>
+<summary><strong>Bản 0.10.0 — chi tiết (ghi chú phát hành)</strong></summary>
+
+Bản 0.10.0 khoá các tính năng đã ra mắt từ 0.9.1–0.9.3 thành hành vi chuẩn,
+bổ sung tiện ích "Tiếp tục" rõ ràng hơn và sửa hẳn lỗi CI/Release trên
+macOS. Ai nâng cấp từ 0.9.0 trở về trước cần đọc mục **Hành vi mặc định mới**
+bên dưới.
+
+### Hành vi mặc định mới: video nền và nhạc nền nối tiếp giữa các phần
+
+Từ 0.9.2 (giờ là hành vi MẶC ĐỊNH chính thức): khi chia phần, nền video của
+phần k bắt đầu **đúng chỗ phần k-1 kết thúc** (pha `s_k mod U` của chu kỳ
+lặp), như thể một video nền lặp liên tục bị cắt ra làm nhiều phần. Nhạc nền
+(BGM) cũng nối tiếp theo đúng pha; watermark di chuyển chạy theo đồng hồ của
+toàn bộ audio.
+
+- Không muốn nối tiếp (mỗi phần nền bắt đầu lại từ đầu như bản ≤ 0.9.1):
+  đặt `options.split.continuous_background` = **`false`** trong request
+  `POST /api/jobs` (UI: Nâng cao → *Cắt cụt / chia phần* → tắt công tắc
+  "Video nền nối tiếp giữa các phần").
+- Giao diện có ô **"Xem thử từ phần N"** để kiểm tra mối nối trước khi xuất.
+- Thanh tiến độ có phạm vi `visuals.progress_scope`: `part` (mặc định — mỗi
+  phần chạy 0→100%) hoặc `overall` (chạy theo vị trí trên toàn bộ audio).
+
+### Thẻ tiêu đề và ảnh bìa từng phần
+
+Chia ≥ 2 phần có thể gắn **thẻ tiêu đề** hiện ở `part_title.seconds` giây
+đầu mỗi phần (mặc định 3s, mờ vào/ra), nền là ảnh (dùng chung hoặc **ảnh
+riêng từng phần**), khung đầu của phần (mờ + tối) hoặc màu đặc; thẻ kết
+"Xem tiếp Phần {phan_sau}" ở cuối mỗi phần trừ phần cuối. Tiêu đề tự động
+lấy **câu phụ đề đầu của phần** (`auto_titles: "first_cue"`, ≤ 60 ký tự).
+
+**Ảnh bìa từng phần** (`thumbnail.per_part`): mỗi phần có một file
+`<tên>_phanNN.jpg` chụp đúng khung giữa thẻ — đúng thiết kế thẻ (ảnh +
+chữ), 3 phần ra 3 ảnh bìa khác nhau.
+
+Caption `.txt` từ 0.10: biến `{tieu_de_phan}` **luôn có giá trị** — ưu tiên
+tiêu đề riêng của phần → tiêu đề tự động (first_cue) → chuỗi `text_template`
+của thẻ đã thay biến (mặc định `"{ten} — Phần {phan}/{tong_phan}"`). Mọi dòng
+của `{danh_sach_phan}` đều có dạng `Phần n/N — <tiêu đề>` (dán vào bình luận
+ghim được).
+
+### Nút "Tiếp tục các phần chưa xong" thông minh hơn
+
+Job bị **huỷ/lỗi mà đã có ≥ 1 phần hoàn tất** → app tự **mở rộng thẻ Hàng
+đợi**, **cuộn tới đúng job đó** và hiện toast **"Đã huỷ — N/M phần xong"**
+kèm nút **"Tiếp tục"** (nút luôn nhìn thấy được ngay trong 1 giây, không nằm
+trong phần đang thu gọn). Bấm "Tiếp tục" — trên thẻ job hoặc trong toast —
+job chạy nốt đúng các phần còn thiếu, phần đã xong không render lại.
+
+### Giới hạn theo nền tảng
+
+Đủ bảng giới hạn thời lượng theo nền tảng (TikTok 10 phút, Reels/Shorts 3
+phút, Facebook 90 phút, YouTube 12 giờ, v.v.), tuỳ chỉnh được từng preset
+qua `PUT /api/preset-limits` (giây, tính bằng đơn vị GB thập phân khi gắn
+dung lượng). Giới hạn là **mặc định khuyến nghị**, không ép: audio dài hơn
+giới hạn sẽ được **chia phần** (xem dưới) trừ khi tắt chia.
+
+### Chiến lược chia phần
+
+Audio dài hơn giới hạn nền tảng được chia tự động theo chiến lược chọn được
+(`split.strategy`):
+
+- `even` — chia đều theo thời lượng (mặc định);
+- `silence` — ưu tiên điểm im lặng gần mốc chia (silencedetect, lệch tối đa
+  ±30% độ dài phần) để cắt tại chỗ nghỉ tự nhiên;
+- `manual` — chỉ dùng điểm cắt tay.
+
+Điểm chia xem trước được bằng `POST /api/split-preview` (cùng hàm
+`plan_splits` + `silencedetect` với job thật, sai lệch ≤ 0,05s); kèm SRT thì
+trả luôn tiêu đề đề xuất từng phần. Chạy nhiều phần song song (mặc định số
+luồng = ncpu/4, tối đa 4, chỉnh bằng `RVM_PART_PARALLEL`); huỷ giữa chừng rồi
+"Tiếp tục" ra file giống hệt chạy thẳng (framemd5).
+
+### Khác
+
+- `scripts/README.md` trở lại: bảng script nào chạy trong CI, script nào chạy
+  tay, thứ tự `make_media.py`; `e2e_ui_k3.py` / `e2e_m2_ui.py` / `e2e_m3_ui.py`
+  tự tạo `e2e_media/` khi thiếu (gọi `make_media.py`) — clone sạch chạy ngay,
+  không còn FileNotFoundError.
+- Sửa CI/Release trên macOS cho xanh: Homebrew ngừng build bottle cho macOS
+  Intel (9/2026) khiến job trên runner `macos-15-intel` compile ffmpeg từ mã
+  nguồn 75+ phút rồi bị huỷ vì timeout. Bản 0.10 build macos-x64 bằng
+  cross-compile trên runner ARM và chạy kiểm bằng Rosetta 2; gộp 2 job kiểm
+  chứng gói macOS thành 1; job E2E macOS nâng trần 15 → 30 phút (cache lạnh
+  lần đầu).
+- Đóng gói phát hành: 4 gói `linux-x64` / `windows-x64` / `macos-arm64` /
+  `macos-x64` + `SHA256SUMS.txt`, kiểm chứng chéo từng gói bằng đúng
+  `--check` trên runner đúng nền tảng (gói x64 qua Rosetta).
+
+Nâng cấp: chép binary mới đè file cũ hoặc giải nén gói phát hành mới —
+`project.json` / template kênh đọc được từ mọi bản 0.9+ (hành vi
+`continuous_background` mặc định mới xem mục đầu).
+
+</details>
 
 <details>
 <summary><strong>Ghi chú kỹ thuật 0.9.2 — nền nối tiếp giữa các phần (M2)</strong></summary>

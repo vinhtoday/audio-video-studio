@@ -22,7 +22,7 @@ mod run;
 mod srt;
 
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 #[cfg(test)]
 mod cleanup_tests;
@@ -55,6 +55,7 @@ pub use model::{
     ChildPart,
     ChildJob,
     RetryPayload,
+    ResumeSeed,
     Job,
     JobErrorKind,
     JobEvent,
@@ -70,8 +71,6 @@ pub(crate) use manifest::PartsManifest;
 #[allow(unused_imports)]
 pub use queue::{parse_max_jobs, parent_progress};
 pub(crate) use prepare::{ClipInfo, merge_audios, mix_audio, original_size_mismatch, plan_splits_for_job};
-#[cfg(test)]
-use post::read_with_fallback;
 use prepare::{part_out_duration, parts_for, PreparedOriginal, PreparedJob, prepare_job};
 #[cfg(test)]
 use prepare::needs_split;

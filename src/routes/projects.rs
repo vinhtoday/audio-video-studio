@@ -40,6 +40,7 @@ use crate::project::{
     read_stored,
     valid_slug,
     validate_name,
+    write_project_file,
 };
 
 use super::{
@@ -71,7 +72,9 @@ use super::{
 /// Một file trong `media/` kèm URL để UI tải lại khi mở dự án.
 #[derive(Debug, Clone, Serialize)]
 pub struct MediaFile {
-    /// `videos` | `audios` | `bgm` | `subtitle` | `logo` | `font`.
+    /// `videos` | `audios` | `bgm` | `subtitle` | `logo` | `font` |
+    /// `part_title_image` (ảnh thẻ dùng chung) | `part_images` (ảnh thẻ riêng
+    /// từng phần, `index` = số phần).
     pub role: &'static str,
     /// Thứ tự trong vai trò (từ 0); vai trò một file → 0.
     pub index: usize,
@@ -132,6 +135,15 @@ pub fn project_detail(root: &Path, stored: &StoredProject) -> ProjectDetail {
         if let Some(f) = slot {
             push(role, 0, f);
         }
+    }
+    // K5: ảnh thẻ tiêu đề (dùng chung + riêng từng phần) cũng nằm trong `files`
+    // để mở lại dự án trên web nạp lại đủ ảnh — trước đây chỉ có trong `inputs`.
+    if let Some(f) = &stored.doc.inputs.part_title_image {
+        push("part_title_image", 0, f);
+    }
+    for (key, f) in &stored.doc.inputs.part_images {
+        let index = key.strip_prefix("part_image_").and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+        push("part_images", index, f);
     }
     ProjectDetail {
         slug: stored.slug.clone(),
@@ -244,11 +256,20 @@ pub async fn create_project(
         return Err(e.into());
     }
     let slug = free_slug(&root, &doc.name);
-    std::fs::write(staging.join(PROJECT_FILE), doc.to_json())
-        .map_err(|e| AppError::internal(format!("Không ghi được {PROJECT_FILE}: {e}")))?;
-    // Đổi tên thư mục = một lượt nguyên vẹn: không bao giờ có dự án nửa vời.
-    std::fs::rename(&staging, root.join(&slug))
-        .map_err(|e| AppError::internal(format!("Không lưu được dự án: {e}")))?;
+    // Ghi + fsync rồi mới đổi tên thư mục staging thành slug: dự án chỉ xuất
+    // hiện trong kho khi project.json đã xuống đĩa trọn vẹn.
+    // Ghi JSON rồi đổi tên thư mục = một lượt nguyên vẹn: không bao giờ có dự án
+    // nửa vời. Lỗi ở bước nào cũng dọn thư mục tạm (hết đĩa lúc ghi JSON, đĩa
+    // không cho đổi tên…) — file đã nhận không thành rác vô hình trong kho.
+    let committed = write_project_file(&staging.join(PROJECT_FILE), &doc)
+        .map_err(|e| AppError::internal(format!("Không ghi được {PROJECT_FILE}: {e}")))
+        .and_then(|_| {
+            std::fs::rename(&staging, root.join(&slug)).map_err(|e| AppError::internal(format!("Không lưu được dự án: {e}")))
+        });
+    if let Err(e) = committed {
+        remove_dir_quiet(&staging).await;
+        return Err(e);
+    }
     let stored = read_stored(&root, &slug).map_err(AppError::internal)?;
     Ok((StatusCode::CREATED, Json(project_detail(&root, &stored))))
 }
@@ -376,9 +397,18 @@ pub async fn update_project(
         remove_dir_quiet(&staging).await;
         return Err(e.into());
     }
-    if let Err(e) = commit_update(&root, &slug, &staging, &dir, &edit.doc, &edit.old_files, &edit.fresh) {
+    let mut edit = edit;
+    // Điểm commit là lượt ghi project.json: lỗi đĩa (kể cả hết chỗ ở phút
+    // cuối) → lăn ngược, dự án giữ nguyên bộ file cũ.
+    if let Err(e) = commit_update(&root, &slug, &staging, &dir, &mut edit.doc, &edit.old_files, &edit.fresh) {
         remove_dir_quiet(&staging).await;
-        return Err(AppError::internal(e));
+        let disk_full = e.is_disk_full();
+        let message = if disk_full {
+            format!("{} — ổ đĩa đầy, dự án giữ nguyên như trước. Hãy dọn chỗ rồi lưu lại.", e.message)
+        } else {
+            e.message
+        };
+        return Err(if disk_full { AppError::disk_full(message) } else { AppError::internal(message) });
     }
     remove_dir_quiet(&staging).await;
     let stored = read_stored(&root, &slug).map_err(AppError::internal)?;
@@ -401,9 +431,21 @@ pub async fn render_project(
     State(state): State<AppState>,
     AxumPath(slug): AxumPath<String>,
 ) -> AppResult<Json<Value>> {
+    render_stored(&state, &slug, None).await
+}
+
+/// Đường render chung của một dự án đã lưu (dùng cho `/render` của một dự án
+/// và cho lô `/api/batches`): kiểm tra đủ file → dựng đầu vào từ project.json
+/// (có thể ghi đè preset bằng `presets`) → đúng đường của `POST /api/jobs`.
+/// Phản hồi giống `POST /api/jobs` thêm khoá `project`.
+pub async fn render_stored(
+    state: &AppState,
+    slug: &str,
+    presets: Option<&[String]>,
+) -> AppResult<Json<Value>> {
     let root = projects_dir();
-    let stored = read_stored(&root, &slug).map_err(AppError::not_found)?;
-    let dir = root.join(&slug);
+    let stored = read_stored(&root, slug).map_err(AppError::not_found)?;
+    let dir = root.join(slug);
     let issues = stored.doc.validate(&dir);
     if !issues.is_ok() {
         return Err(AppError::bad_request(format!(
@@ -411,9 +453,12 @@ pub async fn render_project(
             issues.errors.join("\n")
         )));
     }
-    let req = stored.doc.to_job_request(&dir);
+    let mut req = stored.doc.to_job_request(&dir);
+    if let Some(ids) = presets {
+        crate::cli::override_presets(&mut req.options, ids);
+    }
     let job_id = uuid::Uuid::new_v4();
-    let Json(mut resp) = enqueue_export(&state, job_id, &req).await?;
+    let Json(mut resp) = enqueue_export(state, job_id, &req).await?;
     resp["project"] = json!(slug);
     Ok(Json(resp))
 }

@@ -87,6 +87,10 @@ fn default_encoder_choice() -> String {
     crate::encoder::EncoderChoice::Auto.as_wire().into()
 }
 
+fn default_audio_intermediate() -> String {
+    "flac".into()
+}
+
 impl AudioOptions {
     /// C3: encoder đã chọn, parse từ tên codec (tên lạ → libx264).
     pub fn video_encoder(&self) -> crate::encoder::VideoEncoder {
@@ -236,6 +240,12 @@ pub struct JobOptions {
     /// thật sự theo máy (ghi vào `audio.encoder` + ghi chú nếu phải rơi về CPU).
     #[serde(default = "default_encoder_choice")]
     pub encoder: String,
+    /// Codec của file TRUNG GIAN khi phải ghép nhiều audio / trim (bước [0]):
+    /// "flac" (mặc định — không mất dữ liệu, pass cuối chỉ nén AAC một lần),
+    /// "wav" (PCM, to nhất) hoặc "aac" (cách cũ: AAC 192k → pass cuối nén
+    /// tiếp thành thế hệ AAC thứ hai). Xem `ffmpeg::AUDIO_INTERMEDIATES`.
+    #[serde(default = "default_audio_intermediate")]
+    pub audio_intermediate: String,
     /// C4: chế độ ghép — "sequential" (mặc định, hành vi cũ), "audio_per_video"
     /// (1 audio × N video), "video_per_audio" (N audio × video, ghép cặp theo
     /// thứ tự, video lặp vòng khi thiếu). create_job lập "biến thể" từ đây.
@@ -296,6 +306,7 @@ impl Default for JobOptions {
             naming_date: None,
             naming_stt: None,
             encoder: default_encoder_choice(),
+            audio_intermediate: default_audio_intermediate(),
             merge_mode: String::new(),
             merge_names: None,
             preview: Default::default(),
@@ -955,6 +966,15 @@ impl ChildJob {
     pub fn part_key(preset_id: &str, index: usize) -> String {
         format!("{preset_id}.phan{index}")
     }
+}
+
+/// K5: phần đã xong hợp lệ từ lần chạy trước, gắn vào job NGAY lúc tạo (CLI
+/// `batch --resume` sau khi tắt máy — job store không còn gì của lần trước).
+/// `skip` = khoá các phần bỏ qua render; `outputs` = (khoá, file đã xuất).
+#[derive(Debug, Clone, Default)]
+pub struct ResumeSeed {
+    pub skip: Vec<String>,
+    pub outputs: Vec<(String, PathBuf)>,
 }
 
 /// C4: toàn bộ input để chạy lại một job lỗi ("Thử lại"): options, uploads

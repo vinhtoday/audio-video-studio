@@ -68,7 +68,7 @@ impl Project {
         let list_paths = |list: &[InputFile]| -> Vec<PathBuf> { list.iter().map(&abs).collect() };
         let list_names =
             |list: &[InputFile]| -> Vec<String> { list.iter().map(|f| f.display_name().to_string()).collect() };
-        let single = |f: &Option<InputFile>| f.as_ref().map(&abs);
+        let single = |f: &Option<InputFile>| f.as_ref().map(abs);
         // Font upload: id = tên hiển thị của file font (UI cũng dùng tên file gốc làm id).
         let fonts = self.inputs.font.iter().map(|f| (f.display_name().to_string(), abs(f))).collect();
         JobRequest {

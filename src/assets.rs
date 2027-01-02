@@ -42,6 +42,7 @@ pub static ASSETS: &[Asset] = &[
     Asset { path: "js/export.js", body: include_bytes!("../static/js/export.js"), mime: "text/javascript; charset=utf-8" },
     Asset { path: "js/progress.js", body: include_bytes!("../static/js/progress.js"), mime: "text/javascript; charset=utf-8" },
     Asset { path: "js/projects_ui.js", body: include_bytes!("../static/js/projects_ui.js"), mime: "text/javascript; charset=utf-8" },
+    Asset { path: "js/batch.js", body: include_bytes!("../static/js/batch.js"), mime: "text/javascript; charset=utf-8" },
     Asset { path: "js/queue.js", body: include_bytes!("../static/js/queue.js"), mime: "text/javascript; charset=utf-8" },
     Asset { path: "js/overlay.js", body: include_bytes!("../static/js/overlay.js"), mime: "text/javascript; charset=utf-8" },
     Asset { path: "js/post.js", body: include_bytes!("../static/js/post.js"), mime: "text/javascript; charset=utf-8" },
@@ -50,6 +51,19 @@ pub static ASSETS: &[Asset] = &[
     Asset { path: "js/main.js", body: include_bytes!("../static/js/main.js"), mime: "text/javascript; charset=utf-8" },
     Asset { path: "js/part_title.js", body: include_bytes!("../static/js/part_title.js"), mime: "text/javascript; charset=utf-8" },
     Asset { path: "js/ux.js", body: include_bytes!("../static/js/ux.js"), mime: "text/javascript; charset=utf-8" },
+    Asset { path: "favicon.svg", body: include_bytes!("../static/favicon.svg"), mime: "image/svg+xml" },
+    Asset { path: "fonts/OFL-BeVietnamPro.txt", body: include_bytes!("../static/fonts/OFL-BeVietnamPro.txt"), mime: "text/plain; charset=utf-8" },
+    Asset { path: "fonts/OFL-JetBrainsMono.txt", body: include_bytes!("../static/fonts/OFL-JetBrainsMono.txt"), mime: "text/plain; charset=utf-8" },
+    Asset { path: "fonts/be-vietnam-pro-400-latin.woff2", body: include_bytes!("../static/fonts/be-vietnam-pro-400-latin.woff2"), mime: "font/woff2" },
+    Asset { path: "fonts/be-vietnam-pro-400-vietnamese.woff2", body: include_bytes!("../static/fonts/be-vietnam-pro-400-vietnamese.woff2"), mime: "font/woff2" },
+    Asset { path: "fonts/be-vietnam-pro-600-latin.woff2", body: include_bytes!("../static/fonts/be-vietnam-pro-600-latin.woff2"), mime: "font/woff2" },
+    Asset { path: "fonts/be-vietnam-pro-600-vietnamese.woff2", body: include_bytes!("../static/fonts/be-vietnam-pro-600-vietnamese.woff2"), mime: "font/woff2" },
+    Asset { path: "fonts/be-vietnam-pro-700-latin.woff2", body: include_bytes!("../static/fonts/be-vietnam-pro-700-latin.woff2"), mime: "font/woff2" },
+    Asset { path: "fonts/be-vietnam-pro-700-vietnamese.woff2", body: include_bytes!("../static/fonts/be-vietnam-pro-700-vietnamese.woff2"), mime: "font/woff2" },
+    Asset { path: "fonts/be-vietnam-pro-800-latin.woff2", body: include_bytes!("../static/fonts/be-vietnam-pro-800-latin.woff2"), mime: "font/woff2" },
+    Asset { path: "fonts/be-vietnam-pro-800-vietnamese.woff2", body: include_bytes!("../static/fonts/be-vietnam-pro-800-vietnamese.woff2"), mime: "font/woff2" },
+    Asset { path: "fonts/jetbrains-mono-latin.woff2", body: include_bytes!("../static/fonts/jetbrains-mono-latin.woff2"), mime: "font/woff2" },
+    Asset { path: "fonts/jetbrains-mono-vietnamese.woff2", body: include_bytes!("../static/fonts/jetbrains-mono-vietnamese.woff2"), mime: "font/woff2" },
 ];
 
 /// MIME theo phần mở rộng (cho file thêm vào sau này).

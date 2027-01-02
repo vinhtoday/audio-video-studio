@@ -530,6 +530,29 @@ pub fn disk_free_bytes(path: &Path) -> std::io::Result<u64> {
     fs4::free_space(std::path::Path::new("."))
 }
 
+/// Thử tạo một hard link trong `dir` (hai file tạm rồi xoá ngay) — đúng hay sai
+/// tùy hệ thống file: NTFS/ext4/APFS có, FAT/exFAT và một số ổ mạng không.
+pub fn probe_hard_links(dir: &Path) -> bool {
+    let a = dir.join(format!(".rvm-hl-probe-{}", uuid::Uuid::new_v4().simple()));
+    let b = dir.join(format!(".rvm-hl-probe-{}", uuid::Uuid::new_v4().simple()));
+    let ok = std::fs::write(&a, b"x").is_ok() && std::fs::hard_link(&a, &b).is_ok();
+    let _ = std::fs::remove_file(&a);
+    let _ = std::fs::remove_file(&b);
+    ok
+}
+
+/// Thư mục dữ liệu của app có hard link được không — đo MỘT lần rồi nhớ
+/// (xem [`probe_hard_links`]). Quyết định kho video lưu output bằng hard link
+/// (không tốn thêm đĩa) hay copy, và hệ số an toàn đĩa của hộp ước tính.
+/// Thư mục chưa tạo / không ghi được → coi như không (an toàn: dùng copy).
+pub fn hard_links_supported() -> bool {
+    static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CACHE.get_or_init(|| {
+        let dir = crate::datadir::data_dir();
+        std::fs::create_dir_all(&dir).is_ok() && probe_hard_links(&dir)
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Unit tests — hàm thuần
 // ---------------------------------------------------------------------------

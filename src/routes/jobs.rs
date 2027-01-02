@@ -484,16 +484,17 @@ pub(super) async fn resume_job(
     let payload = state.store.peek_retry(&uuid).await.ok_or_else(|| {
         AppError::not_found("Không tiếp tục được: chỉ job bị huỷ/lỗi và còn giữ input mới tiếp tục được.")
     })?;
-    // Vân tay input phải KHÔNG đổi so với lần chạy trước.
-    let mut fp_files: Vec<std::path::PathBuf> = payload.video_paths.clone();
-    fp_files.extend(payload.audio_paths.iter().cloned());
-    let fp = crate::jobs::PartsManifest::fingerprint(
+    // Vân tay input (MỌI file đầu vào, kể cả nhạc nền/phụ đề/logo/font/ảnh
+    // thẻ) phải KHÔNG đổi so với lần chạy trước.
+    let fp = crate::jobs::PartsManifest::fingerprint_request(
         &serde_json::to_string(&payload.options).unwrap_or_default(),
-        &fp_files,
+        &payload.video_paths,
+        &payload.audio_paths,
+        &payload.uploads,
     );
     if fp != manifest.input_fingerprint {
         return Err(AppError::bad_request(
-            "Input đã đổi so với lần chạy trước (video / audio / tuỳ chọn) — không tiếp tục được. Hãy tạo job mới.",
+            "Input đã đổi so với lần chạy trước (video / audio / nhạc nền / phụ đề / logo / font / ảnh thẻ / tuỳ chọn) — không tiếp tục được. Hãy tạo job mới.",
         ));
     }
 

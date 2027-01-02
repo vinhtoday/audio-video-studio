@@ -309,8 +309,9 @@ def main():
     st, spec, _ = jreq(base, "GET", "/api/openapi.json")
     on_disk = json.loads((ROOT / "docs" / "openapi.json").read_text(encoding="utf-8"))
     ops = sum(1 for item in spec.get("paths", {}).values() for m in item if m in HTTP_METHODS)
-    R.check(st == 200 and spec == on_disk and str(spec.get("openapi", "")).startswith("3.0") and ops == 51,
-            "mục 5: /api/openapi.json == docs/openapi.json (43 path, 51 thao tác)", f"HTTP {st} thao_tác={ops}")
+    R.check(st == 200 and spec == on_disk and str(spec.get("openapi", "")).startswith("3.0") and ops == 57
+            and len(spec.get("paths", {})) == 47,
+            "mục 5: /api/openapi.json == docs/openapi.json (47 path, 57 thao tác)", f"HTTP {st} thao_tác={ops}")
 
     # --- mục 6.1: tạo job (2 video + audio, tiktok_9x16)
     options = json.dumps({"presets": [{"id": "tiktok_9x16"}], "volume": 80, "fade_out": 1})

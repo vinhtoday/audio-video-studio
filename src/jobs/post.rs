@@ -109,45 +109,33 @@ pub(super) async fn write_outputs_zip(done: RenderDone) -> Option<RenderDone> {
                 }
             }
         }
-        // K3: nén STREAM TỪ ĐĨA (không dựng từng file hay cả zip trong RAM),
-        // hỗ trợ ZIP64 cho output lớn. Mở file + đo kích thước ở pha async;
-        // toàn bộ ghi chạy trong spawn_blocking. File đang bị khoá / rỗng /
-        // đã dời → đường cũ (thử lại + bản trong kho) đọc như trước.
-        let mut streams: Vec<(String, std::fs::File)> = Vec::with_capacity(entries.len());
-        let mut fallbacks: Vec<(String, Vec<u8>)> = Vec::new();
+        // K5: nén STREAM TỪ ĐĨA, đọc TUẦN TỰ mỗi entry một lượt (mở → stream
+        // 64 KiB → đóng) — hàng trăm phần cũng chỉ cần một file mở cùng lúc,
+        // RAM không phụ thuộc số file hay kích thước file; hỗ trợ ZIP64. File
+        // workspace không đọc được (bị khoá / 0 byte / đã dời) → mở bản trong
+        // kho và cũng stream (không đọc trọn file vào RAM). File đi kèm đọc
+        // không được thì bỏ qua (không có bản kho).
+        let mut sources: Vec<(String, PathBuf, Option<PathBuf>, bool)> = Vec::with_capacity(entries.len());
         for (name, key, path, plain) in &entries {
-            let opened = match tokio::fs::File::open(path).await {
-                Ok(f) => match f.metadata().await {
-                    Ok(m) if m.len() > 0 => Some(f),
-                    _ => None,
-                },
-                Err(_) => None,
-            };
-            match opened {
-                Some(f) => streams.push((name.clone(), f.into_std().await)),
-                None if *plain => {
-                    tracing::warn!(target: "radio_video_merger::jobs", job = %job_id, "Bỏ qua file đi kèm {name}: không đọc được");
-                }
-                None => match read_output_bytes(&store, &job_id, key, path).await {
-                    Ok(d) => fallbacks.push((name.clone(), d)),
-                    Err(e) => {
-                        fail(&store, &job_id, &format!("Không nén được {name}: {e}")).await;
-                        return None;
-                    }
-                },
-            }
+            let fallback = if *plain { None } else { library_path(&store, &job_id, key).await };
+            sources.push((name.clone(), path.clone(), fallback, *plain));
         }
         let zip_for_task = zip_path.clone();
         let zipped = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
             let mut writer = crate::zipwriter::ZipWriter::new(std::io::BufWriter::new(
                 std::fs::File::create(&zip_for_task)?,
             ));
-            for (name, mut f) in streams {
-                let size = f.metadata()?.len();
-                writer.add_stream(&name, size, &mut f)?;
-            }
-            for (name, data) in &fallbacks {
-                writer.add_bytes(name, data)?;
+            for (name, path, fallback, plain) in &sources {
+                let mut file = match open_output_source(path, fallback.as_deref()) {
+                    Ok(f) => f,
+                    Err(e) if *plain => {
+                        tracing::warn!(target: "radio_video_merger::jobs", job = %job_id, "Bỏ qua file đi kèm {name}: {e}");
+                        continue;
+                    }
+                    Err(e) => return Err(std::io::Error::new(e.kind(), format!("Không nén được {name}: {e}"))),
+                };
+                let size = file.metadata()?.len();
+                writer.add_stream(name, size, &mut file)?;
             }
             use std::io::Write as _;
             writer.finish()?.flush()
@@ -179,79 +167,57 @@ pub(super) async fn write_outputs_zip(done: RenderDone) -> Option<RenderDone> {
     })
 }
 
-/// Đọc bytes một output để nén zip. File trong workspace có thể bị chương
-/// trình bên ngoài (phần mềm diệt virus, công cụ đồng bộ hoá thư mục) khoá
-/// hoặc dời đi trong giây lát → thử lại vài lần; vẫn lỗi thì lấy bản đã copy
-/// vào kho khi job con xong (kho là nơi lưu lâu dài, workspace chỉ là tạm).
-async fn read_output_bytes(
-    store: &JobStore,
-    job_id: &Uuid,
-    key: &str,
-    path: &std::path::Path,
-) -> std::io::Result<Vec<u8>> {
-    let fallback = store
+/// Đường dẫn bản trong kho của một job con (`library/<job>/<preset>__<tên>`) —
+/// bản dự phòng khi file trong workspace đọc không được.
+async fn library_path(store: &JobStore, job_id: &Uuid, key: &str) -> Option<PathBuf> {
+    store
         .child(job_id, key)
         .await
-        .and_then(|c| {
-            c.filename
-                .map(|f| library_dir().join(job_id.to_string()).join(format!("{}__{f}", c.preset_id)))
-        });
-    read_with_fallback(path, fallback.as_deref()).await
+        .and_then(|c| c.filename.map(|f| library_dir().join(job_id.to_string()).join(format!("{}__{f}", c.preset_id))))
 }
 
-/// Bản thuần của [read_output_bytes]: `fallback` = bản trong kho (nếu có).
-pub(super) async fn read_with_fallback(
+/// Mở một output để nén zip, đọc theo luồng. File trong workspace có thể bị
+/// chương trình bên ngoài (phần mềm diệt virus, công cụ đồng bộ hoá thư mục)
+/// khoá hoặc dời đi trong giây lát → thử lại vài lần với khoảng 150 ms; file
+/// 0 byte (ffmpeg có thể còn ghi nốt moov) cũng chờ. File không còn trong
+/// workspace mà kho đã có bản → mở bản kho ngay; vẫn lỗi → bản kho.
+pub(super) fn open_output_source(
     path: &std::path::Path,
     fallback: Option<&std::path::Path>,
-) -> std::io::Result<Vec<u8>> {
+) -> std::io::Result<std::fs::File> {
     const ATTEMPTS: usize = 6;
-    let use_fallback = |why: String| async move {
-        match fallback {
-            Some(f) => match tokio::fs::read(f).await {
-                Ok(data) => {
-                    tracing::warn!(target: "radio_video_merger::jobs", 
-                        "File output trong workspace không đọc được ({why}) — nén từ bản trong kho."
-                    );
-                    Some(data)
-                }
-                Err(e) => {
-                    tracing::warn!(target: "radio_video_merger::jobs", "Không đọc được {} để nén thay thế: {e}", f.display());
-                    None
-                }
-            },
-            None => None,
+    let open_non_empty = |p: &std::path::Path| -> std::io::Result<std::fs::File> {
+        let f = std::fs::File::open(p)?;
+        if f.metadata()?.len() > 0 {
+            Ok(f)
+        } else {
+            Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("{} rỗng (0 byte)", p.display())))
         }
     };
+    let from_library = || fallback.and_then(|f| open_non_empty(f).ok());
     let mut last: Option<std::io::Error> = None;
-    for _ in 0..ATTEMPTS {
-        match tokio::fs::read(path).await {
-            Ok(data) if !data.is_empty() => return Ok(data),
-            Ok(_) => {
-                // File 0 byte: ffmpeg có thể còn ghi nốt (moov) — chờ thêm.
-                last = Some(std::io::Error::new(
-                    std::io::ErrorKind::UnexpectedEof,
-                    format!("{} rỗng (0 byte)", path.display()),
-                ));
-            }
+    for attempt in 0..ATTEMPTS {
+        match open_non_empty(path) {
+            Ok(f) => return Ok(f),
+            // File không còn trong workspace mà kho đã có bản → dùng luôn.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // File không còn trong workspace mà kho đã có bản → dùng luôn.
-                let why = format!("{}: {e}", path.display());
-                if let Some(data) = use_fallback(why).await {
-                    return Ok(data);
+                if let Some(f) = from_library() {
+                    return Ok(f);
                 }
                 last = Some(e);
             }
             Err(e) => last = Some(e),
         }
-        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        if attempt + 1 < ATTEMPTS {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
     }
-    let err = last.unwrap_or_else(|| {
+    if let Some(f) = from_library() {
+        return Ok(f);
+    }
+    Err(last.unwrap_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::NotFound, format!("không đọc được {}", path.display()))
-    });
-    if let Some(data) = use_fallback(format!("{}: {err}", path.display())).await {
-        return Ok(data);
-    }
-    Err(err)
+    }))
 }
 
 /// F4: sinh các file đi kèm cạnh output — `<tên>.jpg` (ảnh bìa), `<tên>.txt`
@@ -468,9 +434,20 @@ pub(super) fn headless_save(dir: &std::path::Path, output: &std::path::Path) -> 
     unreachable!()
 }
 
-/// Copy output vào kho lưu trữ: ./library/<job_id>/<preset_id>__<filename>.
+/// Copy output vào kho lưu trữ: <data>/library/<job_id>/<preset_id>__<filename>.
 pub(super) fn library_save(job_id: &Uuid, preset_id: &str, out_path: &std::path::Path) -> Result<(), String> {
-    let dir = library_dir().join(job_id.to_string());
+    library_save_into(&library_dir(), job_id, preset_id, out_path)
+}
+
+/// Lưu output vào `<lib_root>/<job_id>/<preset_id>__<filename>` (thân hàm
+/// trên, tách riêng để test không cần chốt thư mục dữ liệu của process).
+pub(super) fn library_save_into(
+    lib_root: &std::path::Path,
+    job_id: &Uuid,
+    preset_id: &str,
+    out_path: &std::path::Path,
+) -> Result<(), String> {
+    let dir = lib_root.join(job_id.to_string());
     std::fs::create_dir_all(&dir).map_err(|e| format!("tạo thư mục kho: {e}"))?;
     let filename = out_path
         .file_name()
@@ -478,5 +455,11 @@ pub(super) fn library_save(job_id: &Uuid, preset_id: &str, out_path: &std::path:
         .to_string_lossy()
         .into_owned();
     let dest = dir.join(format!("{preset_id}__{filename}"));
+    // K5: ưu tiên hard link — workspace và kho cùng thư mục dữ liệu nên bản
+    // kho tốn 0 byte thêm (dọn workspace không mất dữ liệu); ổ không có hard
+    // link (FAT/exFAT, một số ổ mạng) mới copy.
+    if std::fs::hard_link(out_path, &dest).is_ok() {
+        return Ok(());
+    }
     std::fs::copy(out_path, dest).map(|_| ()).map_err(|e| format!("copy: {e}"))
 }

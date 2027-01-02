@@ -200,16 +200,45 @@ pub fn list_stored(root: &Path) -> (Vec<StoredProject>, Vec<String>) {
     (items, warnings)
 }
 
-/// Ghi `project.json` (ghi file tạm rồi đổi tên — không để lại file nửa vời).
-pub fn write_stored(root: &Path, slug: &str, doc: &Project) -> Result<(), String> {
+/// Ghi `project.json` của dự án (xem [`write_project_file`]).
+pub fn write_stored(root: &Path, slug: &str, doc: &Project) -> std::io::Result<()> {
     let dir = root.join(slug);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Không tạo được thư mục dự án: {e}"))?;
-    let tmp = dir.join(format!(".{PROJECT_FILE}.tmp"));
-    std::fs::write(&tmp, doc.to_json()).map_err(|e| format!("Không ghi được {PROJECT_FILE}: {e}"))?;
-    std::fs::rename(&tmp, dir.join(PROJECT_FILE)).map_err(|e| {
+    std::fs::create_dir_all(&dir)?;
+    write_project_file(&dir.join(PROJECT_FILE), doc)
+}
+
+/// Ghi `project.json` tới `path` theo kiểu nguyên vẹn: ghi file tạm cạnh đích,
+/// fsync, rồi đổi tên đè lên file cũ (một lượt rename — không bao giờ để lại
+/// file nửa vời, kể cả khi hết đĩa hoặc bị tắt giữa chừng). Lỗi → xoá file tạm,
+/// file cũ (nếu có) giữ nguyên. Trả lỗi đĩa gốc để caller nhận ra hết chỗ.
+pub fn write_project_file(path: &Path, doc: &Project) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = path.with_file_name(format!(".{}.tmp", path.file_name().unwrap_or_default().to_string_lossy()));
+    let result = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(doc.to_json().as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = result {
         let _ = std::fs::remove_file(&tmp);
-        format!("Không ghi được {PROJECT_FILE}: {e}")
-    })
+        return Err(e);
+    }
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => {
+            // Đưa cả mục lịch thư mục xuống đĩa để lượt rename sống sót mất điện
+            // (chỉ có ý nghĩa trên unix; lỗi ở đây không làm hỏng giao dịch).
+            #[cfg(unix)]
+            if let Ok(d) = std::fs::File::open(path.parent().unwrap_or(Path::new("."))) {
+                let _ = d.sync_all();
+            }
+            Ok(())
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
 }
 
 /// Xoá hẳn một dự án (thư mục `media/` + `project.json`). Không tìm thấy → Err.

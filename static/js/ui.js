@@ -50,8 +50,15 @@ import { clock } from "./auto.js";
     return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
+  // ======================================================= icon
+  /** Icon SVG nội tuyến từ sprite `#i-*` trong index.html (thay emoji — nét theo
+   *  màu chữ, cùng cỡ 1em). Chỉ dùng cho innerHTML; textContent vẫn là chữ. */
+  export function icon(name, cls = "ico") {
+    return `<svg class="${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+  }
+
   // ======================================================= toast
-  const TOAST_ICON = { ok: "✓", err: "⚠", info: "ℹ" };
+  const TOAST_ICON = { ok: icon("check"), err: icon("alert"), info: icon("info") };
   /** Hiện thông báo ngắn (ok/err/info), có nút hành động tuỳ chọn. */
   export function toast(msg, type = "info", ms = 3400, actions = null) {
     const root = $("toast-root");
@@ -256,7 +263,7 @@ import { clock } from "./auto.js";
     const preferLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
     const apply = (t) => {
       document.documentElement.dataset.theme = t;
-      btn.textContent = t === "light" ? "☀️" : "🌙";
+      btn.innerHTML = icon(t === "light" ? "sun" : "moon");
       localStorage.setItem("rvm-theme", t);
     };
     apply(saved || (preferLight ? "light" : "dark"));

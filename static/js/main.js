@@ -9,6 +9,7 @@ import { renderNameTokens, syncMergeControls, syncMixControls } from "./mix.js";
 import { loadChannelTemplates } from "./templates.js";
 import { loadEncoders } from "./export.js";
 import { pollQueue } from "./queue.js";
+import { initBatch } from "./batch.js";
 import { loadAsrCapabilities, loadFonts, paintSlider, syncVizControls } from "./overlay.js";
 import { loadCaptionPlatforms } from "./post.js";
 import { renderTplGallery, updateOverlayPreview } from "./fonts.js";
@@ -42,6 +43,7 @@ initPartTitle(); // B2: đồng bộ seg-row cắt/chia + ô nhãn theo cấu h�
   loadEncoders(); // C3: đổ select Bộ mã hoá theo GPU server dò được
   syncMergeControls(); // C4: nhãn chế độ ghép khi mới mở trang
   pollQueue(); // C4: hàng đợi — nạp ngay khi mở trang
+  initBatch(); // K5: lô dự án — nạp lại lô dở dang (app tắt giữa chừng) để bấm Tiếp tục
   loadLibrary();
   initAuto(savedSettings);
   initAutoUi();

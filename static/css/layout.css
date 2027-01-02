@@ -2,7 +2,7 @@
   @keyframes heroSpin { to { transform: rotate(1turn); } }
   .hero-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; position: relative; }
   .hero-badge { font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
-    color: var(--teal); background: rgba(45,212,191,.10); border: 1px solid rgba(45,212,191,.3);
+    color: var(--teal); background: rgba(var(--teal-rgb),.10); border: 1px solid rgba(var(--teal-rgb),.3);
     padding: 4px 12px; border-radius: 99px; }
   .hero-title { font-size: clamp(1.35rem, 3.4vw, 2rem); font-weight: 800; letter-spacing: -.02em;
     background: linear-gradient(90deg, var(--text), var(--accent-2));
@@ -16,7 +16,7 @@
   .hero-step:hover { transform: translateY(-3px); border-color: var(--accent-2); }
   .hero-step .hs-no { width: 34px; height: 34px; flex: none; border-radius: 10px; font-weight: 800;
     font-size: .95rem; display: grid; place-items: center; color: #fff;
-    background: linear-gradient(135deg, var(--accent), var(--teal)); box-shadow: 0 6px 16px -6px rgba(99,102,241,.6); }
+    background: linear-gradient(135deg, var(--accent), var(--teal)); box-shadow: 0 6px 16px -6px rgba(var(--accent-rgb),.6); }
   .hero-step .hs-t { font-weight: 700; font-size: .88rem; }
   .hero-step .hs-d { color: var(--dim); font-size: .78rem; margin-top: 2px; line-height: 1.45; }
   /* Sau lần xuất thành công đầu: 3 bước giới thiệu thu thành 1 DÒNG — badge,
@@ -67,7 +67,7 @@
     display: flex; align-items: center; gap: 14px; }
   .logo-mark { width: 36px; height: 36px; border-radius: 10px; flex: none;
     background: linear-gradient(135deg, var(--accent), var(--teal));
-    display: grid; place-items: center; font-size: 17px; box-shadow: 0 4px 16px rgba(99,102,241,.35); }
+    display: grid; place-items: center; font-size: 17px; box-shadow: 0 4px 16px rgba(var(--accent-rgb),.35); }
   .topbar h1 { font-size: 1.02rem; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
   .topbar .sub { color: var(--dim); font-size: .78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .top-right { margin-left: auto; display: flex; gap: 8px; align-items: center; min-width: 0; }
@@ -144,14 +144,14 @@
     .side .as-sub { display: none; }
     .side .as-head { margin-bottom: 2px; }
     .side .as-list li { padding: 0; }
-    .side .as-btn { min-height: 24px; padding: 1px 9px; }
+    .side .as-btn { min-height: 24px; padding: 1px 9px; white-space: nowrap; }
     .side .auto-summary { margin-bottom: 12px; }
     .side .fast-note { margin-top: 6px; padding: 6px 10px; }
     /* Nút Xuất dính ở đáy cột phải: cột cao hơn cửa sổ thì phần trên cuộn
        bên trong còn nút vẫn luôn nằm trong khung nhìn. */
     .side .export-actions { position: sticky; bottom: 0; z-index: 3;
       margin: 0 -20px -18px; padding: 2px 20px 18px;
-      background: linear-gradient(180deg, rgba(99,102,241,.12), rgba(45,212,191,.04)) var(--panel-solid); }
+      background: linear-gradient(180deg, rgba(var(--accent-rgb),.12), rgba(var(--teal-rgb),.04)) var(--panel-solid); }
     /* Xem trước: khung bên trái, Hiệu ứng âm thanh + số liệu gọn bên phải. */
     #card-preview { display: grid; column-gap: 16px; row-gap: 10px; align-content: start;
       grid-template-columns: var(--side-frame-w, 124px) minmax(0, 1fr); }
@@ -176,7 +176,7 @@
   .card + .card { margin-top: 14px; }
   .sec-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
   .sec-no { width: 26px; height: 26px; border-radius: 8px; flex: none; font-size: .76rem; font-weight: 700;
-    background: var(--accent-dim); color: var(--accent-2); border: 1px solid rgba(99,102,241,.3);
+    background: var(--accent-dim); color: var(--accent-2); border: 1px solid rgba(var(--accent-rgb),.3);
     display: grid; place-items: center; font-variant-numeric: tabular-nums; }
   .sec-title { font-size: .95rem; font-weight: 700; letter-spacing: -.005em; }
   .sec-hint { color: var(--faint); font-size: .76rem; margin-left: auto; text-align: right; }

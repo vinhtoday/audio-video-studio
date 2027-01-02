@@ -195,6 +195,90 @@ function syncRowImage(n) {
   drop.textContent = has ? state.ptImages[n].name : "Ảnh riêng";
 }
 
+/** Ảnh thẻ dùng chung (Nâng cao + Cơ bản dùng chung một file). */
+export function setSharedImageFile(file) {
+  ensureState();
+  if (!/^image\/(png|jpe?g|webp)$/.test(file.type || "")) {
+    toast("Ảnh thẻ chỉ nhận PNG/JPG/WEBP.", "error");
+    return;
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    toast("Ảnh thẻ vượt 10 MB.", "error");
+    return;
+  }
+  if (state.ptSharedImage?.url) URL.revokeObjectURL(state.ptSharedImage.url);
+  state.ptSharedImage = { file, name: file.name, url: URL.createObjectURL(file) };
+  const nameEl = $("pt-image-name");
+  if (nameEl) {
+    nameEl.hidden = false;
+    nameEl.textContent = `Đã chọn: ${file.name}`;
+  }
+  paintPreviewLayer();
+  pokeAuto();
+}
+
+/** Ảnh thẻ riêng của phần `n` (1-based) — dùng khi mở lại dự án trên web. */
+export function setPartImageFile(n, file) {
+  ensureState();
+  if (state.ptImages[n]?.url) URL.revokeObjectURL(state.ptImages[n].url);
+  state.ptImages[n] = { file, name: file.name, url: URL.createObjectURL(file) };
+  syncRowImage(n);
+  paintPreviewLayer();
+}
+
+/** Bỏ mọi ảnh thẻ + tiêu đề riêng (khi mở dự án khác): nhả URL tạm. */
+export function clearImages() {
+  ensureState();
+  for (const v of Object.values(state.ptImages)) URL.revokeObjectURL(v?.url || "");
+  if (state.ptSharedImage?.url) URL.revokeObjectURL(state.ptSharedImage.url);
+  state.ptImages = {};
+  state.ptSharedImage = null;
+  state.ptTitles = {};
+  const nameEl = $("pt-image-name");
+  if (nameEl) {
+    nameEl.hidden = true;
+    nameEl.textContent = "";
+  }
+  paintPreviewLayer();
+}
+
+/** K5: áp `options.part_title` của dự án/template vào ô điều khiển (mở lại
+ *  dự án: trước đây ảnh thẻ và mọi tuỳ chọn thẻ không được điền lại). */
+export function applyOptions(pt) {
+  pt = pt && typeof pt === "object" ? pt : {};
+  const on = !!pt.enabled;
+  if ($("opt-pt-enable")) $("opt-pt-enable").checked = on;
+  if ($("opt-pt-enable-basic")) $("opt-pt-enable-basic").checked = on;
+  if (Number.isFinite(Number(pt.seconds))) $("opt-pt-seconds").value = String(pt.seconds);
+  if (Number.isFinite(Number(pt.fade))) $("opt-pt-fade").value = String(pt.fade);
+  if ($("pt-seconds-value")) $("pt-seconds-value").textContent = `${seconds()} giây`;
+  if ($("pt-fade-value")) $("pt-fade-value").textContent = `${Number($("opt-pt-fade").value).toFixed(1)} giây`;
+  const pos = ["top", "middle", "bottom"].includes(pt.position) ? pt.position : "middle";
+  $("pt-position")?.querySelectorAll(".seg-btn").forEach((b) => {
+    b.classList.toggle("selected", b.dataset.ptpos === pos);
+    b.setAttribute("aria-checked", String(b.dataset.ptpos === pos));
+  });
+  if (typeof pt.text_template === "string" && pt.text_template.trim()) {
+    if ($("opt-pt-template")) $("opt-pt-template").value = pt.text_template;
+    if ($("opt-pt-template-basic")) $("opt-pt-template-basic").value = pt.text_template;
+  }
+  const bg = pt.bg && typeof pt.bg === "object" ? pt.bg : {};
+  if (["image", "blur_frame", "color"].includes(bg.kind) && $("opt-pt-bg")) $("opt-pt-bg").value = bg.kind;
+  if (typeof bg.color === "string" && $("opt-pt-color")) $("opt-pt-color").value = bg.color;
+  const end = pt.end_card && typeof pt.end_card === "object" ? pt.end_card : {};
+  if ($("opt-pt-end")) $("opt-pt-end").checked = !!end.enabled;
+  if (Number.isFinite(Number(end.seconds)) && $("opt-pt-end-seconds")) $("opt-pt-end-seconds").value = String(end.seconds);
+  if (typeof end.text === "string" && $("opt-pt-end-text")) $("opt-pt-end-text").value = end.text;
+  if (["off", "first_cue"].includes(pt.auto_titles) && $("opt-pt-auto")) $("opt-pt-auto").value = pt.auto_titles;
+  state.ptTitles = {};
+  for (const p of Array.isArray(pt.per_part) ? pt.per_part : []) {
+    if (p && Number.isFinite(p.index) && typeof p.title === "string") state.ptTitles[p.index] = p.title;
+  }
+  syncToggle();
+  buildTable();
+  paintPreviewLayer();
+}
+
 /** Lớp CSS xem trước thẻ của phần đang chọn trên khung preview. */
 export function paintPreviewLayer() {
   const layer = $("pt-preview-layer");
@@ -315,30 +399,11 @@ function bind() {
     pokeAuto();
   });
   // Ảnh dùng chung (Nâng cao + Cơ bản dùng chung một file).
-  const acceptShared = (file) => {
-    if (!/^image\/(png|jpe?g|webp)$/.test(file.type || "")) {
-      toast("Ảnh thẻ chỉ nhận PNG/JPG/WEBP.", "error");
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      toast("Ảnh thẻ vượt 10 MB.", "error");
-      return;
-    }
-    if (state.ptSharedImage?.url) URL.revokeObjectURL(state.ptSharedImage.url);
-    state.ptSharedImage = { file, name: file.name, url: URL.createObjectURL(file) };
-    const nameEl = $("pt-image-name");
-    if (nameEl) {
-      nameEl.hidden = false;
-      nameEl.textContent = `Đã chọn: ${file.name}`;
-    }
-    paintPreviewLayer();
-    pokeAuto();
-  };
   $("file-pt-image")?.addEventListener("change", (e) => {
-    if (e.target.files?.[0]) acceptShared(e.target.files[0]);
+    if (e.target.files?.[0]) setSharedImageFile(e.target.files[0]);
   });
   $("file-pt-image-basic")?.addEventListener("change", (e) => {
-    if (e.target.files?.[0]) acceptShared(e.target.files[0]);
+    if (e.target.files?.[0]) setSharedImageFile(e.target.files[0]);
   });
   // Làm mới khi kế hoạch chia đổi / đổi preset / đổi chế độ.
   document.addEventListener("rvm:split-plan", syncToggle);

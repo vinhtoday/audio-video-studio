@@ -37,11 +37,16 @@ use super::{
 /// multipart); đầu vào nằm chỗ khác (thư mục `media/` của dự án, đường dẫn
 /// trong project.json) được chép vào thư mục job trước ([`stage_request`]) —
 /// job tự chứa đủ input nên xoá/sửa dự án lúc job chạy không làm hỏng job.
+///
+/// K5: `resume[i]` = phần đã xong hợp lệ của biến thể thứ `i` (CLI batch
+/// `--resume`): job tạo sẵn với các job con đó ở trạng thái Done + tên file đã
+/// xuất, pipeline bỏ qua render chúng; rỗng → job mới bình thường.
 pub(crate) async fn spawn_export(
     state: &AppState,
     job_id: Uuid,
     req: &JobRequest,
     plan: ExportPlan,
+    resume: &[crate::jobs::ResumeSeed],
 ) -> AppResult<(Vec<Uuid>, tokio::task::JoinSet<()>)> {
     let ExportPlan { options, mode, chosen, children, variants, merge_notes, fast_mode_note: _ } =
         plan;
@@ -105,15 +110,28 @@ pub(crate) async fn spawn_export(
         } else {
             "Xuất video".to_string()
         };
+        let seed = resume.get(i).cloned().unwrap_or_default();
+        let mut children = children.clone();
+        for c in children.iter_mut() {
+            if seed.skip.contains(&c.key) {
+                c.status = JobStatus::Done;
+                c.progress = 100.0;
+                c.filename = seed
+                    .outputs
+                    .iter()
+                    .find(|(k, _)| *k == c.key)
+                    .and_then(|(_, p)| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+            }
+        }
         let job = Job {
             id,
             status: JobStatus::Queued,
             progress: 0.0,
             error: None,
             zip: None,
-            done_count: 0,
+            done_count: seed.skip.len(),
             total_count: total,
-            children: children.clone(),
+            children,
             cancel: None,
             name_plan,
             finalizing: true,
@@ -136,8 +154,8 @@ pub(crate) async fn spawn_export(
                 video_paths: vids.clone(),
                 audio_paths: auds.clone(),
             })),
-            resume_skip: None,
-            resume_outputs: None,
+            resume_skip: (!seed.skip.is_empty()).then(|| Arc::new(seed.skip.clone())),
+            resume_outputs: (!seed.outputs.is_empty()).then_some(seed.outputs),
             error_kind: crate::jobs::JobErrorKind::Render,
         };
         state.store.insert(job).await;
@@ -157,7 +175,7 @@ pub(crate) async fn spawn_export(
 /// K3: ước tính số phần + dung lượng/thời gian của lần xuất (theo tốc độ
 /// render đã đo từ các job trước) và TỪ CHỐI khi đĩa trống < 1.3 × ước tính
 /// dung lượng output (đề bài). Chưa đo tốc độ thì không chặn theo ước tính —
-/// hộp ước tính ở UI sẽ báo "chưa đo"; check_disk_space (input × 3) vẫn bảo
+/// hộp ước tính ở UI sẽ báo "chưa đo"; check_disk_space (ước lượng đĩa) vẫn bảo
 /// vệ như trước. Chiến lược "none" / không chia → không cần ước tính.
 async fn k3_output_estimate_check(
     state: &AppState,
@@ -226,7 +244,8 @@ pub(crate) async fn enqueue_export(
     req: &JobRequest,
 ) -> AppResult<Json<serde_json::Value>> {
     let checked = check_request(&state.store, req).await?;
-    check_disk_space(req, &checked.options, std::path::Path::new(".")).await?;
+    // Đo ổ của THƯ MỤC DỮ LIỆU (workspace/ + library/ + zip nằm ở đó), không phải ổ của thư mục chạy.
+    check_disk_space(req, &checked.options, &state.registry, &crate::datadir::data_dir(), true).await?;
     let plan = plan_export(&state.registry, checked, req)?;
     // K3: ước tính số phần (chiến lược chia đã áp) + dung lượng theo tốc độ
     // đã đo; đĩa trống < 1.3 × ước tính → từ chối với thông báo rõ.
@@ -248,7 +267,7 @@ pub(crate) async fn enqueue_export(
 
     let variant_count = plan.variants.len();
     let fast_mode_note = plan.fast_mode_note.clone();
-    let (ids, mut tasks) = spawn_export(state, job_id, req, plan).await?;
+    let (ids, mut tasks) = spawn_export(state, job_id, req, plan, &[]).await?;
     tasks.detach_all();
 
     // K3: cảnh báo "nhiều phần / ước tính lâu" cho UI toast + hộp ước tính.
