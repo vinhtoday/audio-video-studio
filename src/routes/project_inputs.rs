@@ -15,10 +15,12 @@ use crate::project::{
     INPUT_ROLES,
     InputFile,
     MEDIA_DIR,
+    PROJECT_FILE,
     Project,
     ProjectInputs,
     clean_ext,
     inside_path,
+    list_stored,
     media_name,
     write_stored,
 };
@@ -390,6 +392,8 @@ pub(super) fn media_bytes(dir: &Path, files: &[InputFile]) -> u64 {
 
 /// Xoá file trong `media/` của các mục bị gỡ khỏi dự án. File đang được một
 /// job render dùng không bị ảnh hưởng (job làm việc trên bản chép riêng).
+/// Chỉ còn dùng trong test — đường lưu thật đi qua [`commit_update`].
+#[cfg(test)]
 pub(super) fn remove_media_files(dir: &Path, files: &[InputFile]) {
     for f in files {
         if let Some(p) = media_file_of(dir, f) {
@@ -412,24 +416,335 @@ pub(super) async fn remove_dir_quiet(dir: &Path) {
     }
 }
 
+/// Tên file media do app sinh — chỉ các tên này mới bị coi là "mồ côi" khi
+/// `project.json` không còn tham chiếu: `video_000.mp4`, `audio_001`,
+/// `bgm.mp3`, `bgm-2.mp3`, `subtitle.srt`, `logo.png`, `font.ttf`,
+/// `part_title_image.png`, `part_image_2.png`, `part_image_2-2.png`.
+/// File người dùng tự chép vào `media/` với tên khác không bao giờ bị đụng tới.
+pub(super) fn is_managed_media_name(name: &str) -> bool {
+    let (stem, ext) = match name.split_once('.') {
+        Some((s, e)) => (s, Some(e)),
+        None => (name, None),
+    };
+    if ext.is_some_and(|e| e.is_empty() || !e.chars().all(|c| c.is_ascii_alphanumeric())) {
+        return false;
+    }
+    // `bgm-2` → `bgm`; `part_image_2-2` → `part_image_2`.
+    let base = match stem.rsplit_once('-') {
+        Some((b, n)) if !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()) && n.parse::<u32>().is_ok() => b,
+        _ => stem,
+    };
+    let numbered = |prefix: &str| {
+        base.strip_prefix(prefix).is_some_and(|d| !d.is_empty() && d.bytes().all(|c| c.is_ascii_digit()))
+    };
+    numbered("video_")
+        || numbered("audio_")
+        || numbered("part_image_")
+        || matches!(base, "bgm" | "subtitle" | "logo" | "font" | "part_title_image")
+}
+
+/// Mọi file trong `media/` mà `project.json` tham chiếu (tên file) — bộ "còn
+/// dùng" của một dự án.
+pub(super) fn referenced_media_names(dir: &Path, doc: &Project) -> std::collections::HashSet<String> {
+    let mut names = std::collections::HashSet::new();
+    let abs_media = dir.join(MEDIA_DIR);
+    let mut push = |f: &InputFile| {
+        // Đường dẫn tương đối trong `media/` (bình thường), hoặc tuyệt đối nhưng
+        // trỏ THẲNG vào `media/` của chính dự án này (validate chỉ cảnh báo) — vẫn
+        // là file của dự án, không được coi là mồ côi. Ngoài ra (tuyệt đối trỏ ra
+        // nơi khác) không phải file của `media/`.
+        let absolute_in_media = Path::new(&f.path).is_absolute() && Path::new(&f.path).parent() == Some(abs_media.as_path());
+        if absolute_in_media || inside_path(&f.path).is_some_and(|rel| rel.starts_with(MEDIA_DIR)) {
+            if let Some(n) = Path::new(&f.path).file_name().map(|n| n.to_string_lossy().into_owned()) {
+                names.insert(n);
+            }
+        }
+    };
+    for f in doc.inputs.videos.iter().chain(&doc.inputs.audios) {
+        push(f);
+    }
+    for f in [&doc.inputs.bgm, &doc.inputs.subtitle, &doc.inputs.logo, &doc.inputs.font, &doc.inputs.part_title_image]
+        .into_iter()
+        .flatten()
+    {
+        push(f);
+    }
+    for f in doc.inputs.part_images.values() {
+        push(f);
+    }
+    names
+}
+
+/// Bước của một lần lưu dự án — điểm chèn lỗi trong test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CommitStep {
+    /// Chuyển file mới thứ `k` (0-based) từ thư mục tạm vào `media/`.
+    Move(usize),
+    /// Ghi `project.json` bản mới.
+    Metadata,
+    /// Xoá file cũ thứ `k` sau khi `project.json` đã đổi.
+    Purge(usize),
+}
+
+/// Lỗi giả lập "tiến trình bị tắt đột ngột": commit dừng NGAY mà không lăn
+/// ngược, để lại đúng trạng thái đĩa như lúc bị tắt — test khởi động lại.
+#[derive(Debug)]
+pub(super) struct SimulatedCrash;
+
+impl std::fmt::Display for SimulatedCrash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("tắt đột ngột (giả lập)")
+    }
+}
+
+impl std::error::Error for SimulatedCrash {}
+
+#[cfg(test)]
+pub(super) fn simulated_crash() -> std::io::Error {
+    std::io::Error::other(SimulatedCrash)
+}
+
+fn is_simulated_crash(e: &std::io::Error) -> bool {
+    e.get_ref().is_some_and(|r| r.is::<SimulatedCrash>())
+}
+
+/// Lỗi lưu dự án: thông điệp hiển thị được + lỗi đĩa gốc (để map sang 507 khi
+/// hết dung lượng).
+#[derive(Debug)]
+pub(super) struct CommitError {
+    pub message: String,
+    io: Option<std::io::Error>,
+}
+
+impl CommitError {
+    fn io(message: impl Into<String>, e: std::io::Error) -> Self {
+        Self { message: format!("{}: {e}", message.into()), io: Some(e) }
+    }
+
+    /// Hết chỗ ghi: ENOSPC / EDQUOT của từng hệ điều hành, hoặc lỗi ghi được
+    /// một phần (write trả 0 byte).
+    pub(super) fn is_disk_full(&self) -> bool {
+        self.io.as_ref().is_some_and(|e| {
+            if e.kind() == std::io::ErrorKind::WriteZero {
+                return true;
+            }
+            // ENOSPC: Linux/macOS 28, Windows ERROR_DISK_FULL 112 / ERROR_HANDLE_DISK_FULL 39;
+            // EDQUOT: Linux 122, macOS 69, Windows ERROR_NOT_ENOUGH_QUOTA 1816.
+            matches!(e.raw_os_error(), Some(28 | 112 | 39 | 122 | 69 | 1816))
+        })
+    }
+}
+
+/// Tên file mới không đè bất kỳ file nào đang có trong `media/` (kể cả file cũ
+/// của dự án) và không trùng file mới khác của lần lưu: `bgm.mp3` đang có →
+/// `bgm-2.mp3`, rồi `-3`… Đuôi file giữ nguyên.
+pub(super) fn free_media_name(media: &Path, taken: &mut std::collections::HashSet<String>, name: &str) -> String {
+    let (stem, ext) = match name.split_once('.') {
+        Some((s, e)) => (s.to_string(), format!(".{e}")),
+        None => (name.to_string(), String::new()),
+    };
+    let candidate = |k: u32| if k == 1 { format!("{stem}{ext}") } else { format!("{stem}-{k}{ext}") };
+    let mut k = 1;
+    let mut name = candidate(k);
+    while taken.contains(&name) || media.join(&name).exists() {
+        k += 1;
+        name = candidate(k);
+    }
+    taken.insert(name.clone());
+    name
+}
+
+/// Đổi đường dẫn một file trong inputs (mọi vai trò) sang tên mới trong `media/`.
+fn relocate(doc: &mut Project, from: &str, to: &str) {
+    let patch = |f: &mut InputFile| {
+        if f.path == from {
+            f.path = to.to_string();
+        }
+    };
+    for f in doc.inputs.videos.iter_mut().chain(doc.inputs.audios.iter_mut()) {
+        patch(f);
+    }
+    for f in [&mut doc.inputs.bgm, &mut doc.inputs.subtitle, &mut doc.inputs.logo, &mut doc.inputs.font, &mut doc.inputs.part_title_image]
+        .into_iter()
+        .flatten()
+    {
+        patch(f);
+    }
+    for f in doc.inputs.part_images.values_mut() {
+        patch(f);
+    }
+}
+
+/// Xoá file mồ côi trong `media/`: file do app sinh ([`is_managed_media_name`])
+/// mà `project.json` không tham chiếu — tàn dư của lần lưu bị tắt đột ngột
+/// (file mới đã chuyển vào nhưng chưa kịp ghi JSON, hoặc file cũ sau khi JSON
+/// đã đổi nhưng chưa kịp dọn). Không bao giờ đụng file khác. Trả về số file đã
+/// xoá. Chạy dưới `PROJECTS_LOCK` (lúc lưu) hoặc lúc khởi động (chưa có request).
+pub(super) fn sweep_orphan_media(dir: &Path, doc: &Project) -> usize {
+    let media = dir.join(MEDIA_DIR);
+    let kept = referenced_media_names(dir, doc);
+    let Ok(entries) = std::fs::read_dir(&media) else { return 0 };
+    let mut removed = 0;
+    for e in entries.flatten() {
+        let Ok(name) = e.file_name().into_string() else { continue };
+        if kept.contains(&name) || !is_managed_media_name(&name) {
+            continue;
+        }
+        // Chỉ file thường (symlink trong media không phải của app — để yên).
+        if !e.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            continue;
+        }
+        match std::fs::remove_file(e.path()) {
+            Ok(()) => removed += 1,
+            Err(err) => tracing::warn!(
+                target: "radio_video_merger::project",
+                "Không xoá được file mồ côi {}: {err}",
+                e.path().display()
+            ),
+        }
+    }
+    if removed > 0 {
+        tracing::info!(target: "radio_video_merger::project", "Đã dọn {removed} file mồ côi khỏi {}", media.display());
+    }
+    removed
+}
+
+/// Xoá mọi thư mục tạm `.incoming-*` còn sót trong kho dự án (bị tắt đột ngột
+/// giữa lúc nhận file, hoặc lỗi không dọn được ở bản cũ) — gọi lúc khởi động,
+/// khi chưa có request nào đang nhận file.
+pub(crate) fn sweep_staging_dirs(root: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else { return 0 };
+    let mut removed = 0;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with(".incoming-") && e.path().is_dir() {
+            match std::fs::remove_dir_all(e.path()) {
+                Ok(()) => removed += 1,
+                Err(err) => tracing::warn!(target: "radio_video_merger::project", "Không xoá được thư mục tạm {}: {err}", e.path().display()),
+            }
+        }
+    }
+    if removed > 0 {
+        tracing::info!(target: "radio_video_merger::project", "Đã xoá {removed} thư mục tạm còn sót khỏi {}", root.display());
+    }
+    removed
+}
+
+/// Dọn file mồ côi của mọi dự án trong kho — gọi lúc khởi động.
+pub(crate) fn sweep_all_projects(root: &Path) -> usize {
+    let (items, _) = list_stored(root);
+    items.iter().map(|p| sweep_orphan_media(&root.join(&p.slug), &p.doc)).sum()
+}
+
 /// Chuyển các file mới của lần PUT (`fresh`, đang trong thư mục tạm) vào
-/// `media/` của dự án rồi ghi `project.json` (caller đã kiểm tra giới hạn xong).
+/// `media/` rồi ghi `project.json` — **điểm commit là lượt ghi JSON**:
+///
+/// 1. Mỗi file mới nhận tên không đè file cũ ([`free_media_name`]) rồi chuyển
+///    vào `media/` (rename cùng ổ — không tốn thêm chỗ). Lỗi ở bước nào → xoá
+///    các file mới đã chuyển; bộ cũ + `project.json` cũ còn nguyên.
+/// 2. Ghi `project.json` (file tạm + fsync + rename). Lỗi (kể cả hết đĩa) →
+///    lăn ngược như trên.
+/// 3. Chỉ sau khi JSON mới đã xuống đĩa mới xoá file cũ (`old_files`) và dọn
+///    file mồ côi. Bị tắt đột ngột ở giữa: trước bước 2 → bộ cũ; sau bước 2 →
+///    bộ mới — hai bộ đều đầy đủ, file thừa được dọn ở lần lưu sau hoặc lúc
+///    khởi động.
+///
+/// `hook` nhận từng bước (test chèn lỗi); `doc` nhận tên file cuối cùng.
 pub(super) fn commit_update(
     root: &Path,
     slug: &str,
     staging: &Path,
     dir: &Path,
-    doc: &Project,
+    doc: &mut Project,
     old_files: &[InputFile],
     fresh: &[InputFile],
-) -> Result<(), String> {
-    remove_media_files(dir, old_files);
+) -> Result<(), CommitError> {
+    commit_update_with(root, slug, staging, dir, doc, old_files, fresh, &|_| Ok(()))
+}
+
+#[allow(clippy::too_many_arguments)] // tham số kiểm thử `hook` thêm vào đúng một vai trò
+pub(super) fn commit_update_with(
+    root: &Path,
+    slug: &str,
+    staging: &Path,
+    dir: &Path,
+    doc: &mut Project,
+    old_files: &[InputFile],
+    fresh: &[InputFile],
+    hook: &dyn Fn(CommitStep) -> std::io::Result<()>,
+) -> Result<(), CommitError> {
     let media = dir.join(MEDIA_DIR);
-    std::fs::create_dir_all(&media).map_err(|e| format!("Không tạo được thư mục media: {e}"))?;
+    std::fs::create_dir_all(&media).map_err(|e| CommitError::io("Không tạo được thư mục media", e))?;
+    // Tên cuối cùng của từng file mới — không đè gì có sẵn, không trùng nhau.
+    let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut plan: Vec<(PathBuf, String)> = Vec::with_capacity(fresh.len());
     for f in fresh {
-        let name = Path::new(&f.path).file_name().unwrap_or_default();
-        let src = staging.join(MEDIA_DIR).join(name);
-        std::fs::rename(&src, media.join(name)).map_err(|e| format!("Không chuyển được file vào media: {e}"))?;
+        let name = Path::new(&f.path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let final_name = free_media_name(&media, &mut taken, &name);
+        plan.push((staging.join(MEDIA_DIR).join(&name), final_name));
     }
-    write_stored(root, slug, doc)
+    // project.json bản mới trỏ tên cuối cùng ngay từ trước khi ghi.
+    for (f, (_, final_name)) in fresh.iter().zip(&plan) {
+        relocate(doc, &f.path, &format!("{MEDIA_DIR}/{final_name}"));
+    }
+
+    // 1. Chuyển file mới vào media/. Lỗi → xoá file đã chuyển, bộ cũ nguyên vẹn.
+    let mut moved: Vec<PathBuf> = Vec::with_capacity(plan.len());
+    // Lăn ngược: xoá mọi file mới đã chuyển vào (chưa được project.json nào tham
+    // chiếu) rồi trả lỗi kèm nguyên lỗi đĩa gốc.
+    let rollback = |moved: Vec<PathBuf>, message: String, io: Option<std::io::Error>| {
+        for p in &moved {
+            let _ = std::fs::remove_file(p);
+        }
+        Err(CommitError { message, io })
+    };
+    for (k, (src, final_name)) in plan.iter().enumerate() {
+        if let Err(e) = hook(CommitStep::Move(k)) {
+            if is_simulated_crash(&e) {
+                return Err(CommitError::io("Bị tắt đột ngột khi chuyển file mới vào media", e));
+            }
+            return rollback(moved, format!("Không chuyển được file vào media: {e}"), Some(e));
+        }
+        let dst = media.join(final_name);
+        if let Err(e) = std::fs::rename(src, &dst) {
+            return rollback(moved, format!("Không chuyển được file vào media: {e}"), Some(e));
+        }
+        moved.push(dst);
+    }
+
+    // 2. Điểm commit: ghi project.json bản mới.
+    if let Err(e) = hook(CommitStep::Metadata) {
+        if is_simulated_crash(&e) {
+            return Err(CommitError::io("Bị tắt đột ngột trước khi ghi project.json", e));
+        }
+        return rollback(moved, format!("Không ghi được {PROJECT_FILE}: {e}"), Some(e));
+    }
+    if let Err(e) = write_stored(root, slug, doc) {
+        return rollback(moved, format!("Không ghi được {PROJECT_FILE}: {e}"), Some(e));
+    }
+
+    // 3. JSON mới đã xuống đĩa → mới dọn file cũ (chỉ file không còn được tham
+    //    chiếu) rồi quét file mồ côi. Hai bước này là "best effort": lỗi chỉ
+    //    được ghi log, lần quét sau (lưu tiếp theo / khởi động) sẽ dọn nốt.
+    let kept = referenced_media_names(dir, doc);
+    let stale: Vec<PathBuf> = old_files
+        .iter()
+        .filter_map(|f| media_file_of(dir, f))
+        .filter(|p| !p.file_name().map(|n| kept.contains(n.to_string_lossy().as_ref())).unwrap_or(false))
+        .collect();
+    for (k, p) in stale.iter().enumerate() {
+        if let Err(e) = hook(CommitStep::Purge(k)) {
+            if is_simulated_crash(&e) {
+                return Err(CommitError::io("Bị tắt đột ngột khi dọn file cũ", e));
+            }
+            continue;
+        }
+        match std::fs::remove_file(p) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => tracing::warn!(target: "radio_video_merger::project", "Không xoá được file cũ {}: {e}", p.display()),
+        }
+    }
+    sweep_orphan_media(dir, doc);
+    Ok(())
 }

@@ -513,3 +513,55 @@ fn loudnorm_guards_short_silence_including_preview_windows() {
     assert!(!audio_mix_filter_complex(&preview, true).contains("aeval"));
     assert!(audio_mix_filter_complex(&preview, false).contains("aresample=44100,aeval="));
 }
+
+// ==== Codec trung gian của bước ghép ====================================
+
+#[test]
+fn merge_args_theo_codec_trung_gian() {
+    let inputs = vec![PathBuf::from("/w/a.mp3"), PathBuf::from("/w/b.mp3")];
+    // Cùng chuỗi filter cho mọi codec; chỉ phần codec + tên file đổi.
+    let aac = build_audio_merge_args_with(&inputs, &[], &[30.0, 45.0], Path::new("/w/audio_merged.m4a"), "aac", 75.0);
+    assert!(aac.join(" ").contains("-c:a aac -b:a 192k"));
+    for (kind, out, tail) in [
+        ("flac", "/w/audio_merged.flac", "-c:a flac"),
+        ("wav", "/w/audio_merged.wav", "-c:a pcm_s16le"),
+        ("aac", "/w/audio_merged.m4a", "-c:a aac -b:a 192k"),
+    ] {
+        let args = build_audio_merge_args_with(&inputs, &[], &[30.0, 45.0], Path::new(out), kind, 75.0);
+        assert_eq!(args.last().unwrap(), out);
+        let joined = args.join(" ");
+        assert!(joined.ends_with(&format!("{tail} -y {out}")), "{joined}");
+        assert_eq!(args.iter().filter(|a| *a == "-i").count(), 2);
+        let fc = args.iter().position(|a| a == "-filter_complex").unwrap();
+        assert_eq!(args[fc + 1], aac[fc + 1], "filter không phụ thuộc codec");
+        assert!(!joined.contains("-rf64"), "dưới 4 GiB không cần RF64");
+    }
+    // Giá trị lạ → hành vi cũ (AAC), không chặn job vì một tuỳ chọn lạ.
+    let odd = build_audio_merge_args_with(&inputs, &[], &[30.0, 45.0], Path::new("/w/x.m4a"), "ogg", 75.0);
+    assert!(odd.join(" ").contains("-c:a aac -b:a 192k"));
+    assert_eq!(merge_output_name("flac"), "audio_merged.flac");
+    assert_eq!(merge_output_name("wav"), "audio_merged.wav");
+    assert_eq!(merge_output_name("aac"), "audio_merged.m4a");
+    assert_eq!(merge_output_name("lạ"), "audio_merged.m4a");
+    assert_eq!(AUDIO_INTERMEDIATES, ["flac", "wav", "aac"]);
+    // Ước lượng đĩa: WAV = 176 400 B/s, AAC = 24 000 B/s, FLAC lớn hơn AAC
+    // nhiều (file tạm ~900 kbit/s) nhưng nhỏ hơn WAV.
+    assert_eq!(intermediate_bytes_per_sec("wav"), 176_400.0);
+    assert_eq!(intermediate_bytes_per_sec("aac"), 24_000.0);
+    let flac = intermediate_bytes_per_sec("flac");
+    assert!(flac > 100_000.0 && flac < 176_400.0, "{flac}");
+    assert_eq!(intermediate_bytes_per_sec("lạ"), 24_000.0, "giá trị lạ = hành vi cũ");
+}
+
+#[test]
+fn merge_wav_dai_bat_rf64() {
+    let inputs = vec![PathBuf::from("/w/a.mp3")];
+    // 7 giờ × 176 400 B/s > 4 GiB → WAV cần RF64; FLAC/AAC thì không.
+    let seven_hours = 7.0 * 3600.0;
+    let wav = build_audio_merge_args_with(&inputs, &[], &[seven_hours], Path::new("/w/audio_merged.wav"), "wav", seven_hours);
+    assert!(wav.join(" ").contains("-rf64 auto"), "{wav:?}");
+    let flac = build_audio_merge_args_with(&inputs, &[], &[seven_hours], Path::new("/w/audio_merged.flac"), "flac", seven_hours);
+    assert!(!flac.join(" ").contains("-rf64"));
+    let short = build_audio_merge_args_with(&inputs, &[], &[60.0], Path::new("/w/audio_merged.wav"), "wav", 60.0);
+    assert!(!short.join(" ").contains("-rf64"));
+}

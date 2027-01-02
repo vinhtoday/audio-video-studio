@@ -378,7 +378,7 @@ pub async fn run_preview(
     // 1b. Nhiều file / có trim → ghép thành MỘT file (đúng timeline của bản xuất).
     let has_trim = options.audio_trim.iter().any(|t| t.index < audio_paths.len());
     let mut audio_path: PathBuf = if audio_paths.len() > 1 || has_trim {
-        match jobs::merge_audios(&audio_paths, &options.audio_trim, &audio_durations, &job_dir, &parent_token).await {
+        match jobs::merge_audios(&audio_paths, &options.audio_trim, &audio_durations, &job_dir, &parent_token, &options.audio_intermediate).await {
             Ok(p) => p,
             Err(PresetError::Cancelled) => return,
             Err(e) => {

@@ -3,7 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ghép audio vào video</title>
+<title>Radio Video Studio — Ghép nhạc radio vào video</title>
+<meta name="description" content="Radio Video Studio — ghép nhạc radio thành video sẵn đăng lên TikTok, Reels, YouTube… ngay trên máy, không cần cài đặt phức tạp.">
+<meta name="theme-color" content="#07080c" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f4f3ef" media="(prefers-color-scheme: light)">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/fonts/be-vietnam-pro-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/be-vietnam-pro-400-vietnamese.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/css/base.css">
 <link rel="stylesheet" href="/static/css/layout.css">
 <link rel="stylesheet" href="/static/css/components.css">
@@ -12,11 +18,42 @@
 <script src="/static/js/boot.js"></script>
 </head>
 <body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></symbol>
+  <symbol id="i-film" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 5v14M17 5v14M2 10h5M2 14h5M17 10h5M17 14h5"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 19v3M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></symbol>
+  <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5"/></symbol>
+  <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></symbol>
+  <symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"/></symbol>
+  <symbol id="i-file-archive" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 8H8M10 12H8M10 16H8"/></symbol>
+  <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5M9 18h6M10 22h4"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M6 3l14 9-14 9V3z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4m17-8-5-5-5 5M12 3v12"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83zM2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0zM20 3v4M22 5h-4M4 17v2M5 18H3"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-15.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2M20 12h2m-15.66 5.66-1.41 1.41m15.07-15.07-1.41 1.41"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5m-7 7 7-7 7 7"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3zM12 9v4M12 17h.01"/></symbol>
+</svg>
 <div class="aurora" aria-hidden="true"><i></i><i></i><i></i><span class="grid"></span></div>
 
 <header class="topbar">
   <div class="topbar-inner">
-    <div class="logo-mark">🎧</div>
+    <div class="logo-mark"><svg class="ico" aria-hidden="true"><use href="#i-headphones"/></svg></div>
     <div>
       <h1>Ghép audio vào video</h1>
       <div class="sub">Đa nền tảng · FFmpeg · nhiều audio · tự lặp chuỗi</div>
@@ -36,7 +73,7 @@
   <div class="hero-inner">
     <div class="hero-head">
       <span class="hero-badge">Radio Video Studio</span>
-      <button class="theme-btn" id="btn-theme" type="button" title="Sáng / tối" aria-label="Đổi giao diện sáng tối">🌙</button>
+      <button class="theme-btn" id="btn-theme" type="button" title="Sáng / tối" aria-label="Đổi giao diện sáng tối"><svg class="ico" aria-hidden="true"><use href="#i-moon"/></svg></button>
       <button class="btn btn-ghost" id="auto-intro-toggle" type="button" hidden>Xem lại hướng dẫn 3 bước</button>
     </div>
     <h2 class="hero-title">Ghép nhạc radio vào video — xuất 1 phát, đủ mọi nền tảng</h2>
@@ -70,7 +107,7 @@
 
 <details class="card adv-group cfg-menu" id="card-ctpl">
       <summary class="cfg-summary">
-        <div class="sec-no" style="background:rgba(244,114,182,.12);color:#f472b6;border-color:rgba(244,114,182,.3);">🏷</div>
+        <div class="sec-no" style="background:var(--accent-dim);color:var(--accent-2);border-color:rgba(var(--accent-2-rgb),.35);"><svg class="ico" aria-hidden="true"><use href="#i-tag"/></svg></div>
         <div class="sec-title">Cấu hình</div>
         <div class="sec-hint">Template kênh · lưu / mở dự án · đặt lại mặc định</div>
       </summary>
@@ -78,7 +115,7 @@
       <div class="cfg-part-head">Template kênh — lưu toàn bộ tuỳ chọn (không gồm file)</div>
       <div class="ctpl-bar">
         <select id="ctpl-select" aria-label="Template kênh"><option value="">— Chọn template kênh để áp dụng —</option></select>
-        <button class="btn btn-ghost" id="btn-ctpl-save" type="button">💾 Lưu mới</button>
+        <button class="btn btn-ghost" id="btn-ctpl-save" type="button"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg> Lưu mới</button>
         <button class="btn btn-ghost" id="btn-ctpl-update" type="button">Cập nhật</button>
         <button class="btn btn-ghost" id="btn-ctpl-delete" type="button">Xoá</button>
         <button class="btn btn-ghost" id="btn-ctpl-export" type="button">Xuất JSON</button>
@@ -87,20 +124,28 @@
       </div>
       <div class="cfg-part-head">Dự án — lưu tuỳ chọn cùng các file đang chọn</div>
       <div class="ctpl-bar">
-        <button class="btn btn-ghost" id="btn-project-save" type="button">💾 Lưu dự án</button>
-        <button class="btn btn-ghost" id="btn-project-open" type="button" aria-expanded="false" aria-controls="project-panel">📂 Mở dự án</button>
+        <button class="btn btn-ghost" id="btn-project-save" type="button"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg> Lưu dự án</button>
+        <button class="btn btn-ghost" id="btn-project-open" type="button" aria-expanded="false" aria-controls="project-panel"><svg class="ico" aria-hidden="true"><use href="#i-folder-open"/></svg> Mở dự án</button>
       </div>
       <div class="project-panel" id="project-panel" hidden>
         <div class="project-panel-head">
           <b>Dự án đã lưu</b>
           <span class="p-meta" id="project-usage"></span>
-          <button class="lib-head-btn" id="btn-project-refresh" type="button">↻ Làm mới</button>
+          <button class="lib-head-btn" id="btn-project-refresh" type="button"><svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg> Làm mới</button>
+        </div>
+        <div class="project-batch-bar">
+          <label class="p-sel-all" title="Chọn / bỏ chọn mọi dự án trong danh sách">
+            <input type="checkbox" id="project-select-all"> Chọn tất cả
+          </label>
+          <button class="btn btn-ghost" id="btn-project-batch" type="button" disabled
+                  title="Chọn ít nhất một dự án trong danh sách"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg> Xuất hàng loạt</button>
+          <span class="p-batch-hint">Xếp các dự án đã chọn vào hàng đợi, theo dõi ở thẻ “Lô dự án” bên dưới.</span>
         </div>
         <div class="project-list" id="project-list"></div>
       </div>
       <div class="cfg-part-head">Đặt lại toàn bộ tuỳ chọn về mặc định (file đã tải không đổi)</div>
       <div class="ctpl-bar">
-        <button class="btn btn-ghost" id="btn-reset-settings" type="button">↺ Đặt lại mặc định</button>
+        <button class="btn btn-ghost" id="btn-reset-settings" type="button"><svg class="ico" aria-hidden="true"><use href="#i-undo"/></svg> Đặt lại mặc định</button>
       </div>
       </div>
     </details>
@@ -113,12 +158,12 @@
       </div>
       <div class="dz-grid">
         <div class="drop-zone" id="dz-video" role="button" tabindex="0" aria-label="Chọn file video">
-          <div class="dz-icon">🎬</div>
+          <div class="dz-icon"><svg class="ico ico-lg" aria-hidden="true"><use href="#i-film"/></svg></div>
           <div class="dz-title">Video — nhiều tệp</div>
           <div class="dz-sub">MP4, MOV, MKV, WebM… kéo thả hoặc bấm chọn — Video quay dọc tự xoay đúng</div>
         </div>
         <div class="drop-zone" id="dz-audio" role="button" tabindex="0" aria-label="Chọn file audio">
-          <div class="dz-icon">🎙</div>
+          <div class="dz-icon"><svg class="ico ico-lg" aria-hidden="true"><use href="#i-mic"/></svg></div>
           <div class="dz-title">Audio — nhiều tệp</div>
           <div class="dz-sub">MP3, WAV, M4A… ghép nối tiếp theo thứ tự</div>
         </div>
@@ -147,7 +192,7 @@
       <!-- C2: nhạc nền — 1 file tuỳ chọn, tự lặp nếu ngắn hơn radio, fade-in 1s / fade-out 2s. -->
       <div class="bgm-row" id="bgm-row">
         <div class="bgm-info">
-          <div class="dz-title" style="font-size:.95rem;">🎵 Nhạc nền (tuỳ chọn)</div>
+          <div class="dz-title" style="font-size:.95rem;"><svg class="ico" aria-hidden="true"><use href="#i-music"/></svg> Nhạc nền (tuỳ chọn)</div>
           <div class="dz-sub">1 file MP3/WAV/M4A… — tự lặp nếu ngắn hơn radio, cắt nếu dài hơn, fade-in 1s / fade-out 2s</div>
         </div>
         <button class="btn btn-ghost" id="btn-bgm-pick" type="button">Chọn file nhạc nền</button>
@@ -319,7 +364,7 @@
             <label><input type="checkbox" id="txt-enable" style="vertical-align:-2px;margin-right:6px;">Bật chữ overlay (tiêu đề chương trình)</label>
           </div>
           <div class="field full adv-only">
-            <label>🎨 Thư viện mẫu — bấm để áp dụng ngay</label>
+            <label><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg> Thư viện mẫu — bấm để áp dụng ngay</label>
             <div class="tpl-grid" id="tpl-grid"></div>
           </div>
           <div class="field full">
@@ -433,7 +478,7 @@
             <label>Nguồn phụ đề</label>
             <div class="seg-row" id="sub-source-row" style="display:flex;gap:8px;flex-wrap:wrap;">
               <button type="button" class="seg-btn selected" data-subsrc="auto">✨ Tự động (nhận diện giọng nói) · <span id="subsrc-auto-label">Chạy trên máy bạn</span></button>
-              <button type="button" class="seg-btn" data-subsrc="file">📄 Tệp .srt</button>
+              <button type="button" class="seg-btn" data-subsrc="file"><svg class="ico" aria-hidden="true"><use href="#i-file-text"/></svg> Tệp .srt</button>
             </div>
           </div>
         </div>
@@ -505,7 +550,7 @@
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center;">
-              <button type="button" class="btn" id="btn-asr-run">🎙 Nhận dạng phụ đề</button>
+              <button type="button" class="btn" id="btn-asr-run"><svg class="ico" aria-hidden="true"><use href="#i-mic"/></svg> Nhận dạng phụ đề</button>
               <button type="button" class="btn" id="btn-asr-cancel" hidden>Huỷ</button>
               <span id="asr-status" style="font-size:.76rem;color:var(--dim);"></span>
             </div>
@@ -633,7 +678,7 @@
         </div>
         </details>
         <div class="fast-note adv-only" id="wm-safezone-note">
-          💡 Watermark tự đặt lề theo safe-zone của từng nền tảng (nếu preset có) để không bị UI của app che.
+          <svg class="ico" aria-hidden="true"><use href="#i-bulb"/></svg> Watermark tự đặt lề theo safe-zone của từng nền tảng (nếu preset có) để không bị UI của app che.
         </div>
       </div>
       <div class="tab-panel" id="tab-mix">
@@ -707,6 +752,8 @@
 <div class="field"><label for="opt-quality">Chất lượng video</label><select id="opt-quality"><option value="balanced">Cân bằng (mặc định)</option><option value="high">Cao — nét hơn, chậm hơn</option><option value="fast">Nhanh — file nhỏ hơn</option></select></div>
 <!-- C3: bộ mã hoá video — server dò GPU lúc khởi động (thử encode 1 khung thật); danh sách GPU đổ từ GET /api/encoders. -->
 <div class="field"><label for="opt-encoder">Bộ mã hoá video</label><select id="opt-encoder"><option value="auto">Tự động (ưu tiên GPU nếu dùng được)</option><option value="cpu">CPU (libx264)</option></select><div class="fast-note" id="encoder-note" style="margin-top:6px;"></div></div>
+<!-- K4: codec của file TRUNG GIAN khi ghép nhiều audio / trim — FLAC giữ đúng mẫu, pass cuối chỉ nén AAC một lần. -->
+<div class="field"><label for="opt-audio-intermediate">Âm thanh trung gian khi ghép / trim</label><select id="opt-audio-intermediate" aria-describedby="audio-intermediate-note"><option value="flac" selected>FLAC — không nén lại (mặc định)</option><option value="wav">WAV — PCM, file tạm lớn nhất</option><option value="aac">AAC — như bản cũ (nén thêm một lần)</option></select><div class="fast-note" id="audio-intermediate-note" style="margin-top:6px;">Chỉ dùng khi có nhiều file audio hoặc trim: FLAC/WAV giữ đúng mẫu cho lần nén AAC cuối cùng; AAC cũ thêm một thế hệ nén. File tạm bị xoá khi job xong.</div></div>
             <div class="fast-warning" id="fast-warning"></div>
           </div>
         </div>
@@ -819,7 +866,7 @@
           <div class="wm-logo-prev pos-bottom_right" id="wm-logo-prev"><img alt=""></div>
           <div class="safezone-rect" id="safezone-rect"></div>
           <div class="frame-empty" id="frame-empty">
-            <div class="fe-icon">🎬</div>
+            <div class="fe-icon"><svg class="ico ico-lg" aria-hidden="true"><use href="#i-film"/></svg></div>
             <div class="fe-title">Chưa có video</div>
             <div class="fe-sub">Upload clip ở mục 1 — xem trước khung + chữ + watermark tại đây</div>
           </div>
@@ -883,7 +930,7 @@
             <select id="opt-preview-preset" aria-label="Preset dùng cho bản xem thử"></select>
             <!-- M2: xem thử 10 giây đầu của một phần chia, đúng pha nền + nhạc nền. -->
             <select id="opt-preview-part" aria-label="Xem thử từ phần" hidden><option value="">Từ giây…</option></select>
-            <button class="btn btn-ghost" id="btn-preview" type="button" disabled>👁 Xem thử 10 giây</button>
+            <button class="btn btn-ghost" id="btn-preview" type="button" disabled><svg class="ico" aria-hidden="true"><use href="#i-eye"/></svg> Xem thử 10 giây</button>
           </div>
           <div class="fast-note" id="preview-hint">Render đúng chuỗi filter của bản xuất (khung, chữ, phụ đề, watermark, visualizer, thanh tiến độ, nhạc nền) ở độ phân giải thấp. Bản xem thử không vào kho video và tự xoá sau 10 phút.</div>
         </div>
@@ -898,9 +945,9 @@
         <!-- K3: hộp ước tính trước khi xuất — số phần, dung lượng, thời gian, đĩa trống. -->
         <div class="estimate-box" id="export-estimate" hidden></div>
         <div class="export-actions">
-          <button class="btn btn-primary" id="btn-export" disabled>🚀 Xuất video</button>
+          <button class="btn btn-primary" id="btn-export" disabled><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg> Xuất video</button>
           <button class="btn btn-ghost" id="btn-cancel" style="display:none;">Huỷ</button>
-          <a class="btn btn-success" id="btn-download-zip" download style="display:none;">⬇ Tải xuống — zip</a>
+          <a class="btn btn-success" id="btn-download-zip" download style="display:none;"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg> Tải xuống — zip</a>
         </div>
         <div class="progress-wrap" id="progress-wrap" role="status" aria-live="polite">
           <div class="progress-top">
@@ -918,10 +965,10 @@
 
     <details class="card fold-card" id="card-queue">
       <summary class="sec-head">
-        <div class="sec-no" style="background:rgba(251,191,36,.12);color:var(--warn);border-color:rgba(251,191,36,.3);">⏳</div>
+        <div class="sec-no" style="background:rgba(var(--amber-rgb),.14);color:var(--amber);box-shadow:none;"><svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg></div>
         <div class="sec-title">Hàng đợi</div>
         <span class="sec-count" id="queue-count"></span>
-        <button class="lib-head-btn" id="queue-cancel-all" type="button" style="display:none;">✖ Huỷ tất cả</button>
+        <button class="lib-head-btn" id="queue-cancel-all" type="button" style="display:none;"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg> Huỷ tất cả</button>
         <span class="flex-spacer" aria-hidden="true"></span>
       </summary>
         <div class="fold-body">
@@ -930,12 +977,34 @@
         </div>
     </details>
 
+    <!-- K5: Lô dự án — nhiều dự án xuất lần lượt, tiến độ từng dự án, huỷ / tiếp tục / xoá cả lô. -->
+    <details class="card fold-card" id="card-batch" hidden>
+      <summary class="sec-head">
+        <div class="sec-no" style="background:rgba(var(--teal-rgb),.14);color:var(--teal);box-shadow:none;"><svg class="ico" aria-hidden="true"><use href="#i-folder-open"/></svg></div>
+        <div class="sec-title">Lô dự án</div>
+        <span class="sec-count" id="batch-count"></span>
+        <span class="flex-spacer" aria-hidden="true"></span>
+      </summary>
+        <div class="fold-body">
+          <div class="queue-hint" id="batch-hint">Chưa có lô nào.</div>
+          <div class="queue-list" id="batch-list"></div>
+          <div class="batch-actions" id="batch-actions" hidden>
+            <button class="q-btn resume" id="batch-resume" type="button" hidden
+                    title="Xếp lại các dự án gián đoạn / lỗi / đã huỷ của lô"><svg class="ico" aria-hidden="true"><use href="#i-play"/></svg> Tiếp tục dự án chưa xong</button>
+            <button class="q-btn" id="batch-cancel" type="button" hidden
+                    title="Huỷ mọi job đang chạy / đang chờ của lô (dự án đã xong không bị đụng)"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg> Huỷ lô</button>
+            <button class="q-btn" id="batch-delete" type="button" hidden
+                    title="Xoá lô khỏi danh sách — job và file đã xuất không bị đụng"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg> Xoá lô</button>
+          </div>
+        </div>
+    </details>
+
     <details class="card fold-card" id="card-library">
       <summary class="sec-head">
-        <div class="sec-no" style="background:rgba(45,212,191,.12);color:var(--teal);border-color:rgba(45,212,191,.3);">📼</div>
+        <div class="sec-no" style="background:rgba(var(--teal-rgb),.14);color:var(--teal);box-shadow:none;"><svg class="ico" aria-hidden="true"><use href="#i-film"/></svg></div>
         <div class="sec-title">Kho video đã xuất</div>
         <span class="sec-count" id="lib-count"></span>
-        <button class="lib-head-btn" id="lib-refresh" type="button">↻ Làm mới</button>
+        <button class="lib-head-btn" id="lib-refresh" type="button"><svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg> Làm mới</button>
         <span class="flex-spacer" aria-hidden="true"></span>
       </summary>
         <div class="fold-body">
@@ -946,7 +1015,7 @@
                 <label for="lib-max-gb" style="white-space:nowrap;">Giới hạn</label>
                 <input type="number" id="lib-max-gb" min="1" max="500" step="1" style="width:64px;"> GB
                 <button class="lib-head-btn" id="lib-save-limit" type="button">Lưu</button>
-                <button class="lib-head-btn" id="lib-cleanup" type="button">🧹 Dọn ngay</button>
+                <button class="lib-head-btn" id="lib-cleanup" type="button"><svg class="ico" aria-hidden="true"><use href="#i-sparkles"/></svg> Dọn ngay</button>
               </span>
             </div>
             <div class="lib-storage-bar"><div class="lib-storage-fill" id="lib-usage-fill"></div></div>
@@ -963,7 +1032,7 @@
 <footer>
   <div class="foot-inner">
     <span>Ghép audio vào video · FFmpeg backend · Windows / Linux / macOS</span>
-    <span><a href="https://github.com/vinhtoday/audio-video-studio" id="gh-link" style="color:var(--accent-2);text-decoration:none;">⭐ Star trên GitHub</a> · Đường dẫn filter + fontconfig chuẩn hoá đa nền tảng</span>
+    <span><a href="https://github.com/vinhtoday/audio-video-studio" id="gh-link" style="color:var(--accent-2);text-decoration:none;"><svg class="ico" aria-hidden="true"><use href="#i-star"/></svg> Star trên GitHub</a> · Đường dẫn filter + fontconfig chuẩn hoá đa nền tảng</span>
   </div>
 </footer>
 
@@ -980,7 +1049,7 @@
     <video id="video-modal-player" controls playsinline></video>
     <div class="modal-foot">
       <span class="modal-foot-note" id="video-modal-note" hidden></span>
-      <a class="btn btn-success" id="video-modal-dl" download>⬇ Tải xuống</a>
+      <a class="btn btn-success" id="video-modal-dl" download><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg> Tải xuống</a>
     </div>
   </div>
 </div>

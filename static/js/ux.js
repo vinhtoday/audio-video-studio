@@ -103,7 +103,7 @@
   toTop.id = "to-top";
   toTop.className = "to-top";
   toTop.setAttribute("aria-label", "Lên đầu trang");
-  toTop.innerHTML = "<span>🚀</span>";
+  toTop.innerHTML = '<span><svg class="ico" aria-hidden="true"><use href="#i-arrow-up"/></svg></span>';  // icon từ sprite trong index.html
   document.body.appendChild(toTop);
   const onScroll = () => toTop.classList.toggle("show", window.scrollY > 480);
   window.addEventListener("scroll", onScroll, { passive: true });

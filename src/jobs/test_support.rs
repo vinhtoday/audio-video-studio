@@ -1,5 +1,5 @@
-//! Helper dùng chung của các file test trong thư mục `jobs` (nguyên văn
-//! từ module test cũ của `jobs.rs`).
+//! Helper dùng chung của các file test trong thư mục `jobs` và của test
+//! cần một `Job` mẫu (`crate::batch`; nguyên văn từ module test cũ của `jobs.rs`).
 
 
 use super::*;
@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::presets::{RenderTarget};
 
 /// Job cha mẫu có label tuỳ ý — dùng cho test hàng đợi C4.
-pub(super) fn job_with_children_setlabel(id: &Uuid, label: &str) -> Job {
+pub(crate) fn job_with_children_setlabel(id: &Uuid, label: &str) -> Job {
     let mut j = job_with_children();
     j.id = *id;
     j.label = label.to_string();
@@ -17,7 +17,7 @@ pub(super) fn job_with_children_setlabel(id: &Uuid, label: &str) -> Job {
 }
 
 /// Job cha mẫu với 3 job con để tái dùng trong các test vòng đời.
-pub(super) fn job_with_children() -> Job {
+pub(crate) fn job_with_children() -> Job {
     let mk = |preset: &str| ChildJob {
         key: preset.into(),
         preset_id: preset.into(),
@@ -53,7 +53,7 @@ pub(super) fn job_with_children() -> Job {
     }
 }
 
-pub(super) fn target(id: &str, max: Option<u64>) -> RenderTarget {
+pub(crate) fn target(id: &str, max: Option<u64>) -> RenderTarget {
     RenderTarget {
         preset_id: id.into(),
         label: id.into(),

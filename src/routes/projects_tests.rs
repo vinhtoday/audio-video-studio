@@ -333,11 +333,227 @@ fn go_file_dau_roi_them_khong_ghi_de_file_con_lai() {
         fresh.push(InputFile::new(format!("{MEDIA_DIR}/{name}")));
     }
     let added = append_list(&incoming, &mut doc.inputs.audios, fresh, "audio_").unwrap();
-    commit_update(&root, "tap", &staging, &dir, &doc, &old, &added).unwrap();
+    commit_update(&root, "tap", &staging, &dir, &mut doc, &old, &added).unwrap();
     let files = doc.inputs.audios.iter().map(|f| f.path.as_str()).collect::<Vec<_>>();
     assert_eq!(files, ["media/audio_001.wav", "media/audio_003.wav", "media/audio_002.wav", "media/audio_004.wav"]);
     for (file, expected) in files.iter().zip([1, 3, 10, 11]) {
         assert_eq!(std::fs::read(dir.join(file)).unwrap(), [expected]);
     }
     std::fs::remove_dir_all(root).unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// Lưu dự án an toàn trước lỗi I/O: điểm commit là lượt ghi project.json
+// ---------------------------------------------------------------------------
+
+/// Dự án mẫu `tap`: `audio_000.wav`, `bgm.mp3`, `part_image_2.png` +
+/// `project.json`. Thư mục tạm `staging` chứa lần PUT mẫu: thay `bgm.mp3` bằng
+/// file mới CÙNG TÊN + thêm `audio_001.wav`.
+fn seeded(root: &std::path::Path) -> (PathBuf, PathBuf) {
+    let slug = "tap";
+    let dir = root.join(slug);
+    let media = dir.join(MEDIA_DIR);
+    std::fs::create_dir_all(&media).unwrap();
+    std::fs::write(media.join("audio_000.wav"), b"a0").unwrap();
+    std::fs::write(media.join("bgm.mp3"), b"old-bgm").unwrap();
+    std::fs::write(media.join("part_image_2.png"), b"img").unwrap();
+    let mut doc = Project::new("Tập");
+    doc.inputs.audios = vec![InputFile::new(format!("{MEDIA_DIR}/audio_000.wav"))];
+    doc.inputs.bgm = Some(InputFile::new(format!("{MEDIA_DIR}/bgm.mp3")));
+    doc.inputs.part_images.insert("part_image_2".into(), InputFile::new(format!("{MEDIA_DIR}/part_image_2.png")));
+    write_stored(root, slug, &doc).unwrap();
+    let staging = root.join("staging");
+    std::fs::create_dir_all(staging.join(MEDIA_DIR)).unwrap();
+    std::fs::write(staging.join(MEDIA_DIR).join("bgm.mp3"), b"new-bgm").unwrap();
+    std::fs::write(staging.join(MEDIA_DIR).join("audio_001.wav"), b"a1").unwrap();
+    (dir, staging)
+}
+
+/// Áp lần PUT mẫu lên `doc` (như `apply_update`): (file cũ bị thay, file mới).
+fn sample_put(doc: &mut Project) -> (Vec<InputFile>, Vec<InputFile>) {
+    let fresh = vec![
+        InputFile::new(format!("{MEDIA_DIR}/bgm.mp3")),
+        InputFile::new(format!("{MEDIA_DIR}/audio_001.wav")),
+    ];
+    let old = take_role(&mut doc.inputs, "bgm");
+    set_role(&mut doc.inputs, "bgm", vec![fresh[0].clone()]);
+    doc.inputs.audios.push(fresh[1].clone());
+    (old, fresh)
+}
+
+/// Bộ CŨ của dự án mẫu còn nguyên vẹn trên đĩa: project.json cũ + mọi file cũ
+/// đúng nội dung, không file mới nào ở lại.
+fn assert_old_set_intact(root: &std::path::Path, dir: &std::path::Path) {
+    let media = dir.join(MEDIA_DIR);
+    let stored = read_stored(root, "tap").unwrap();
+    assert!(stored.doc.validate(dir).is_ok(), "bộ cũ phải mở được đủ file");
+    assert_eq!(stored.doc.inputs.bgm.as_ref().map(|f| f.path.as_str()), Some("media/bgm.mp3"));
+    assert_eq!(stored.doc.inputs.audios.len(), 1, "audio_001 chưa được ghi vào dự án");
+    assert_eq!(std::fs::read(media.join("bgm.mp3")).unwrap(), b"old-bgm");
+    assert_eq!(std::fs::read(media.join("audio_000.wav")).unwrap(), b"a0");
+    assert!(!media.join("bgm-2.mp3").exists(), "file mới đã chuyển vào phải được thu hồi");
+    assert!(!media.join("audio_001.wav").exists(), "file mới đã chuyển vào phải được thu hồi");
+}
+
+#[test]
+fn commit_thanh_cong_file_moi_khong_de_file_cu_roi_moi_doi_json() {
+    let root = temp_dir("commit-ok");
+    let (dir, staging) = seeded(&root);
+    let mut doc = read_stored(&root, "tap").unwrap().doc;
+    let (old, fresh) = sample_put(&mut doc);
+    commit_update(&root, "tap", &staging, &dir, &mut doc, &old, &fresh).unwrap();
+    // File mới cùng tên file cũ → nhận tên riêng; project.json trỏ tên đó.
+    assert_eq!(doc.inputs.bgm.as_ref().map(|f| f.path.as_str()), Some("media/bgm-2.mp3"));
+    let media = dir.join(MEDIA_DIR);
+    assert_eq!(std::fs::read(media.join("bgm-2.mp3")).unwrap(), b"new-bgm");
+    assert_eq!(std::fs::read(media.join("audio_001.wav")).unwrap(), b"a1");
+    // Sau khi JSON mới đã xuống đĩa mới xoá file cũ; file còn dùng giữ nguyên.
+    assert!(!media.join("bgm.mp3").exists());
+    assert_eq!(std::fs::read(media.join("audio_000.wav")).unwrap(), b"a0");
+    assert_eq!(std::fs::read(media.join("part_image_2.png")).unwrap(), b"img");
+    let stored = read_stored(&root, "tap").unwrap();
+    assert!(stored.doc.validate(&dir).is_ok());
+    assert_eq!(stored.doc.inputs.bgm.as_ref().map(|f| f.path.as_str()), Some("media/bgm-2.mp3"));
+    assert_eq!(std::fs::read_dir(&media).unwrap().count(), 4, "không còn file nào thừa trong media/");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn commit_loi_o_bat_ky_buoc_nao_bo_cu_nguyen_venh() {
+    // Lỗi đĩa thật (quyền) rơi vào từng bước: chuyển file thứ nhất, thứ hai,
+    // ghi JSON — dự án luôn còn bộ cũ đầy đủ.
+    for step in [CommitStep::Move(0), CommitStep::Move(1), CommitStep::Metadata] {
+        let root = temp_dir("commit-fail");
+        let (dir, staging) = seeded(&root);
+        let mut doc = read_stored(&root, "tap").unwrap().doc;
+        let (old, fresh) = sample_put(&mut doc);
+        let err = commit_update_with(&root, "tap", &staging, &dir, &mut doc, &old, &fresh, &|s| {
+            if s == step { Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "bị khoá")) } else { Ok(()) }
+        })
+        .unwrap_err();
+        assert!(!err.is_disk_full(), "{step:?}");
+        assert!(err.message.contains("bị khoá"), "{}", err.message);
+        assert_old_set_intact(&root, &dir);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn commit_het_dia_khi_ghi_json_bao_507_va_giu_bo_cu() {
+    for raw in [28, 112, 122] {
+        let root = temp_dir("commit-enospc");
+        let (dir, staging) = seeded(&root);
+        let mut doc = read_stored(&root, "tap").unwrap().doc;
+        let (old, fresh) = sample_put(&mut doc);
+        let err = commit_update_with(&root, "tap", &staging, &dir, &mut doc, &old, &fresh, &|s| {
+            if s == CommitStep::Metadata { Err(std::io::Error::from_raw_os_error(raw)) } else { Ok(()) }
+        })
+        .unwrap_err();
+        assert!(err.is_disk_full(), "mã lỗi {raw}");
+        assert_old_set_intact(&root, &dir);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn bi_tat_dot_ngot_khoi_dong_lai_mo_duoc_bo_cu_hoac_bo_moi() {
+    // "Tắt máy" rơi vào từng bước: file mới đã chuyển vào nhưng chưa kịp ghi
+    // JSON, ngay trước JSON, sau JSON nhưng chưa kịp dọn file cũ. Khởi động
+    // lại → luôn mở được MỘT bộ đầy đủ; file thừa được dọn, file còn dùng sống.
+    use super::{referenced_media_names, sweep_orphan_media};
+    for (step, new_set) in
+        [(CommitStep::Move(0), false), (CommitStep::Move(1), false), (CommitStep::Metadata, false), (CommitStep::Purge(0), true)]
+    {
+        let root = temp_dir("commit-crash");
+        let (dir, staging) = seeded(&root);
+        let mut doc = read_stored(&root, "tap").unwrap().doc;
+        let (old, fresh) = sample_put(&mut doc);
+        assert!(commit_update_with(&root, "tap", &staging, &dir, &mut doc, &old, &fresh, &|s| {
+            if s == step { Err(super::simulated_crash()) } else { Ok(()) }
+        })
+        .is_err());
+        // Khởi động lại: đọc project.json trên đĩa.
+        let stored = read_stored(&root, "tap").unwrap();
+        assert!(stored.doc.validate(&dir).is_ok(), "{step:?}: phải mở được bộ đầy đủ");
+        let media = dir.join(MEDIA_DIR);
+        let bgm = stored.doc.inputs.bgm.as_ref().map(|f| f.path.as_str()).unwrap();
+        if new_set {
+            assert_eq!(bgm, "media/bgm-2.mp3", "{step:?}");
+            assert_eq!(std::fs::read(media.join("bgm-2.mp3")).unwrap(), b"new-bgm");
+            assert_eq!(std::fs::read(media.join("audio_001.wav")).unwrap(), b"a1");
+        } else {
+            assert_eq!(bgm, "media/bgm.mp3", "{step:?}");
+            assert_eq!(std::fs::read(media.join("bgm.mp3")).unwrap(), b"old-bgm");
+            assert_eq!(stored.doc.inputs.audios.len(), 1);
+        }
+        // Dọn mồ côi lúc khởi động → media/ đúng bằng bộ file được tham chiếu.
+        sweep_orphan_media(&dir, &stored.doc);
+        let kept = referenced_media_names(&dir, &stored.doc);
+        let on_disk: std::collections::HashSet<String> = std::fs::read_dir(&media)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(on_disk, kept, "{step:?}");
+        assert_eq!(std::fs::read(media.join("audio_000.wav")).unwrap(), b"a0");
+        assert_eq!(std::fs::read(media.join("part_image_2.png")).unwrap(), b"img");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn ten_media_do_app_sinh_va_ten_trong_khi_trung() {
+    use super::{free_media_name, is_managed_media_name};
+    for name in ["video_000.mp4", "audio_001", "bgm.mp3", "bgm-2.mp3", "subtitle.srt", "logo.png", "font.ttf",
+                 "part_title_image.png", "part_image_2.png", "part_image_2-3.png", "audio_004-2.wav"] {
+        assert!(is_managed_media_name(name), "{name}");
+    }
+    for name in ["bgm.mp3.txt", "bgm-.mp3", "notes.txt", "image.png", "videos.mp4", "audio_x.mp3", "font-abc.ttf", "bgm.mp3.bak"] {
+        assert!(!is_managed_media_name(name), "{name}");
+    }
+    let media = temp_dir("free-name");
+    std::fs::write(media.join("bgm.mp3"), b"x").unwrap();
+    let mut taken = std::collections::HashSet::new();
+    assert_eq!(free_media_name(&media, &mut taken, "bgm.mp3"), "bgm-2.mp3", "trùng file có sẵn");
+    assert_eq!(free_media_name(&media, &mut taken, "bgm.mp3"), "bgm-3.mp3", "trùng tên vừa cấp");
+    assert_eq!(free_media_name(&media, &mut taken, "subtitle.srt"), "subtitle.srt", "tên trống giữ nguyên");
+    assert_eq!(free_media_name(&media, &mut taken, "audio_001"), "audio_001", "không có đuôi");
+    std::fs::remove_dir_all(media).unwrap();
+}
+
+#[test]
+fn quet_thu_muc_tam_con_sot_khoi_kho_du_an() {
+    let root = temp_dir("sweep-staging");
+    std::fs::create_dir_all(root.join(".incoming-abc123")).unwrap();
+    std::fs::create_dir_all(root.join(".incoming-abc123").join(MEDIA_DIR)).unwrap();
+    std::fs::write(root.join(".incoming-abc123").join(MEDIA_DIR).join("video_000.mp4"), b"x").unwrap();
+    std::fs::create_dir_all(root.join("tap-01")).unwrap();
+    std::fs::write(root.join("tap-01").join("project.json"), b"{}").unwrap();
+    std::fs::write(root.join(".incoming-note.txt"), b"").unwrap(); // file (không phải thư mục) trùng tiền tố → để yên
+    assert_eq!(sweep_staging_dirs(&root), 1, "đúng một thư mục tạm bị xoá");
+    assert!(!root.join(".incoming-abc123").exists());
+    assert!(root.join("tap-01/project.json").exists() && root.join(".incoming-note.txt").exists(), "dự án thật và file lẻ không bị đụng");
+    assert_eq!(sweep_staging_dirs(&root), 0);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn duong_dan_tuyet_doi_vao_media_cua_du_an_van_duoc_tham_chieu() {
+    let dir = temp_dir("abs-ref");
+    let media = dir.join(MEDIA_DIR);
+    std::fs::create_dir_all(&media).unwrap();
+    std::fs::write(media.join("audio_000.wav"), b"nhac").unwrap();
+    // validate chỉ CẢNH BÁO với đường dẫn tuyệt đối → project.json có thể chứa đường
+    // dẫn tuyệt đối trỏ thẳng vào media/ của chính dự án: đó vẫn là file của dự án.
+    let mut doc = Project::new("Tập");
+    doc.inputs.audios.push(InputFile::new(dir.join(MEDIA_DIR).join("audio_000.wav").to_string_lossy().into_owned()));
+    assert!(referenced_media_names(&dir, &doc).contains("audio_000.wav"), "tuyệt đối vào media/ của dự án → được giữ");
+    assert_eq!(sweep_orphan_media(&dir, &doc), 0);
+    assert!(media.join("audio_000.wav").exists(), "quét mồ côi không xoá file đang được tham chiếu");
+    // Tuyệt đối trỏ NGOÀI dự án → file trong media/ không được tham chiếu → là mồ côi.
+    let mut doc2 = Project::new("Tập");
+    doc2.inputs.audios.push(InputFile::new("/data/khac/audio_000.wav".to_string()));
+    assert!(!referenced_media_names(&dir, &doc2).contains("audio_000.wav"));
+    assert_eq!(sweep_orphan_media(&dir, &doc2), 1);
+    assert!(!media.join("audio_000.wav").exists());
+    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -81,7 +81,7 @@ details.cfg-menu[open] > summary.cfg-summary::after { transform: rotate(180deg);
   font: inherit; font-size: .74rem; font-weight: 600; cursor: pointer; flex: none; }
 .as-btn:hover { border-color: var(--accent-2); color: var(--accent-2); }
 .as-btn:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
-.as-btn[data-unlock] { color: var(--accent-2); border-color: rgba(99, 102, 241, .5); }
+.as-btn[data-unlock] { color: var(--accent-2); border-color: rgba(var(--accent-rgb), .5); }
 .as-warn { color: var(--warn); font-weight: 700; }
 @media (max-width: 760px) {
   .as-btn { min-height: 44px; }
@@ -91,7 +91,7 @@ details.cfg-menu[open] > summary.cfg-summary::after { transform: rotate(180deg);
 
 /* Nháy vào ô khi bấm "Đổi" */
 .auto-flash { animation: autoFlash 1.8s ease; border-radius: 8px; }
-@keyframes autoFlash { 0%, 55% { box-shadow: 0 0 0 3px rgba(99, 102, 241, .55); } }
+@keyframes autoFlash { 0%, 55% { box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .55); } }
 
 /* ==================== Ô riêng của Cơ bản ==================== */
 #auto-bgm-field { margin-top: 4px; }

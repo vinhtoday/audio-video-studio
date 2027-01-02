@@ -96,8 +96,9 @@ impl<W: io::Write + io::Seek> ZipWriter<W> {
         Self { out, entries: Vec::new(), written: 0 }
     }
 
-    /// Thêm 1 file từ dữ liệu có sẵn (caller tự đọc — xem
-    /// `jobs::read_with_fallback`).
+    /// Thêm 1 file từ dữ liệu có sẵn (chỉ còn dùng trong test — đường nén
+    /// thật luôn stream từ đĩa qua `add_stream`).
+    #[cfg(test)]
     pub fn add_bytes(&mut self, name: &str, data: &[u8]) -> io::Result<()> {
         let mut r = io::Cursor::new(data);
         self.add_stream_inner(name, data.len() as u64, &mut r, false)

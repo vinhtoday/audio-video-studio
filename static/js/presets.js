@@ -171,7 +171,7 @@ import { pokeAuto } from "./ui.js";
       // B2: chế độ chia phần → preset vượt giới hạn sinh N file "_phan1…_phanN".
       const label = (f) => {
         if (Array.isArray(f.parts) && f.parts.length > 1) {
-          return `📁 ${f.parts[0]} … ${f.parts[f.parts.length - 1]} (${f.parts.length} phần)`;
+          return `${f.parts[0]} … ${f.parts[f.parts.length - 1]} (${f.parts.length} phần)`;
         }
         // K2/K3: GIỚI HẠN CÓ HIỆU LỰC (tier / số phút tuỳ chỉnh / chốt trong
         // dự án-template) — lấy từ selectedTargets() để khớp tóm tắt tự động
@@ -186,16 +186,16 @@ import { pokeAuto } from "./ui.js";
           : (p ? limitFor(p.id).sec : 0);
         if (state.splitMode !== "split" || !p || state.splitStrategy === "none"
           || !overLimit(state.audioDuration, max)) {
-          return `📁 ${f.name}`;
+          return f.name;
         }
         const base = f.name.replace(/\.[a-z0-9]+$/i, "");
-        return `📁 ${base}_phan1 … ${base}_phan${splitPlan(p.id, state.audioDuration, max).count}${f.name.slice(base.length)}`;
+        return `${base}_phan1 … ${base}_phan${splitPlan(p.id, state.audioDuration, max).count}${f.name.slice(base.length)}`;
       };
       if (presets.length <= 1) {
-        parts.push(data.files.length ? label(data.files[0]) : `📁 ${data.stem}.mp4`);
+        parts.push(data.files.length ? label(data.files[0]) : `${data.stem}.mp4`);
       } else {
         for (const f of data.files) parts.push(label(f));
-        if (data.zip) parts.push(`🗜 ${data.zip}`);
+        if (data.zip) parts.push(`zip ${data.zip}`);
       }
       box.textContent = parts.join("   ·   ");
     } catch { /* offline/đổi trang — bỏ qua */ }

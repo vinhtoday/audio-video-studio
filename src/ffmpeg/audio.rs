@@ -59,15 +59,63 @@ pub fn trimmed_len(trims: &[AudioTrim], index: usize, duration: f64) -> f64 {
         .map_or(duration, |t| (t.end - t.start).max(0.0))
 }
 
-/// B4: args nối các file audio (có thể trim từng file) thành MỘT file AAC.
-/// Mỗi input: resample 44.1k stereo → trim (+fade) → concat filter (n >= 2)
-/// hoặc map thẳng (n = 1, chỉ trim). `durations` = độ dài GỐC từng file (để
-/// biết trim có sát mép không); thiếu → coi như không sát mép cuối.
+/// Dạng file trung gian của bước ghép/trim (`audio_intermediate` trong options):
+/// `flac` (mặc định — không nén lại, tránh một thế hệ AAC nữa), `wav` (PCM,
+/// to nhất), `aac` (cách cũ: AAC 192k rồi pass cuối nén AAC tiếp).
+pub const AUDIO_INTERMEDIATES: [&str; 3] = ["flac", "wav", "aac"];
+
+/// Dạng trung gian hợp lệ? Giá trị lạ → "aac" (hành vi cũ).
+fn normalize_intermediate(raw: &str) -> &str {
+    if AUDIO_INTERMEDIATES.contains(&raw) {
+        raw
+    } else {
+        "aac"
+    }
+}
+
+/// Tên file trung gian theo dạng: `audio_merged.flac` / `.wav` / `.m4a`.
+pub fn merge_output_name(intermediate: &str) -> &'static str {
+    match normalize_intermediate(intermediate) {
+        "flac" => "audio_merged.flac",
+        "wav" => "audio_merged.wav",
+        _ => "audio_merged.m4a",
+    }
+}
+
+/// Ước lượng byte/giây của file trung gian (cho kiểm tra chỗ trên đĩa): WAV
+/// 16-bit stereo 44,1k = 176 400 B/s; AAC 192k = 24 000 B/s; FLAC ~900 kbit/s
+/// (~140 000 B/s) cho nhạc + tiếng nói radio (nhiều nhiễu có thể tới ~1,4 Mbit/s
+/// — đo trong scripts/e2e_audio_intermediate.py).
+pub fn intermediate_bytes_per_sec(intermediate: &str) -> f64 {
+    match normalize_intermediate(intermediate) {
+        "flac" => 140_000.0,
+        "wav" => 176_400.0,
+        _ => 24_000.0,
+    }
+}
+
+/// B4: args nối các file audio (có thể trim từng file) thành MỘT file — dạng
+/// cũ AAC (giữ cho các lệnh không có `options`, vd bản xem điểm chia).
 pub fn build_audio_merge_args(
     inputs: &[PathBuf],
     trims: &[AudioTrim],
     durations: &[f64],
     output: &Path,
+) -> Vec<String> {
+    let expected: f64 = (0..inputs.len()).map(|i| trimmed_len(trims, i, durations.get(i).copied().unwrap_or(0.0))).sum();
+    build_audio_merge_args_with(inputs, trims, durations, output, "aac", expected)
+}
+
+/// Như [`build_audio_merge_args`] nhưng chọn codec trung gian
+/// ([`AUDIO_INTERMEDIATES`]). `expected_sec` (độ dài sau trim) dùng để bật
+/// RF64 cho WAV vượt 4 GiB (≈ 6,7 giờ).
+pub fn build_audio_merge_args_with(
+    inputs: &[PathBuf],
+    trims: &[AudioTrim],
+    durations: &[f64],
+    output: &Path,
+    intermediate: &str,
+    expected_sec: f64,
 ) -> Vec<String> {
     let mut args: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
     for p in inputs {
@@ -95,10 +143,20 @@ pub fn build_audio_merge_args(
     args.push(filter);
     args.push("-map".into());
     args.push(map_label.into());
-    args.push("-c:a".into());
-    args.push("aac".into());
-    args.push("-b:a".into());
-    args.push("192k".into());
+    let codec: &[&str] = match normalize_intermediate(intermediate) {
+        // FLAC: nén không mất dữ liệu (mặc định `-compression_level 5`), pass
+        // cuối nhận đúng mẫu 44,1k stereo đã resample của bước ghép.
+        "flac" => &["-c:a", "flac"],
+        "wav" => &["-c:a", "pcm_s16le"],
+        _ => &["-c:a", "aac", "-b:a", "192k"],
+    };
+    for a in codec {
+        args.push((*a).into());
+    }
+    if normalize_intermediate(intermediate) == "wav" && expected_sec * 176_400.0 >= f64::from(u32::MAX) - 65_536.0 {
+        args.push("-rf64".into());
+        args.push("auto".into());
+    }
     args.push("-y".into());
     args.push(output.to_string_lossy().into_owned());
     args

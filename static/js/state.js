@@ -74,7 +74,7 @@ import { sanitizeLocks } from "./auto.js";
   function settingsControlIds() {
     return [
       // Nguồn / khung / tên
-      "opt-volume", "opt-fade", "opt-fast", "opt-quality", "opt-encoder", "opt-xfade", "opt-transition",
+      "opt-volume", "opt-fade", "opt-fast", "opt-quality", "opt-encoder", "opt-audio-intermediate", "opt-xfade", "opt-transition",
       // C4: chế độ ghép + bảng đặt tên theo file nguồn.
       "opt-merge-mode", "opt-merge-names",
       // B4: crossfade điểm nối khi lặp (giây, 0 = tắt)

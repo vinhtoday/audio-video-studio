@@ -74,6 +74,24 @@ impl PartsManifest {
         format!("{:016x}", h.finish())
     }
 
+    /// Vân tay của MỘT request: options + MỌI file đầu vào (video, audio, nhạc
+    /// nền, phụ đề, logo, font, ảnh thẻ) — đổi file nào là đổi vân tay, kể cả
+    /// nhạc nền hay logo mà `fingerprint` thuần (audio/video chính) bỏ sót.
+    pub fn fingerprint_request(
+        options_json: &str,
+        video_paths: &[PathBuf],
+        audio_paths: &[PathBuf],
+        uploads: &super::Uploads,
+    ) -> String {
+        let mut files: Vec<PathBuf> = video_paths.to_vec();
+        files.extend(audio_paths.iter().cloned());
+        files.extend(
+            uploads.subtitle.iter().chain(uploads.logo.iter()).chain(uploads.bgm.iter()).chain(uploads.part_title_image.iter())
+                .chain(uploads.part_images.values()).chain(uploads.fonts.values()).cloned(),
+        );
+        Self::fingerprint(options_json, &files)
+    }
+
     pub fn new(job_id: &Uuid, input_fingerprint: String, keys: Vec<String>) -> Self {
         Self {
             version: 1,

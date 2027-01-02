@@ -1,7 +1,7 @@
 // library.js — Kho video cuối trang: danh sách, xem/tải/xoá, dọn dẹp.
 
 import { bindAuthDownload } from "./api.js";
-import { $, escapeHtml, formatBytes, openVideoModal, toast } from "./ui.js";
+import { $, escapeHtml, formatBytes, icon as svgIcon, openVideoModal, toast } from "./ui.js";
   // ======================================================= kho video (section cuối trang)
   // A3: thanh dung lượng kho + giới hạn + nút dọn.
   async function loadStorage() {
@@ -105,7 +105,7 @@ import { $, escapeHtml, formatBytes, openVideoModal, toast } from "./ui.js";
       const count = $("lib-count");
       if (count) count.textContent = items.length ? `${items.length} video` : "";
       if (!items.length) {
-        list.innerHTML = `<div class="lib-empty">Kho trống — xuất video ở bước 5 rồi quay lại đây 📼</div>`;
+        list.innerHTML = `<div class="lib-empty">${svgIcon("film", "ico ico-lg")}<br>Kho trống — xuất video ở bước 5 rồi quay lại đây</div>`;
         return;
       }
       list.innerHTML = "";
@@ -124,7 +124,7 @@ import { $, escapeHtml, formatBytes, openVideoModal, toast } from "./ui.js";
           img.style.cssText = "width:44px;height:44px;object-fit:cover;border-radius:8px;";
           icon.appendChild(img);
         } else {
-          icon.textContent = "🎬";
+          icon.innerHTML = svgIcon("film");
         }
         row.appendChild(icon);
 
@@ -157,13 +157,15 @@ import { $, escapeHtml, formatBytes, openVideoModal, toast } from "./ui.js";
         dl.style.display = "inline-flex";
         dl.style.alignItems = "center";
         bindAuthDownload(dl, it.url_download);
-        dl.textContent = "⬇";
+        dl.innerHTML = svgIcon("download");
         dl.title = "Tải xuống";
+        dl.setAttribute("aria-label", `Tải xuống ${name.textContent}`);
         const del = document.createElement("button");
         del.type = "button";
         del.className = "out-view-btn";
-        del.textContent = "🗑";
+        del.innerHTML = svgIcon("trash");
         del.title = "Xoá khỏi kho";
+        del.setAttribute("aria-label", `Xoá ${name.textContent} khỏi kho`);
         del.addEventListener("click", async () => {
           if (!confirm(`Xoá "${name.textContent}" khỏi kho?`)) return;
           const q = `?file=${encodeURIComponent(it.file)}`;

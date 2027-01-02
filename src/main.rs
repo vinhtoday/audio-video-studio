@@ -34,6 +34,7 @@ mod caption;
 mod cues;
 mod renderstats;
 mod thumb;
+mod batch;
 /// Lưới an toàn: vector lệnh ffmpeg đã ghi (xem `golden/mod.rs`).
 #[cfg(test)]
 mod golden;
@@ -197,10 +198,13 @@ async fn main() {
     // để run_job dọn kho sau mỗi job con.
     let settings = storage::SettingsStore::load();
     let store = store.with_encoders(encoders).with_settings(settings.clone());
+    // K5: lô dự án (dashboard) — đọc trạng thái đã lưu, dự án dở dang của lần
+    // chạy trước hiện là "gián đoạn" và có nút Tiếp tục.
+    let batches = batch::BatchRegistry::load(data_dir.join("batches.json"));
 
     // C5: `--check` — in chẩn đoán rồi thoát, không tạo thư mục / mở trình duyệt.
     if cli.check {
-        let state = AppState { store: store.clone(), registry, settings: settings.clone() };
+        let state = AppState { store: store.clone(), registry, settings: settings.clone(), batches };
         std::process::exit(run_check(&state, &data_dir).await);
     }
 
@@ -216,8 +220,13 @@ async fn main() {
     }
     // Dọn thư mục job mồ côi từ lần chạy trước bị kill đột ngột.
     jobs::cleanup_orphan_job_dirs();
+    // Dọn file mồ côi trong media/ của dự án (lần lưu trước bị tắt giữa chừng:
+    // file mới đã chuyển vào nhưng project.json chưa kịp ghi, hoặc file cũ sau
+    // khi JSON đã ghi nhưng chưa kịp dọn). Chưa có request nào nên an toàn.
+    routes::sweep_staging_dirs(&project::projects_dir());
+    routes::sweep_all_projects(&project::projects_dir());
 
-    let state = AppState { store: store.clone(), registry, settings: settings.clone() };
+    let state = AppState { store: store.clone(), registry, settings: settings.clone(), batches };
     let app = routes::router(state);
 
     // A3: dọn kho về dưới giới hạn ngay lúc khởi động (kho có thể phình to

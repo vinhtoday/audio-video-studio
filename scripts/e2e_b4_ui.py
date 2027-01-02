@@ -37,6 +37,9 @@ os.makedirs(RUN, exist_ok=True)
 PORT = int(os.environ.get("RVM_E2E_UI_PORT", "3205"))
 BASE = f"http://127.0.0.1:{PORT}"
 OUT = f"{RUN}/out"
+os.makedirs(OUT, exist_ok=True)  # media test sinh TRƯỚC khi start_server() tạo thư mục
+# make_box/make_audio mượn của e2e_b4_loop_trim dùng thư mục e2e_run/b4/out riêng → tạo sẵn
+os.makedirs(f"{ROOT}/e2e_run/b4/out", exist_ok=True)
 PRESET = "x_16x9"
 
 

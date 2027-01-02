@@ -10,7 +10,7 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::ffmpeg::{self, build_audio_merge_args, probe};
+use crate::ffmpeg::{self, build_audio_merge_args_with, probe};
 use crate::naming::OutputNamePlan;
 use crate::presets::{Registry, RenderTarget};
 use crate::split::{self, Span};
@@ -173,7 +173,7 @@ pub(super) async fn prepare_job(
     //     chỉ có 1 file — `audio_info.duration` bên dưới luôn là độ dài SAU trim.
     let has_trim = options.audio_trim.iter().any(|t| t.index < audio_paths.len());
     // C2: `audio_path` có thể được thay bằng bản đã trộn nhạc nền ở bước 2c.
-    let merged_out = job_dir.join("audio_merged.m4a");
+    let merged_out = job_dir.join(ffmpeg::merge_output_name(&options.audio_intermediate));
     let mut audio_path: PathBuf = if audio_paths.len() > 1 || has_trim {
         // K3: job "Tiếp tục"/"Thử lại" chạy lại prepare — nếu bản ghép của lần
         // trước còn nguyên trong workspace (tên cố định) thì DÙNG LẠI, không
@@ -201,7 +201,7 @@ pub(super) async fn prepare_job(
             }
             None => {
                 tracing::info!(target: "radio_video_merger::jobs", job = %job_id, count = audio_paths.len(), trimmed = has_trim, "Ghép {} file audio", audio_paths.len());
-                match merge_audios(&audio_paths, &options.audio_trim, &audio_durations, &job_dir, &parent_token).await {
+                match merge_audios(&audio_paths, &options.audio_trim, &audio_durations, &job_dir, &parent_token, &options.audio_intermediate).await {
                     Ok(p) => {
                         intermediates.push(p.clone());
                         p
@@ -382,17 +382,22 @@ pub(super) async fn prepare_job(
     }
     if !split_plans.is_empty() {
         store.expand_children(&job_id, &split_plans).await;
+        // K5: job tạo sẵn phần đã xong (batch --resume sau khi tắt máy) — các
+        // phần `.phanN` vừa mở rộng nhận lại Done + tên file đã xuất.
+        store.apply_resume_seed(&job_id).await;
         // K3: manifest parts.json — ghi danh sách phần + vân tay input để
         // "Tiếp tục các phần chưa xong" sau khi huỷ / lỗi. TÁI DỤNG manifest
         // cũ khi vân tay + khoá không đổi: cờ `done` của các phần đã xong phải
         // sống sót qua các lần "Tiếp tục" nối tiếp nhau, nếu không chúng bị
         // render lại và kho sinh bản trùng tên.
         let keys = store.child_keys(&job_id).await;
-        let mut fp_files: Vec<std::path::PathBuf> = video_paths.clone();
-        fp_files.extend(audio_paths.iter().cloned());
-        let fp = crate::jobs::PartsManifest::fingerprint(
+        // Vân tay gồm MỌI file đầu vào (nhạc nền, phụ đề, logo, font, ảnh thẻ
+        // kể cả) — đổi file nào là không cho "Tiếp tục" với phần đã xong cũ.
+        let fp = crate::jobs::PartsManifest::fingerprint_request(
             &serde_json::to_string(&options).unwrap_or_default(),
-            &fp_files,
+            &video_paths,
+            &audio_paths,
+            &uploads,
         );
         let old = crate::jobs::PartsManifest::load(&job_id);
         let manifest = crate::jobs::PartsManifest::reuse_or_new(&job_id, old, fp, &keys);
@@ -733,8 +738,10 @@ impl PreparedOriginal {
 
 // ---------------------------------------------------------------------------
 // Ghép nhiều audio (hoặc trim 1 audio) — lệnh do hàm thuần
-// `ffmpeg::build_audio_merge_args` dựng (concat filter + atrim/afade, xem unit
-// test ở đó). File ra: audio_merged.m4a (AAC).
+// `ffmpeg::build_audio_merge_args_with` dựng (concat filter + atrim/afade, xem
+// unit test ở đó). File ra: `audio_merged.<flac|wav|m4a>` theo tuỳ chọn
+// `audio_intermediate` (FLAC mặc định: không thêm thế hệ nén AAC nào trước pass
+// cuối).
 // ---------------------------------------------------------------------------
 pub(crate) async fn merge_audios(
     audio_paths: &[PathBuf],
@@ -742,11 +749,13 @@ pub(crate) async fn merge_audios(
     durations: &[f64],
     job_dir: &std::path::Path,
     parent_token: &CancellationToken,
+    intermediate: &str,
 ) -> Result<PathBuf, PresetError> {
     use crate::ffmpeg::run_ffmpeg;
 
-    let out = job_dir.join("audio_merged.m4a");
-    let args = build_audio_merge_args(audio_paths, trims, durations, &out);
+    let out = job_dir.join(ffmpeg::merge_output_name(intermediate));
+    let expected: f64 = (0..audio_paths.len()).map(|i| ffmpeg::trimmed_len(trims, i, durations[i])).sum();
+    let args = build_audio_merge_args_with(audio_paths, trims, durations, &out, intermediate, expected);
 
     // Dùng cùng token với mọi bước sau, tránh mất lệnh huỷ giữa hai lần đổi token.
     let outcome = run_ffmpeg(&args, parent_token.clone(), |_| {}).await;

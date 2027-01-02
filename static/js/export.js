@@ -65,6 +65,8 @@ import { payload as ptPayload } from "./part_title.js";
       quality: $("opt-quality").value,
       // C3: bộ mã hoá video — "auto" | "cpu" | id encoder GPU (vd "h264_nvenc").
       encoder: $("opt-encoder").value || "auto",
+      // K4: codec trung gian của bước ghép/trim — "flac" | "wav" | "aac".
+      audio_intermediate: $("opt-audio-intermediate").value || "flac",
       // C4: chế độ ghép + bảng đặt tên (CSV/TSV) — xem merge.rs.
       merge_mode: $("opt-merge-mode").value,
       merge_names: $("opt-merge-names").value.trim() || null,

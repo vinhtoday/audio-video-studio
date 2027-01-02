@@ -77,6 +77,8 @@ pub struct AppState {
     pub registry: Registry,
     /// A3: giới hạn lưu trữ kho video (settings.json + env override).
     pub settings: SettingsStore,
+    /// K5: lô dự án (Batch Dashboard) — persist trong `<data>/batches.json`.
+    pub batches: crate::batch::BatchRegistry,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -153,6 +155,14 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/projects/{slug}/render", post(crate::project::render_project))
         .route("/api/projects/{slug}/media/{file}", get(crate::project::project_media))
+        // K5: lô dự án — chọn nhiều dự án, theo dõi tiến độ trực tiếp, huỷ / tiếp tục.
+        .route(
+            "/api/batches",
+            get(batches::list_batches).post(batches::create_batch).layer(DefaultBodyLimit::max(crate::bodylimit::MAX_JSON_BODY_BYTES)),
+        )
+        .route("/api/batches/{id}", get(batches::get_batch).delete(batches::delete_batch))
+        .route("/api/batches/{id}/cancel", post(batches::cancel_batch))
+        .route("/api/batches/{id}/resume", post(batches::resume_batch))
         // F2: điều khiển engine từ ứng dụng khác — khám phá, SSE, tài liệu.
         .route("/api/health", get(control::health))
         .route("/api/version", get(control::version))
@@ -180,6 +190,7 @@ pub fn router(state: AppState) -> Router {
 }
 
 mod asr;
+mod batches;
 mod jobs;
 mod library;
 mod misc;
@@ -234,6 +245,7 @@ pub(crate) use validate::{CheckedRequest, check_inputs};
 pub(crate) use validate::{
     check_request,
     check_disk_space,
+    estimate_disk_need,
     ExportPlan,
     plan_export,
     estimate_export,
@@ -249,7 +261,12 @@ use jobs::parse_range;
 use library::{list_library, library_stream, library_download, library_delete};
 pub(crate) use jobs::cleanup_dir;
 #[cfg(test)]
-use project_inputs::{extra_text, parse_remove, rename_list, rename_one, remove_media_files};
+use project_inputs::{
+    extra_text, parse_remove, rename_list, rename_one, remove_media_files, CommitStep, commit_update_with,
+    free_media_name, is_managed_media_name, referenced_media_names, simulated_crash, sweep_orphan_media,
+};
+#[cfg(test)]
+use crate::project::{read_stored, write_stored};
 use project_inputs::{
     remove_target,
     append_list,
@@ -263,6 +280,9 @@ use project_inputs::{
     remove_dir_quiet,
     commit_update,
 };
+/// Dọn file mồ côi trong `media/` của mọi dự án — gọi lúc khởi động.
+pub(crate) use project_inputs::sweep_all_projects;
+pub(crate) use project_inputs::sweep_staging_dirs;
 #[allow(unused_imports)]
 pub use projects::{
     MediaFile,
@@ -274,6 +294,7 @@ pub use projects::{
     update_project,
     delete_project,
     render_project,
+    render_stored,
     project_media,
 };
 #[cfg(test)]

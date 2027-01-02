@@ -275,6 +275,34 @@ impl JobStore {
             .unwrap_or(false)
     }
 
+    /// K5: job tạo sẵn với phần đã xong (seed — CLI `batch --resume`): sau khi
+    /// `expand_children` mở preset thành các phần `.phanN`, đánh dấu lại phần
+    /// thuộc seed là Done kèm tên file đã xuất; các phần chưa có trong seed
+    /// (kế hoạch chia đổi) về Queued để render lại.
+    pub(crate) async fn apply_resume_seed(&self, id: &Uuid) {
+        let mut jobs = self.jobs.write().await;
+        let Some(job) = jobs.get_mut(id) else { return };
+        let Some(skip) = job.resume_skip.clone() else { return };
+        let outputs = job.resume_outputs.clone().unwrap_or_default();
+        for c in job.children.iter_mut() {
+            if !skip.contains(&c.key) {
+                c.status = JobStatus::Queued;
+                c.progress = 0.0;
+                c.error = None;
+                c.filename = None;
+                continue;
+            }
+            c.status = JobStatus::Done;
+            c.progress = 100.0;
+            c.error = None;
+            c.filename = outputs
+                .iter()
+                .find(|(k, _)| *k == c.key)
+                .and_then(|(_, p)| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        }
+        recompute_parent(job);
+    }
+
     /// K3: khoá các phần đã xong hợp lệ (bỏ qua render) của job đang chạy.
     pub async fn resume_skip_keys(&self, id: &Uuid) -> std::collections::HashSet<String> {
         self.jobs

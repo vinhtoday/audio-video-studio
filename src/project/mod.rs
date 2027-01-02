@@ -54,6 +54,7 @@ pub use store::{
     read_stored,
     list_stored,
     write_stored,
+    write_project_file,
     delete_stored,
     check_capacity,
 };

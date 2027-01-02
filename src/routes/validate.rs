@@ -75,49 +75,165 @@ pub(crate) fn check_inputs(req: &JobRequest) -> AppResult<()> {
     Ok(())
 }
 
-/// Bước 2: kiểm tra chỗ trống trên đĩa `at` trước khi render — cần ước tính
-/// tổng input × 3 (chuẩn hoá + ghép + output). Thiếu chỗ → từ chối ngay, báo
-/// số GB còn/cần để người dùng tự dọn hoặc chọn preset gọn hơn.
-/// C2: có bước trộn → thêm dung lượng bản WAV trung gian (stereo 16-bit
-/// 44,1k = 176 400 byte/giây × độ dài radio sau trim).
+/// Bit/pixel theo mức chất lượng video (libx264 crf 26 / 23 / 18) — đổi "số
+/// điểm ảnh × fps" thành bps để ƯỚC LƯỢNG dung lượng output. Chỉ dùng cho phép
+/// ước lượng đĩa, không phải hằng số encoder.
+fn bits_per_pixel(quality: &str) -> f64 {
+    match quality.trim().to_ascii_lowercase().as_str() {
+        "fast" => 0.07,
+        "high" => 0.14,
+        _ => 0.10,
+    }
+}
+
+/// Bitrate audio của pass cuối từ chuỗi kiểu "192k" (lỗi → 192k).
+fn audio_rate_bps(rate: &str) -> f64 {
+    let digits: String = rate.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse::<f64>().unwrap_or(192.0) * 1000.0
+}
+
+/// Ước lượng bitrate video (bps) của một khung ở mức chất lượng của job.
+pub(crate) fn video_bitrate_bps(width: u32, height: u32, fps: u32, quality: &str) -> f64 {
+    bits_per_pixel(quality) * f64::from(width.max(1)) * f64::from(height.max(1)) * f64::from(fps.max(1))
+}
+
+/// Ước lượng chỗ cần cho MỘT dự án (byte) — hai phần riêng để lô nhiều dự án
+/// cộng đúng: file ĐÍCH của cả lô cộng dồn, còn file TẠM chỉ cần chừa cho dự án
+/// lớn nhất (các dự án chạy lần lượt, file tạm bị dọn sau mỗi dự án).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DiskNeed {
+    /// File trung gian của dự án: bản chuẩn hoá + chuỗi ghép (≈ 2× video đầu
+    /// vào), đơn vị lặp khi video ngắn hơn audio, bản ghép/trim, bản trộn PCM.
+    /// Mất đi khi dự án xong (hoặc lỗi).
+    pub temp_bytes: u64,
+    /// File output của dự án (mọi preset × mọi phần) — kể cả một bản
+    /// `outputs.zip` nữa của server khi `zip`.
+    pub output_bytes: u64,
+}
+
+impl DiskNeed {
+    /// Chỗ cần thiếu cho một dự án chạy một mình: tạm + đích của chính nó.
+    pub fn total(&self) -> u64 {
+        self.temp_bytes.saturating_add(self.output_bytes)
+    }
+}
+
+/// Ước lượng đĩa cho một lần xuất (hàm có IO: đo từng file bằng ffprobe).
+/// `zip` → server còn nén `outputs.zip` (một bản nữa của mọi output).
+pub(crate) async fn estimate_disk_need(
+    req: &JobRequest,
+    options: &JobOptions,
+    registry: &Registry,
+    zip: bool,
+) -> DiskNeed {
+    let quality = options.audio().quality.clone();
+    let has_trim = options.audio_trim.iter().any(|t| t.index < req.audio_paths.len());
+    let mut video_bytes = 0u64;
+    for p in &req.video_paths {
+        if let Ok(m) = tokio::fs::metadata(p).await {
+            video_bytes += m.len();
+        }
+    }
+    let mut audio_sec = 0.0_f64;
+    for (i, p) in req.audio_paths.iter().enumerate() {
+        if let Ok(info) = crate::ffmpeg::probe(p).await {
+            audio_sec += crate::ffmpeg::trimmed_len(&options.audio_trim, i, info.duration);
+        }
+    }
+    let mut clip_sec = 0.0_f64;
+    let mut first_clip: Option<(u32, u32)> = None;
+    for p in &req.video_paths {
+        if let Ok(info) = crate::ffmpeg::probe(p).await {
+            clip_sec += info.duration;
+            if first_clip.is_none() {
+                first_clip = Some((info.width.unwrap_or(1920), info.height.unwrap_or(1080)));
+            }
+        }
+    }
+    let has_bgm = req.uploads.bgm.is_some();
+    // ---- File tạm: chuẩn hoá + chuỗi ghép (≈ 2× video đầu vào), thêm một bản
+    //      chuỗi nữa khi video phải lặp (đơn vị lặp crossfade), bản ghép/trim
+    //      theo codec trung gian, bản trộn PCM 44,1k stereo (176 400 B/s).
+    let mut temp: f64 = (video_bytes.saturating_mul(2)) as f64;
+    if clip_sec > 0.0 && audio_sec > clip_sec + 0.5 {
+        temp += video_bytes as f64;
+    }
+    if req.audio_paths.len() > 1 || has_trim {
+        temp += audio_sec * crate::ffmpeg::intermediate_bytes_per_sec(&options.audio_intermediate);
+    }
+    if options.mix.needed(has_bgm) {
+        temp += audio_sec * 44_100.0 * 4.0;
+    }
+    // ---- File đích: mỗi preset một bộ phủ kín audio (chia phần không đổi tổng
+    //      độ dài; "cut" thì cắt ở giới hạn), ước theo bpp × khung × fps +
+    //      bitrate audio của pass cuối. Preset MP3: 320 kbps.
+    let split_full = options.split.enabled() && !options.split.strategy_none();
+    let audio_rate = audio_rate_bps(&crate::ffmpeg::encode_profile(&quality).audio_rate) / 8.0;
+    let mut output = 0.0_f64;
+    for choice in &options.presets {
+        if crate::presets::is_audio_only(&choice.id) {
+            output += audio_sec * 40_000.0;
+            continue;
+        }
+        // Giữ nguyên gốc / tuỳ chỉnh chưa có kích thước → theo clip đầu tiên.
+        let (w, h, fps, max) = match registry.resolve_with_limit(&choice.id, choice.custom_width, choice.custom_height, choice.max_duration_sec)
+        {
+            Ok(t) => (
+                t.width.or(first_clip.map(|c| c.0)).unwrap_or(1920),
+                t.height.or(first_clip.map(|c| c.1)).unwrap_or(1080),
+                t.fps.max(1),
+                t.max_duration_sec,
+            ),
+            Err(_) => continue,
+        };
+        let dur = if split_full { audio_sec } else { crate::ffmpeg::out_duration(audio_sec, max) };
+        output += dur * (video_bitrate_bps(w, h, fps, &quality) / 8.0 + audio_rate);
+    }
+    // Bản output: workspace + kho + zip. Kho là hard-link của output trên ổ có
+    // hard-link (0 byte thêm); FAT/exFAT/ổ mạng phải copy → thêm một bản.
+    let mut copies = if crate::storage::hard_links_supported() { 1.0 } else { 2.0 };
+    if zip {
+        copies += 1.0;
+    }
+    DiskNeed {
+        temp_bytes: temp.max(0.0) as u64,
+        output_bytes: (output.max(0.0) * copies) as u64,
+    }
+}
+
+/// Bước 2: kiểm tra chỗ trống trên đĩa `at` trước khi render — ước lượng hai
+/// phần (file tạm của dự án + file đích của dự án, xem [`estimate_disk_need`]).
+/// Thiếu chỗ → từ chối ngay, báo số GB còn/cần để người dùng tự dọn hoặc chọn
+/// preset gọn hơn. `zip` → server còn ghi `outputs.zip` (x2 output).
 pub(crate) async fn check_disk_space(
     req: &JobRequest,
     options: &JobOptions,
+    registry: &Registry,
     at: &std::path::Path,
+    zip: bool,
 ) -> AppResult<()> {
-    let mut input_bytes: u64 = 0;
-    for p in req.input_paths() {
-        if let Ok(m) = tokio::fs::metadata(p).await {
-            input_bytes += m.len();
-        }
-    }
-    let mut need_bytes = input_bytes.saturating_mul(3);
-    if options.mix.needed(req.uploads.bgm.is_some()) {
-        let mut total_sec: f64 = 0.0;
-        for (i, p) in req.audio_paths.iter().enumerate() {
-            let d = crate::ffmpeg::probe(p).await.map(|info| info.duration).unwrap_or(0.0);
-            total_sec += crate::ffmpeg::trimmed_len(&options.audio_trim, i, d);
-        }
-        need_bytes = need_bytes.saturating_add((total_sec * 44_100.0 * 4.0) as u64);
-    }
-    match crate::storage::disk_free_bytes(at) {
-        Ok(free) if free < need_bytes => {
-            let free_gb = free as f64 / 1e9;
-            let need_gb = need_bytes as f64 / 1e9;
-            // F2: 507 + mã `disk_full` để ứng dụng gọi API phân biệt với lỗi
-            // đầu vào (400).
-            return Err(AppError::disk_full(format!(
-                "Ổ đĩa không đủ chỗ: cần khoảng {need_gb:.1} GB (tổng input × 3 cho \
-                 file trung gian + output) nhưng chỉ còn {free_gb:.1} GB trống. Hãy xoá \
-                 bớt file ở Kho video hoặc chọn preset nhỏ hơn."
-            )));
-        }
-        Ok(_) => {}
+    let need = estimate_disk_need(req, options, registry, zip).await;
+    let need_bytes = need.total();
+    let free_bytes = match crate::storage::disk_free_bytes(at) {
+        Ok(free) => free,
         // Không đọc được dung lượng đĩa (filesystem lạ) → không chặn job vì
         // một phép đo hỏng; log để debug.
         Err(e) => {
             tracing::warn!(target: "radio_video_merger::routes", "Không đọc được dung lượng đĩa: {e}");
+            return Ok(());
         }
+    };
+    if free_bytes < need_bytes {
+        let free_gb = free_bytes as f64 / 1e9;
+        let need_gb = need_bytes as f64 / 1e9;
+        // F2: 507 + mã `disk_full` để ứng dụng gọi API phân biệt với lỗi
+        // đầu vào (400).
+        return Err(AppError::disk_full(format!(
+            "Ổ đĩa không đủ chỗ: cần khoảng {need_gb:.1} GB (file trung gian {:.1} GB + output {:.1} GB) \
+             nhưng chỉ còn {free_gb:.1} GB trống. Hãy xoá bớt file ở Kho video hoặc chọn preset nhỏ hơn.",
+            need.temp_bytes as f64 / 1e9,
+            need.output_bytes as f64 / 1e9
+        )));
     }
     Ok(())
 }
@@ -467,6 +583,12 @@ pub(crate) async fn validate_job_options(
     // chỉ chứa thẻ hợp lệ (rỗng/`{ten}` = mặc định → bỏ field); file
     // nhạc nền (nếu có) phải là audio hợp lệ.
     options.mix.validate().map_err(AppError::bad_request)?;
+    // Codec trung gian của bước ghép/trim: chỉ nhận flac / wav / aac.
+    if !crate::ffmpeg::AUDIO_INTERMEDIATES.contains(&options.audio_intermediate.as_str()) {
+        return Err(AppError::bad_request(
+            "Âm thanh trung gian khi ghép chỉ nhận \"flac\", \"wav\" hoặc \"aac\".",
+        ));
+    }
     if let Some(p) = options.output_pattern.as_deref() {
         if crate::naming::is_default_pattern(Some(p)) {
             options.output_pattern = None;

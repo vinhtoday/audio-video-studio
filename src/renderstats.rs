@@ -10,13 +10,21 @@
 
 use std::path::Path;
 
-/// Trần an toàn khi so đĩa trống với ước tính output (K3).
-///
-/// Một lần xuất để file output trên đĩa **3 bản cùng lúc**: file render trong
-/// workspace + bản copy vào kho (`library_save`) + bản trong `outputs.zip`.
-/// Hệ số 1,3 cũ chỉ đủ cho một bản → job lớn có thể đầy đĩa ở phút cuối (khi
-/// đang nén zip) dù đã qua bước kiểm tra; hệ số 3 đóng đúng đỉnh tiêu thụ.
+/// Trần an toàn khi so đĩa trống với ước tính output (K3) khi kho phải COPY
+/// output (ổ không có hard link): file render trong workspace + bản copy vào
+/// kho (`library_save`) + bản trong `outputs.zip` = **3 bản cùng lúc**. Hệ số
+/// 1,3 cũ chỉ đủ cho một bản → job lớn có thể đầy đĩa ở phút cuối (khi đang
+/// nén zip) dù đã qua bước kiểm tra.
 pub const DISK_SAFETY_FACTOR: f64 = 3.0;
+/// Kho lưu output bằng hard link (cùng inode với file trong workspace, cùng
+/// thư mục dữ liệu) → chỉ còn **2 bản**: kho + `outputs.zip`.
+pub const DISK_SAFETY_FACTOR_HARDLINK: f64 = 2.0;
+
+/// Hệ số an toàn đang áp dụng trên máy này (xem hai hằng số trên) — đo một
+/// lần lúc dùng đầu tiên theo khả năng hard link của thư mục dữ liệu.
+pub fn disk_safety_factor() -> f64 {
+    if crate::storage::hard_links_supported() { DISK_SAFETY_FACTOR_HARDLINK } else { DISK_SAFETY_FACTOR }
+}
 /// Cảnh báo khi nhiều phần hơn mức này (đề bài: > 20 phần).
 pub const WARN_PARTS: u64 = 20;
 /// Cảnh báo khi ước tính thời gian render vượt mức này (đề bài: > 2 giờ).
@@ -280,10 +288,11 @@ pub fn disk_refusal(free_bytes: u64, est: &ExportEstimate) -> Option<String> {
     if !est.measured || est.bytes == 0 {
         return None;
     }
-    let need = (est.bytes as f64 * DISK_SAFETY_FACTOR) as u64;
+    let factor = disk_safety_factor();
+    let need = (est.bytes as f64 * factor) as u64;
     if free_bytes < need {
         return Some(format!(
-            "Ổ đĩa chỉ còn khoảng {:.1} GB trống nhưng lần xuất này ước tính cần khoảng {:.1} GB output — tức {:.1} GB khi tính cả bản kho và file zip (hệ số an toàn 3). Hãy dọn bớt Kho video, chọn preset nhỏ hơn hoặc bớt preset rồi xuất lại.",
+            "Ổ đĩa chỉ còn khoảng {:.1} GB trống nhưng lần xuất này ước tính cần khoảng {:.1} GB output — tức {:.1} GB khi tính cả bản kho và file zip (hệ số an toàn {factor:.0}). Hãy dọn bớt Kho video, chọn preset nhỏ hơn hoặc bớt preset rồi xuất lại.",
             free_bytes as f64 / 1e9,
             est.bytes as f64 / 1e9,
             need as f64 / 1e9
@@ -352,11 +361,14 @@ mod tests {
     #[test]
     fn tu_choi_khi_dia_trong_thap_hon_he_so_an_toan() {
         let est = ExportEstimate { parts: 10, bytes: 1_000_000_000, secs: 100.0, measured: true };
-        // Đủ: output × 3 (workspace + kho + zip).
-        assert!(disk_refusal(3_000_000_000, &est).is_none());
-        // Thiếu: 3 GB − 1 byte → từ chối với thông báo GB.
-        let msg = disk_refusal(2_999_999_999, &est).unwrap();
-        assert!(msg.contains("3.0 GB"), "{msg}");
+        // Đủ: output × hệ số an toàn của máy (kho hard link → 2, copy → 3).
+        let factor = disk_safety_factor();
+        assert!(factor == DISK_SAFETY_FACTOR_HARDLINK || factor == DISK_SAFETY_FACTOR, "{factor}");
+        let need = (1_000_000_000.0 * factor) as u64;
+        assert!(disk_refusal(need, &est).is_none());
+        // Thiếu 1 byte → từ chối với thông báo GB.
+        let msg = disk_refusal(need - 1, &est).unwrap();
+        assert!(msg.contains(&format!("{:.1} GB", need as f64 / 1e9)), "{msg}");
         // Chưa đo → không chặn.
         let est = ExportEstimate { parts: 10, bytes: 0, secs: 0.0, measured: false };
         assert!(disk_refusal(0, &est).is_none());

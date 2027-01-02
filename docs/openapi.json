@@ -2000,6 +2000,234 @@
         }
       }
     },
+    "/api/batches": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Danh sách lô dự án (mới nhất trước) kèm tóm tắt",
+        "description": "Số theo trạng thái của từng lô tính trực tiếp từ job; sau khi app khởi động lại, dự án dở dang của lần trước hiện là `interrupted`.",
+        "responses": {
+          "200": {
+            "description": "Danh sách lô",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "batches": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BatchView"
+                      }
+                    },
+                    "max_batches": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Tạo lô: render nhiều dự án lần lượt qua hàng đợi (Batch Dashboard)",
+        "description": "Mỗi dự án đi đúng đường của `POST /api/projects/{slug}/render` (kiểm tra đĩa, giới hạn kho, hàng đợi `RVM_MAX_JOBS`). Slug không có hoặc dự án thiếu file → 400 và KHÔNG tạo lô. Lỗi phát sinh khi xếp hàng (hết đĩa, giới hạn kho, preset lạ) chỉ được ghi vào dự án tương ứng (`status: error`, `error: thông điệp`), các dự án khác vẫn chạy. Phản hồi = trạng thái trực tiếp của lô.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchCreated"
+              },
+              "example": {
+                "slugs": [
+                  "tap-01",
+                  "tap-02"
+                ],
+                "presets": [
+                  "tiktok_9x16"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Lô đã tạo và xếp hàng (dự án lỗi khi xếp hàng có `status: error` + `error`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "507": {
+            "$ref": "#/components/responses/DiskFull"
+          }
+        }
+      }
+    },
+    "/api/batches/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/BatchId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Trạng thái trực tiếp của một lô (tiến độ từng dự án)",
+        "description": "Dashboard poll mỗi 1,5 s khi lô còn job chạy/chờ. `status` của dự án: `queued` / `running` / `done` / `error` / `cancelled` / `interrupted` (job không còn sau khi app khởi động lại). Trạng thái kết thúc được ghi lại vào `batches.json`.",
+        "responses": {
+          "200": {
+            "description": "Trạng thái trực tiếp của lô",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchView"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Xoá lô khỏi danh sách (job và output đã có không bị đụng)",
+        "description": "Lô còn job đang chạy / đang chờ → 409, huỷ lô trước.",
+        "responses": {
+          "200": {
+            "description": "Đã xoá",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        }
+      }
+    },
+    "/api/batches/{id}/cancel": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/BatchId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Huỷ mọi job đang chạy / đang chờ của lô",
+        "description": "Dự án đã xong không bị đụng.",
+        "responses": {
+          "200": {
+            "description": "Số job đã huỷ và trạng thái lô",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cancelled": {
+                      "type": "integer"
+                    },
+                    "batch": {
+                      "$ref": "#/components/schemas/BatchView"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/batches/{id}/resume": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/BatchId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Xếp hàng lại mọi dự án CHƯA xong của lô (kể cả sau khi app khởi động lại)",
+        "description": "Dự án `interrupted` / `error` / `cancelled` được xếp lại bằng đúng input đã lưu (hoặc preset ghi đè của lô); dự án `done` không bị đụng. Tiếp tục từng PHẦN của một job chia phần trong cùng một phiên chạy dùng `POST /api/jobs/{id}/resume`. Không có gì để tiếp tục → 400.",
+        "responses": {
+          "200": {
+            "description": "Trạng thái trực tiếp của lô",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchView"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/api/split-preview": {
       "post": {
         "tags": [
@@ -2136,6 +2364,15 @@
           "type": "string"
         },
         "description": "Tên file trong thư mục của preset (một preset nhiều file)"
+      },
+      "BatchId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "Id của lô (chuỗi hex từ POST /api/batches)"
       }
     },
     "responses": {
@@ -2875,6 +3112,119 @@
             "items": {
               "type": "object"
             }
+          }
+        }
+      },
+      "BatchView": {
+        "id": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "presets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "description": "Preset ghi đè của lô; null = dùng preset từng dự án"
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "slug": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "job_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Job của các biến thể ghép (mỗi biến thể một job)"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "queued",
+                  "running",
+                  "done",
+                  "error",
+                  "cancelled",
+                  "interrupted"
+                ]
+              },
+              "progress": {
+                "type": "number",
+                "description": "0–100, trung bình các job"
+              },
+              "done_count": {
+                "type": "integer"
+              },
+              "total_count": {
+                "type": "integer"
+              },
+              "error": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          }
+        },
+        "total": {
+          "type": "integer"
+        },
+        "done": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        },
+        "cancelled": {
+          "type": "integer"
+        },
+        "interrupted": {
+          "type": "integer"
+        },
+        "queued": {
+          "type": "integer"
+        },
+        "running": {
+          "type": "integer"
+        },
+        "progress": {
+          "type": "number"
+        },
+        "type": "object",
+        "description": "Trạng thái trực tiếp của lô (dashboard poll mỗi 1,5 s khi còn job chạy/chờ)"
+      },
+      "BatchCreated": {
+        "type": "object",
+        "required": [
+          "slugs"
+        ],
+        "properties": {
+          "slugs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "description": "Slug các dự án đã lưu, theo thứ tự người dùng chọn"
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true,
+            "description": "Ghi đè preset cho MỌI dự án của lô; bỏ trường để dùng preset từng dự án"
           }
         }
       }

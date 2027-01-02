@@ -102,6 +102,10 @@ pub use audio::{
 pub use audio::{
     trimmed_len,
     build_audio_merge_args,
+    build_audio_merge_args_with,
+    merge_output_name,
+    intermediate_bytes_per_sec,
+    AUDIO_INTERMEDIATES,
     validate_audio_trim,
     Ducking,
     LoudnormMeasured,

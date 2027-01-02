@@ -6,6 +6,7 @@ import { syncSplitControls } from "./split.js";
 import { refreshOptionUI } from "./mix.js";
 import { renderCaptionPreview, renderCreditRows, setLogoFile } from "./post.js";
 import { updateOverlayPreview } from "./fonts.js";
+import { applyOptions as applyPartTitleOptions } from "./part_title.js";
   // ======================================================= C2: Template kênh
   // Template = TOÀN BỘ tuỳ chọn không phải file (presets, khung, chữ, phụ đề,
   // watermark, visualizer, tiến độ, âm lượng/fade, nhạc nền, chất lượng, mẫu
@@ -94,6 +95,7 @@ import { updateOverlayPreview } from "./fonts.js";
     const audio = o.audio && typeof o.audio === "object" ? o.audio : {};
     // 0.8: các tuỳ chọn ngoài audio (encoder, chế độ ghép, tên sản phẩm).
     if (typeof o.encoder === "string" && $("opt-encoder")) $("opt-encoder").value = o.encoder;
+    if (["flac", "wav", "aac"].includes(o.audio_intermediate) && $("opt-audio-intermediate")) $("opt-audio-intermediate").value = o.audio_intermediate;
     if (typeof o.merge_mode === "string") $("opt-merge-mode").value = o.merge_mode;
     if (typeof o.merge_names === "string") $("opt-merge-names").value = o.merge_names;
     if (typeof o.output_name === "string") $("opt-name").value = o.output_name;
@@ -104,6 +106,8 @@ import { updateOverlayPreview } from "./fonts.js";
     if (["balanced", "high", "fast"].includes(quality)) $("opt-quality").value = quality;
     if (["cover", "pad", "blur"].includes(o.fit_mode)) state.fitMode = o.fit_mode;
     segSelect("fit-row", "fit", state.fitMode);
+    // K5: thẻ tiêu đề từng phần (bật, mẫu, nền, thẻ kết, tiêu đề riêng).
+    applyPartTitleOptions(o.part_title);
     setRange("opt-xfade", o.xfade_duration);
     if (["fade", "smoothleft", "circleopen", "dissolve"].includes(o.xfade_transition)) $("opt-transition").value = o.xfade_transition;
     setRange("opt-loop-crossfade", o.loop_crossfade_sec);

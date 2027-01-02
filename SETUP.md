@@ -225,7 +225,7 @@ Build mất vài phút lần đầu (tải dependency + LTO). Muốn build nhanh
 ### 5.2 Kiểm thử
 
 ```bash
-cargo test --release                 # 526 test (golden 449 vector lệnh ffmpeg)
+cargo test --release --locked        # 559 test (558 pass; golden 449 vector lệnh ffmpeg)
 cargo clippy --all-targets -- -D warnings
 node scripts/auto_test.mjs           # test hàm thuần auto.js (không cần npm)
 python3 scripts/e2e_k3.py            # E2E K2/K3 (tự khởi server, cần ffmpeg)
@@ -235,13 +235,61 @@ E2E tính năng theo bản (tự khởi server riêng, cần binary release + ff
 `scripts/e2e_ui_front.py` (0.9.1 + 0.10 — giao diện Cơ bản, nút Tiếp tục +
 toast), `scripts/e2e_m2_tiep_noi.py` / `scripts/e2e_m2_ui.py` (0.9.2 — nền
 nối tiếp), `scripts/e2e_m3_the_tieu_de.py` / `scripts/e2e_m3_ui.py` (0.9.3 —
-thẻ tiêu đề từng phần); các script UI cần
-`pip install playwright && playwright install chromium`. Danh sách đầy đủ
-(script nào chạy trong CI, script nào chạy tay, thứ tự `make_media.py`):
-`scripts/README.md`.
+thẻ tiêu đề từng phần), `scripts/e2e_k5_batch_dashboard.py` / `e2e_k5_ui.py`
+/ `e2e_resources.py` (lô dự án, tài nguyên khi xuất nhiều phần); các script
+UI cần `pip install playwright && playwright install chromium`. Bảng mô tả
+từng script nằm trong README.md, mục *Kiểm thử*.
 
 E2E cần media mẫu trong `e2e_media/` (hoặc đặt `RVM_E2E_MEDIA`) — các script
 UI tự sinh khi thiếu (gọi `scripts/make_media.py`), clone sạch chạy được ngay.
+
+### 5.3 Chạy bộ E2E, CI và kiểm đơn vị JavaScript
+
+Mọi script E2E đều tự sinh media test bằng ffmpeg khi thiếu (clone sạch chạy
+được ngay) và chạy với binary `target/release/radio-video-merger` (build
+trước bằng `cargo build --release`), từ **thư mục gốc repo**. Muốn chuẩn bị
+sẵn media dùng chung (hoặc offline lần đầu):
+
+```bash
+python3 scripts/make_media.py   # bộ legacy: e2e_media/legacy/{clip1.mp4, radio8s.mp3, gray.mp4…}
+# e2e_media/ gốc (v1.mp4, v2.mp4, a30s.wav, bg.mp4, logo.png, cover.jpg, font.ttf)
+#    được sinh tự động bởi e2e_lib.ensure_media() khi script E2E khởi động.
+```
+
+Thư mục đổi được bằng biến môi trường: `RVM_E2E_MEDIA` (bộ gốc) và
+`RVM_E2E_MEDIA_LEGACY` (bộ legacy).
+
+**CI** (`.github/workflows/ci.yml`) chạy với mỗi push/PR:
+
+| Script | Việc kiểm | Runner |
+| --- | --- | --- |
+| `e2e_batch.py` | CLI nhiều dự án, dừng/tiếp tục, `--resume` (giữ phần đã xong, chỉ render lại phần thiếu/hỏng, SIGINT, đổi input), trùng tên, LUFS, MP3 và MP4 | ubuntu-24.04 |
+| `e2e_c3.py` | Bản xem thử 10 giây + chọn encoder | ubuntu-24.04 |
+| `e2e_c4.py` | Chế độ ghép nhiều video + hàng đợi nhiều job | ubuntu-24.04 |
+| `e2e_c5_relocate.py` | Chép exe sang thư mục trống, chạy độc lập + gói phát hành | ubuntu-24.04, macos-15 |
+
+CI còn chạy `cargo clippy --all-targets -- -D warnings`,
+`cargo test --release --locked` và smoke test `--version` / `--check` trên
+Ubuntu, Windows, macOS (job `Build + Test`), cùng `win_smoke.ps1` trên
+Windows (job E2E Windows).
+
+Release (`.github/workflows/release.yml`, đẩy tag `v<version>`) dùng thêm:
+`package_release.sh` (đóng gói 4 nền tảng + SHA256SUMS) và
+`verify_release_assets.py` (mỗi gói đủ 4 file) — job `Kiểm chứng gói` tải
+đúng gói từ GitHub Release rồi chạy `--check` trên runner đúng nền tảng
+(macos-x64 chạy binary x86_64 qua Rosetta 2 trên runner ARM).
+
+Kiểm đơn vị JavaScript (chạy tay hoặc trước khi gửi PR):
+
+```bash
+python3 scripts/check_index_js.py   # node --check 27 module + chạy hàm thuần
+node scripts/auto_test.mjs          # hàm thuần auto.js (tóm tắt, ước tính…)
+python3 scripts/ui_shots.py out/shots --full   # chụp ảnh giao diện (desktop/mobile × sáng/tối) để xem
+```
+
+Script UI cần Playwright; `e2e_p2_cli.py` dùng `psutil` để dò tiến trình
+ffmpeg (thiếu thì bỏ qua bước dò, không fail); `e2e_audio_intermediate.py`
+cần `numpy`; `e2e_resources.py` chỉ chạy trên Linux (`/proc`).
 
 ---
 
